@@ -189,6 +189,25 @@ client actually connects to:
 | **O4 v1 scope** | **The setup screen is in v1.** That means a persisted policy, an Admin API, the `IOutboundHttpPolicyProvider` with **locked** host settings, an audit trail and the designer setup page. The §6 v2 row moves into v1. |
 | **O5 Enforcement** | As in §5: separate channel clients, a connect-time IP check, and a per-hop host check with manual redirects. |
 
+### Setup screen additions (2026-11-11, asked)
+
+- **Deployment presets:** one per mode (Dev box = Unrestricted, Cloud/SaaS = PublicOnly, On-prem
+  hub = InternalOnly, DMZ = AllowlistOnly), plus **Cloud/SaaS, scripts locked down** (Default
+  PublicOnly, Script HTTP AllowlistOnly). Not chosen: the four alone; only two (allow / block
+  internal).
+- **Applying a preset changes modes only:** the Default mode is set, each channel's mode is set to
+  the preset's or back to "use the default", and locked modes are kept and named. Lists and the
+  metadata switch are untouched, and nothing is saved until Save. Not chosen: also clearing the
+  lists; also forcing metadata to Blocked.
+- **Clearer effective view:**
+  - "use the default — X";
+  - "After saving: X" per channel, resolved in the server's order (`OutboundHttpPreview`);
+  - a mode comparison table;
+  - an unsaved-changes flag with Discard.
+- Built in `Settings/OutboundHttpPresets.cs` and `Pages/OutboundHttpSettings.razor`. Tests:
+  `OutboundHttpUiTests` (5 new), `State/OutboundHttpPresetsTests`.
+- Reviewing the page in the browser is a separate activity, still to do (worklog follow-up).
+
 ### Alternatives (kept for a pivot)
 - **Unconfigured = `Unrestricted` + warnings:** nothing breaks on upgrade, but it's unsafe until an
   admin acts.

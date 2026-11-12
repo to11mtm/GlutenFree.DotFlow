@@ -3,6 +3,7 @@
 @rendermode RenderModes.InteractiveWasm
 @inject Workflow.UI.Client.Api.OutboundHttpClient Client
 @using Workflow.UI.Client.Api
+@using Workflow.UI.Client.Settings
 
 @* 🌐 Stage 7.3 — the outbound HTTP setup screen (plan 06, docs/outbound-http.md). Values the server's
    configuration sets (Http:Outbound) are locked and shown read-only; everything else is editable by
@@ -33,6 +34,36 @@
     }
     else
     {
+        <div class="df-card df-field" data-testid="ob-presets">
+            <h2 style="margin-top:0">Start from a deployment</h2>
+            <div class="df-field-help">Fills in the modes below for you to review — host lists and the metadata switch stay as they are, and nothing is saved until you press Save.</div>
+            <div class="df-row" style="flex-wrap: wrap; gap: .5rem;">
+                @foreach (var preset in OutboundHttpPreset.All)
+                {
+                    <button class="df-btn" data-preset="@preset.Key" data-testid="ob-preset-@preset.Key" title="@preset.Summary" @onclick="() => ApplyPreset(preset)">
+                        <strong>@preset.Title</strong><br /><span class="df-field-help">@preset.Summary</span>
+                    </button>
+                }
+            </div>
+            @if (presetNotice is not null)
+            {
+                <div class="df-field-help" data-testid="ob-preset-notice">ℹ @presetNotice</div>
+            }
+            <details data-testid="ob-modes-table">
+                <summary>Compare the modes</summary>
+                <table class="df-table">
+                    <thead><tr><th>Mode</th><th>Internal addresses</th><th>Public internet</th><th>Typical deployment</th></tr></thead>
+                    <tbody>
+                        <tr><td>Unrestricted</td><td>✅</td><td>✅</td><td>dev boxes</td></tr>
+                        <tr><td>PublicOnly</td><td>❌ unless listed</td><td>✅</td><td>cloud / SaaS: public APIs, never the inside</td></tr>
+                        <tr><td>InternalOnly</td><td>✅</td><td>❌ unless listed</td><td>on-prem hub: inside freely, named partners outside</td></tr>
+                        <tr><td>AllowlistOnly</td><td>only listed</td><td>only listed</td><td>DMZ / locked down</td></tr>
+                    </tbody>
+                </table>
+                <div class="df-field-help">Internal = loopback, private networks, link-local and CGNAT. Denied hosts and ranges always win, and cloud metadata is blocked in every mode unless its switch is on.</div>
+            </details>
+        </div>
+
         @foreach (var layer in Layers)
         {
             <div class="df-card df-field" data-testid="ob-layer-@layer.Key">
@@ -47,6 +78,10 @@
                             <span class="df-token-badge df-token-badge--bad" data-testid="ob-unconfigured-@layer.Key">not configured — failing closed</span>
                         }
                     </div>
+                    @if (PreviewFor(layer) is { } after && after != eff.Mode)
+                    {
+                        <div class="df-row" data-testid="ob-preview-@layer.Key">After saving: <strong>@after</strong></div>
+                    }
                 }
 
                 <label class="df-label">Mode</label>
@@ -58,7 +93,7 @@
                 {
                     <select class="df-input" data-testid="ob-mode-@layer.Key" value="@(layer.Edit.Mode ?? string.Empty)"
                             @onchange="e => layer.Edit.Mode = Blank(e.Value?.ToString())">
-                        <option value="">@(layer.Key == "Default" ? $"(not set — {view.UnconfiguredMode})" : "(use the default)")</option>
+                        <option value="">@(layer.Key == "Default" ? $"(not set — {view.UnconfiguredMode})" : $"(use the default — {CurrentDefaultMode})")</option>
                         @foreach (var (mode, label) in Modes)
                         {
                             <option value="@mode">@label</option>
@@ -109,6 +144,11 @@
 
         <div class="df-row">
             <button class="df-btn df-btn--primary" data-testid="ob-save" @onclick="Save">Save</button>
+            @if (IsDirty)
+            {
+                <span class="df-token-badge" data-testid="ob-unsaved">unsaved changes</span>
+                <button class="df-btn" data-testid="ob-discard" @onclick="Discard">Discard</button>
+            }
             <span class="df-field-help">Saving needs the Admin role. Changes apply within a minute on every server.</span>
         </div>
 
@@ -172,6 +212,8 @@
     private string checkChannel = "HttpModule";
     private string checkUrl = string.Empty;
     private OutboundHttpCheckDto? checkResult;
+    private string? presetNotice;
+    private string loadedSnapshot = string.Empty;
 
     /// <inheritdoc/>
     protected override async Task OnInitializedAsync() => await this.Load();
@@ -189,14 +231,7 @@
             return;
         }
 
-        var module = this.view.Channels.FirstOrDefault(c => c.Channel == "HttpModule");
-        var scripts = this.view.Channels.FirstOrDefault(c => c.Channel == "Scripts");
-        this.Layers =
-        [
-            new Layer("HttpModule", "HTTP Request module", "Requests made by HTTP Request nodes, including their OAuth2 token calls.", module?.Effective, module?.Saved, module?.Host),
-            new Layer("Scripts", "Script HTTP", "workflow.httpGet / httpPost / httpPut / httpDelete from JavaScript, Lua and C# scripts.", scripts?.Effective, scripts?.Saved, scripts?.Host),
-            new Layer("Default", "Default", "Applies to a channel that doesn't set a value itself.", null, this.view.SavedDefault, this.view.HostDefault),
-        ];
+        this.BuildLayers();
 
         try
         {
@@ -206,6 +241,61 @@
         {
             this.audit = null; // not an Admin — the change list is Admin-only
         }
+    }
+
+    /// <summary>(Re)builds the form from the loaded view and remembers it, so edits can be spotted and discarded.</summary>
+    private void BuildLayers()
+    {
+        var module = this.view!.Channels.FirstOrDefault(c => c.Channel == "HttpModule");
+        var scripts = this.view.Channels.FirstOrDefault(c => c.Channel == "Scripts");
+        this.Layers =
+        [
+            new Layer("HttpModule", "HTTP Request module", "Requests made by HTTP Request nodes, including their OAuth2 token calls.", module?.Effective, module?.Saved, module?.Host),
+            new Layer("Scripts", "Script HTTP", "workflow.httpGet / httpPost / httpPut / httpDelete from JavaScript, Lua and C# scripts.", scripts?.Effective, scripts?.Saved, scripts?.Host),
+            new Layer("Default", "Default", "Applies to a channel that doesn't set a value itself.", null, this.view.SavedDefault, this.view.HostDefault),
+        ];
+        this.loadedSnapshot = this.Snapshot();
+        this.presetNotice = null;
+    }
+
+    private string Snapshot() => System.Text.Json.JsonSerializer.Serialize(this.Layers.Select(l => l.ToDto()));
+
+    private bool IsDirty => this.Layers.Count > 0 && this.Snapshot() != this.loadedSnapshot;
+
+    private void Discard() => this.BuildLayers();
+
+    private Layer LayerFor(string key) => this.Layers.Single(l => l.Key == key);
+
+    /// <summary>What "use the default" means right now (the server's default, else the form's Default mode).</summary>
+    private string CurrentDefaultMode
+        => OutboundHttpPreview.DefaultMode(this.view?.HostDefault?.Mode, this.LayerFor("Default").Edit.Mode, this.view?.UnconfiguredMode ?? "PublicOnly");
+
+    /// <summary>
+    /// The mode a channel will run as once saved (null for the Default layer). When the server locks
+    /// the mode this resolves to the server's value, which is already in force, so no preview shows.
+    /// </summary>
+    private string? PreviewFor(Layer layer)
+        => layer.Key == "Default"
+            ? null
+            : OutboundHttpPreview.Mode(layer.HostMode, this.view?.HostDefault?.Mode, layer.Edit.Mode, this.LayerFor("Default").Edit.Mode, this.view?.UnconfiguredMode ?? "PublicOnly");
+
+    /// <summary>Fills the modes from a preset (modes only; locked values are kept and named). Nothing is saved.</summary>
+    private void ApplyPreset(OutboundHttpPreset preset)
+    {
+        var kept = new List<string>();
+        foreach (var layer in this.Layers)
+        {
+            if (layer.Locked(nameof(OutboundHttpSettingsDto.Mode)))
+            {
+                kept.Add($"{layer.Title} mode");
+                continue;
+            }
+
+            layer.Edit.Mode = preset.ModeFor(layer.Key);
+        }
+
+        this.presetNotice = $"Applied “{preset.Title}” — review the modes below, then Save. {preset.Hint}"
+            + (kept.Count > 0 ? $" Kept, because the server's configuration sets them: {string.Join(", ", kept)}." : string.Empty);
     }
 
     private async Task Save()
@@ -284,6 +374,9 @@
         public Dictionary<string, string> Texts { get; }
 
         public bool Locked(string field) => this.locked.Contains(field);
+
+        /// <summary>Gets the server's own (locked) mode for this layer, if it sets one.</summary>
+        public string? HostMode => this.host?.Mode;
 
         public string HostValue(string field) => field switch
         {

@@ -136,6 +136,23 @@ policy. It **narrows, never widens**: a host the policy blocks stays blocked.
 There's one card for **HTTP Request**, one for **Script HTTP** and one for **Default** (used by a
 channel that doesn't set a value). Each card has the mode, the four lists and the cloud metadata
 switch.
+- **Start from a deployment:** five presets fill in the **modes** for you to review. Nothing is
+  saved until you press Save, and host lists and the metadata switch are left as they are.
+
+  | Preset | Default | Script HTTP | HTTP Request |
+  | --- | --- | --- | --- |
+  | Dev box | Unrestricted | default | default |
+  | Cloud / SaaS | PublicOnly | default | default |
+  | Cloud/SaaS, scripts locked down | PublicOnly | **AllowlistOnly** | default |
+  | On-prem integration hub | InternalOnly | default | default |
+  | DMZ / locked down | AllowlistOnly | default | default |
+
+  A preset says what to fill in next (e.g. partner hosts for On-prem), and names any mode it
+  couldn't change because the server's configuration sets it. **Compare the modes** opens the
+  table from [Modes](#modes).
+- **What's in force:** each channel shows the mode in force now. While you edit, it also shows
+  **After saving: …** when that would change. "Use the default" says what the default currently is.
+- **Unsaved changes** are flagged next to Save, and **Discard** puts back what was loaded.
 - **Saving needs the Admin role.** Each save is recorded under **Changes** (who, when, what). Every
   server picks it up within a minute.
 - **Check an address:** enter a URL to see whether it would be allowed for a channel, and why,

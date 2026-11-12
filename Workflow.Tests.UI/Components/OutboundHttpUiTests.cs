@@ -129,6 +129,102 @@ public sealed class OutboundHttpUiTests : TestContext
         cut.WaitForAssertion(() => cut.Find("[data-testid=ob-check-result]").TextContent.Should().Contain("Blocked").And.Contain("PublicOnly"));
     }
 
+    // ── Presets and the effective view (2026-11-11) ─────────────────────────────────────────────
+
+    [Fact]
+    public void APreset_FillsTheModesForReview_KeepsLockedValues_AndSavesOnlyWhenAsked()
+    {
+        var handler = this.UsePolicyApi();
+        var cut = this.RenderComponent<OutboundHttpSettings>();
+        cut.WaitForAssertion(() => cut.FindAll("[data-testid=ob-preset-saas-scripts-locked]").Should().ContainSingle());
+        cut.FindAll("[data-preset]").Should().HaveCount(5, "one per mode, plus scripts locked down");
+
+        cut.Find("[data-testid=ob-mode-HttpModule]").Change("InternalOnly");
+        cut.Find("[data-testid=ob-preset-saas-scripts-locked]").Click();
+
+        cut.Find("[data-testid=ob-mode-Default]").GetAttribute("value").Should().Be("PublicOnly");
+        cut.Find("[data-testid=ob-mode-HttpModule]").GetAttribute("value").Should().Be(string.Empty, "the channel goes back to 'use the default'");
+        var notice = cut.Find("[data-testid=ob-preset-notice]").TextContent;
+        notice.Should().Contain("Cloud/SaaS, scripts locked down").And.Contain("Save");
+        notice.Should().Contain("Script HTTP mode", "a locked value the preset couldn't change is named");
+        cut.Find("[data-testid=ob-unsaved]").Should().NotBeNull();
+        handler.Requests.Should().NotContain(r => r.Method == HttpMethod.Put, "a preset only fills the form");
+
+        cut.Find("[data-testid=ob-save]").Click();
+
+        cut.WaitForAssertion(() => handler.Requests.Should().Contain(r => r.Method == HttpMethod.Put));
+        var body = JsonDocument.Parse(handler.Bodies.Last(b => b.Contains("default", StringComparison.OrdinalIgnoreCase))).RootElement;
+        body.GetProperty("default").GetProperty("mode").GetString().Should().Be("PublicOnly");
+        (body.TryGetProperty("httpModule", out var module) && module.ValueKind == JsonValueKind.Object).Should().BeFalse("HttpModule uses the default");
+    }
+
+    [Fact]
+    public void APreset_ChangesModesOnly_LeavingListsAndMetadata_AndHintsAtWhatToAdd()
+    {
+        this.UsePolicyApi();
+        var cut = this.RenderComponent<OutboundHttpSettings>();
+        cut.WaitForAssertion(() => cut.FindAll("[data-testid=ob-preset-onprem]").Should().ContainSingle());
+
+        cut.Find("[data-testid=ob-AllowedHosts-HttpModule]").Change("api.partner.com");
+        cut.Find("[data-testid=ob-metadata-HttpModule]").Change("allow");
+        cut.Find("[data-testid=ob-preset-onprem]").Click();
+
+        cut.Find("[data-testid=ob-mode-Default]").GetAttribute("value").Should().Be("InternalOnly");
+        cut.Find("[data-testid=ob-AllowedHosts-HttpModule]").GetAttribute("value").Should().Be("api.partner.com");
+        cut.Find("[data-testid=ob-metadata-HttpModule]").GetAttribute("value").Should().Be("allow");
+        cut.Find("[data-testid=ob-preset-notice]").TextContent.Should().Contain("Allowed hosts", "InternalOnly blocks the internet unless partners are listed");
+    }
+
+    [Fact]
+    public void UseTheDefault_SaysWhatTheDefaultIs_AndTheChannelShowsWhatSavingWillPutInForce()
+    {
+        this.UsePolicyApi();
+        var cut = this.RenderComponent<OutboundHttpSettings>();
+        cut.WaitForAssertion(() => cut.FindAll("[data-testid=ob-mode-HttpModule]").Should().ContainSingle());
+
+        cut.Find("[data-testid=ob-mode-HttpModule] option[value='']").TextContent.Should().Contain("PublicOnly", "nothing sets the default, so it's the unconfigured mode");
+        cut.FindAll("[data-testid=ob-preview-HttpModule]").Should().BeEmpty("nothing changed yet");
+
+        cut.Find("[data-testid=ob-mode-Default]").Change("InternalOnly");
+
+        cut.Find("[data-testid=ob-mode-HttpModule] option[value='']").TextContent.Should().Contain("InternalOnly");
+        cut.Find("[data-testid=ob-preview-HttpModule]").TextContent.Should().Contain("InternalOnly");
+        cut.FindAll("[data-testid=ob-preview-Scripts]").Should().BeEmpty("Scripts' mode is locked by the server, so saving doesn't change it");
+    }
+
+    [Fact]
+    public void Discard_PutsBackWhatWasLoaded()
+    {
+        this.UsePolicyApi();
+        var cut = this.RenderComponent<OutboundHttpSettings>();
+        cut.WaitForAssertion(() => cut.FindAll("[data-testid=ob-mode-HttpModule]").Should().ContainSingle());
+        cut.FindAll("[data-testid=ob-unsaved]").Should().BeEmpty();
+
+        cut.Find("[data-testid=ob-mode-HttpModule]").Change("AllowlistOnly");
+        cut.Find("[data-testid=ob-DeniedHosts-HttpModule]").Change("*.internal.corp");
+        cut.Find("[data-testid=ob-unsaved]").Should().NotBeNull();
+
+        cut.Find("[data-testid=ob-discard]").Click();
+
+        cut.Find("[data-testid=ob-mode-HttpModule]").GetAttribute("value").Should().Be(string.Empty);
+        cut.Find("[data-testid=ob-DeniedHosts-HttpModule]").GetAttribute("value").Should().BeEmpty();
+        cut.FindAll("[data-testid=ob-unsaved]").Should().BeEmpty();
+    }
+
+    [Fact]
+    public void TheModes_CanBeCompared()
+    {
+        this.UsePolicyApi();
+        var cut = this.RenderComponent<OutboundHttpSettings>();
+        cut.WaitForAssertion(() => cut.FindAll("[data-testid=ob-modes-table]").Should().ContainSingle());
+
+        var table = cut.Find("[data-testid=ob-modes-table]").TextContent;
+        foreach (var mode in new[] { "Unrestricted", "PublicOnly", "InternalOnly", "AllowlistOnly" })
+        {
+            table.Should().Contain(mode);
+        }
+    }
+
     [Theory]
     [InlineData(false, true)]
     [InlineData(true, false)]

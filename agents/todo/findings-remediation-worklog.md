@@ -196,6 +196,13 @@ test first (§2 loop). Tracked here so nothing in the table is untracked (§5).
   `LoopRequest.MaxIterations`. It wasn't checked what the loop executor then does (probably runs 0
   iterations silently). Found 2026-11-11 by a mutant the new sample-warnings test couldn't catch.
   Small: warn on `< 1` (the save warns, the run blocks, per §9.4), plus a test.
+- [ ] **Review the outbound HTTP setup screen in the browser (separate activity).** At the user's
+  request (2026-11-11), a separate pass:
+  - run the app and walk through `/settings/outbound-http` with the user (presets, locked
+    values, the "after saving" preview, discard, address check, audit, the designer banner);
+  - fix the rough edges found.
+
+  The UI is only covered by bUnit tests so far.
 - [ ] **Flaky test `HttpRetryTests.Retry_ExponentialBackoff_DelaysIncrease`.** It failed once in a
   full run (2026-11-11, during the scope-path work, which doesn't touch HTTP) and passed 5/5 alone
   and in the next full run. It's timing-based: the run must take more than 150 ms over 2 jittered
@@ -315,6 +322,26 @@ test first (§2 loop). Tracked here so nothing in the table is untracked (§5).
 Append one entry per working session. Keep it short: what you touched, test status, open decisions.
 
 ```
+### 2026-11-11 — Outbound HTTP setup screen: deployment presets + clearer effective view
+- The setup screen already existed (Stage 7.3; plan 06 O4 put it in v1). Earlier today I wrongly
+  called it "deferred" (I'd read the plan's alternatives list). The user then asked for presets, a
+  clearer effective view, and a later in-browser review as its own activity (follow-up added).
+- Decided (asked):
+  - five presets, one per mode plus "Cloud/SaaS, scripts locked down";
+  - applying one changes **modes only** (locked modes are kept and named), and nothing is saved
+    until Save.
+- Built:
+  - `Settings/OutboundHttpPresets.cs` (`OutboundHttpPreset.All`, and `OutboundHttpPreview`, which
+    mirrors `EffectiveOutboundPolicy.Resolve`'s order);
+  - the page: preset buttons and notice, "Compare the modes" table, "use the default — X",
+    "After saving: X", unsaved-changes flag and Discard.
+- Tests: `OutboundHttpUiTests` (+5), `State/OutboundHttpPresetsTests` (9).
+- Proof: 8/9 mutants killed. The 9th was a redundant "locked → no preview" check (a locked mode
+  resolves to the value already in force); removed.
+- Docs: `docs/outbound-http.md` (presets table, preview, discard); plan 06 "Setup screen
+  additions".
+- Suites: `Workflow.Tests.UI` 840/840 (UI-only change).
+
 ### 2026-11-11 — ForEach / While validate `maxIterations` (≥ 1)
 - What actually happened before: a cap below 1 didn't run zero iterations silently. The loop
   executor's guard (`_iterationCount >= MaxIterations`) failed the run before the first iteration
