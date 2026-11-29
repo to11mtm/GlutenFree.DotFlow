@@ -249,7 +249,11 @@ public class NodeExecutor : ReceiveActor
                         ex);
                 }
             },
-            cancellationToken).PipeTo(self);
+
+            // Not the node's token: a task started with an already-cancelled token never runs, so
+            // nothing would turn the cancel into a result and the node would never report. The body
+            // checks the token itself (binding, then before the module)~
+            CancellationToken.None).PipeTo(self);
     }
 
     /// <summary>

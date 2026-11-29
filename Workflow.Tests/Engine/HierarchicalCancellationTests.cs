@@ -375,6 +375,32 @@ public class HierarchicalCancellationTests : TestKit
         return (executor, parent, executionId);
     }
 
+    /// <summary>
+    /// A node started after its token was already cancelled (e.g. dispatched in a body that was just
+    /// cancelled) reports cancelled at once and never runs its module — it used to hang: the
+    /// execution task was started with the cancelled token, so it never ran and nothing reported.
+    /// </summary>
+    [Fact]
+    public void ANodeStartedWithACancelledToken_ReportsCancelled_WithoutRunningItsModule()
+    {
+        var module = new SlowCountingModule("hc.precancelled", delayMs: 0);
+        var registry = new InMemoryModuleRegistry(skipValidation: true);
+        registry.RegisterModule(module);
+        var sp = new ServiceCollection().AddSingleton<IModuleRegistry>(registry).BuildServiceProvider();
+
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+        var node = new NodeDefinition("n1", "hc.precancelled", "n1", HashMap<string, System.Text.Json.JsonElement>.Empty);
+        var executionId = Guid.NewGuid();
+        var parent = CreateTestProbe();
+        var executor = parent.ChildActorOf(NodeExecutor.Props("n1", node, new Dictionary<string, object?>(), executionId, sp, cts.Token));
+        executor.Tell(new Execute("n1", HashMap<string, object?>.Empty, executionId));
+
+        parent.ExpectMsg<NodeExecutionFailed>(TimeSpan.FromSeconds(5))
+            .Error.Should().BeAssignableTo<OperationCanceledException>();
+        module.Calls.Should().Be(0);
+    }
+
     /// <summary>Counts calls and waits <c>delayMs</c>, honouring the cancellation token~ 🐢</summary>
     private sealed class SlowCountingModule : IWorkflowModule
     {

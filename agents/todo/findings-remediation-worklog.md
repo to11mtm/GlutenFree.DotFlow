@@ -322,6 +322,34 @@ test first (§2 loop). Tracked here so nothing in the table is untracked (§5).
 Append one entry per working session. Keep it short: what you touched, test status, open decisions.
 
 ```
+### 2026-11-29 — Async binding: test gaps closed, two cancel defects found and fixed
+- No decision needed.
+- New tests:
+  - `StreamRegionExecutionTests.TheOverallLimit_CoversSlowPropertyBinding`: the region binds in its
+    run task, so the 7.5 overall limit cancels a slow binding. Mutant: binding without `Task.Run`
+    → red.
+  - `EdgeConditionsOffActorThreadTests.ASubGraph_ThatFailedWhileAConditionEvaluates_IgnoresTheLateResult`:
+    the sub-graph runs under a probe. Mutants: no `Context.Stop` in `ReportFailure` → still green
+    (the `_finished` guard holds); also no guard → red (`next` ran).
+- Defect 1 (in the async-binding commit): a cooperative cancel arriving while a body node's
+  condition ran didn't stop routing. The late true result started the next node in the
+  cancelled body.
+  - Fix: `EdgeRouting.DecideInBackground` reports "cancelled" whenever the run token is
+    cancelled, so the source node fails as cancelled.
+  - Guard: `ASubGraph_CancelledWhileAConditionEvaluates_FailsCancelled_WithoutStartingTheNextNode`
+    (the failed node must be `pick`). Without the fix → red.
+- Defect 2 (pre-existing): a `NodeExecutor` started with an already-cancelled token hung.
+  - `Task.Run(…, token)` never ran its body. The cancelled task was piped as an unhandled
+    `Status.Failure`, so the node never reported. A body that dispatched a node after a cancel
+    waited forever.
+  - Fix: the execution task starts with `CancellationToken.None`. The body already checks the
+    token (binding, then before the module) and reports cancelled.
+  - Guard: `HierarchicalCancellationTests.ANodeStartedWithACancelledToken_ReportsCancelled_WithoutRunningItsModule`.
+    Without the fix → red (5 s timeout).
+- Suites: unfiltered `dotnet test Workflow.Tests` 2086/2086; `Workflow.Tests.UI` 840/840.
+- Memorizer: updated 2444cd75 (cancel during a condition, late result, stream binding). Added
+  6ef23d8e (`Task.Run(body, token)` + PipeTo never reports on a pre-cancelled token).
+
 ### 2026-11-11 — Outbound HTTP setup screen: deployment presets + clearer effective view
 - The setup screen already existed (Stage 7.3; plan 06 O4 put it in v1). Earlier today I wrongly
   called it "deferred" (I'd read the plan's alternatives list). The user then asked for presets, a
