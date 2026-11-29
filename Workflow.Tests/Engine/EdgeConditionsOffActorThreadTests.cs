@@ -129,6 +129,108 @@ public sealed class EdgeConditionsOffActorThreadTests : TestKit
         after.RanAt.Should().BeBefore(binder.FinishedAt, because: "the body's executor kept going while the condition ran");
     }
 
+    /// <summary>
+    /// A body that fails (another branch) while a condition runs reports once; the condition's late
+    /// result must not start the node after it. The sub-graph runs under a probe, so nothing above it
+    /// stops it on failure.
+    /// </summary>
+    [Fact]
+    public void ASubGraph_ThatFailedWhileAConditionEvaluates_IgnoresTheLateResult()
+    {
+        var binder = new SlowConditionBinder(ConditionTime);
+        var next = new PassModule("ec.next");
+        var definition = FindingDefs.Definition(
+            nodes: new[]
+            {
+                FindingDefs.Node("pick", "ec.pick"),
+                FindingDefs.Node("next", "ec.next"),
+                FindingDefs.Node("slow", "ec.slow"),
+                FindingDefs.Node("boom", "ec.boom"),
+            },
+            connections: new[]
+            {
+                Edge("pick", "output", "next", "value != null"),
+                Edge("slow", "output", "boom"),
+            });
+
+        var parent = this.StartSubGraph(
+            definition,
+            binder,
+            entryNodeIds: new[] { "pick", "slow" },
+            new PassModule("ec.pick"),
+            next,
+            new PassModule("ec.slow", delayMs: 200),
+            new FlakyModule("ec.boom"));
+
+        var failed = parent.FishForMessage(m => m is SubGraphFailed or SubGraphCompleted, FindingDefs.RunTimeout);
+        failed.Should().BeOfType<SubGraphFailed>().Which.FailedNodeId.Should().Be("boom");
+        binder.Finished.IsSet.Should().BeFalse(because: "the body failed while the condition was still running");
+
+        // The condition finishes ~1.5 s in (true); nothing may run or be reported after the failure.
+        var later = parent.ReceiveWhile(ConditionTime + TimeSpan.FromSeconds(1), m => m);
+        binder.Finished.IsSet.Should().BeTrue(because: "the window above covers the late result");
+        later.Should().NotContain(m => m is SubGraphFailed || m is SubGraphCompleted);
+        next.Calls.Should().Be(0, because: "a body that has ended starts nothing new");
+    }
+
+    /// <summary>
+    /// A cooperative cancel that arrives while a condition runs fails the body as cancelled once the
+    /// condition returns — the node after it never starts, even when the condition came out true.
+    /// </summary>
+    [Fact]
+    public void ASubGraph_CancelledWhileAConditionEvaluates_FailsCancelled_WithoutStartingTheNextNode()
+    {
+        var binder = new SlowConditionBinder(ConditionTime);
+        var next = new PassModule("ec.next");
+        var definition = FindingDefs.Definition(
+            nodes: new[]
+            {
+                FindingDefs.Node("pick", "ec.pick"),
+                FindingDefs.Node("next", "ec.next"),
+            },
+            connections: new[] { Edge("pick", "output", "next", "value != null") });
+
+        var probe = this.CreateTestProbe();
+        var subGraph = probe.ChildActorOf(SubGraphExecutor.Props(
+            Guid.NewGuid(),
+            definition,
+            scopeNodeIds: new[] { "pick", "next" },
+            entryNodeIds: new[] { "pick" },
+            inputs: new Dictionary<string, object?>(),
+            serviceProvider: Services(binder, new PassModule("ec.pick"), next),
+            subGraphId: "sg"));
+
+        binder.Started.Wait(TimeSpan.FromSeconds(10)).Should().BeTrue();
+        subGraph.Tell(new CooperativeCancelSubGraph("sg", "test"));
+
+        var ended = probe.FishForMessage(m => m is SubGraphFailed or SubGraphCompleted, FindingDefs.RunTimeout);
+        var failed = ended.Should().BeOfType<SubGraphFailed>(because: "the body was cancelled").Subject;
+        failed.Error.Should().BeAssignableTo<OperationCanceledException>();
+        failed.FailedNodeId.Should().Be("pick", because: "the cancel is reported for the node whose edges were being decided; nothing after it was started");
+        next.Calls.Should().Be(0, because: "a cancelled body starts nothing new");
+    }
+
+    private static IServiceProvider Services(IPropertyBinder binder, params IWorkflowModule[] modules)
+        => FindingDefs.Services(modules, s =>
+        {
+            s.AddSingleton<IExpressionEvaluator>(new JintExpressionEvaluator(NullLogger<JintExpressionEvaluator>.Instance));
+            s.AddSingleton(binder);
+        });
+
+    private Akka.TestKit.TestProbe StartSubGraph(WorkflowDefinition definition, IPropertyBinder binder, string[] entryNodeIds, params IWorkflowModule[] modules)
+    {
+        var probe = this.CreateTestProbe();
+        probe.ChildActorOf(SubGraphExecutor.Props(
+            Guid.NewGuid(),
+            definition,
+            scopeNodeIds: definition.Nodes.Select(n => n.Id).ToArray(),
+            entryNodeIds: entryNodeIds,
+            inputs: new Dictionary<string, object?>(),
+            serviceProvider: Services(binder, modules),
+            subGraphId: "sg"));
+        return probe;
+    }
+
     private (IActorRef Executor, Akka.TestKit.TestProbe Parent, Guid ExecutionId) Start(WorkflowDefinition definition, IPropertyBinder binder, params IWorkflowModule[] modules)
     {
         var services = FindingDefs.Services(modules, s =>

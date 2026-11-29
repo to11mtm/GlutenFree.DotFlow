@@ -98,12 +98,16 @@ public static class EdgeRouting
 
         Task.Run(() => FiredAsync(definition, completed.NodeId, completed.ActivePorts, outputs, condition.Binder, condition.Context, cancellationToken), cancellationToken)
             .ContinueWith(
-                task => task.IsCompletedSuccessfully
+                // A run cancelled while the conditions ran gets "cancelled", even if they came out
+                // true: routing then would start nodes in a cancelled body~
+                task => task.IsCompletedSuccessfully && !cancellationToken.IsCancellationRequested
                     ? new EdgesDecided(completed, task.Result, null)
                     : new EdgesDecided(
                         completed,
                         null,
-                        task.IsCanceled ? new OperationCanceledException("Edge conditions were cancelled") : task.Exception!.GetBaseException()),
+                        task.IsCanceled || cancellationToken.IsCancellationRequested
+                            ? new OperationCanceledException("Edge conditions were cancelled")
+                            : task.Exception!.GetBaseException()),
                 CancellationToken.None,
                 TaskContinuationOptions.None,
                 TaskScheduler.Default)

@@ -393,6 +393,58 @@ public class StreamRegionExecutionTests : TestKit
         source.Runs.Should().Be(2);
     }
 
+    /// <summary>
+    /// Async binding — a region binds its stages' properties in its run task, not on the
+    /// <see cref="StreamRegionExecutor"/>'s thread, so the overall limit can fire and cancel a slow
+    /// binding. The binder blocks but honours cancellation, as a Jint evaluation does. On the actor
+    /// thread the limit couldn't fire until binding returned (~3 s).
+    /// </summary>
+    [Fact]
+    public void TheOverallLimit_CoversSlowPropertyBinding()
+    {
+        var binder = new SlowCancellableBinder(TimeSpan.FromSeconds(3));
+        var registry = new InMemoryModuleRegistry(skipValidation: true);
+        registry.RegisterModule(new FakeSource(2));
+        registry.RegisterModule(new FakeCollector());
+        var services = new ServiceCollection()
+            .AddSingleton<IModuleRegistry>(registry)
+            .AddSingleton(new StreamingTimeoutOptions(TotalTimeoutMs: 300))
+            .AddSingleton(new StreamingProgressOptions(0))
+            .AddSingleton<Workflow.Modules.Binding.IPropertyBinder>(binder)
+            .BuildServiceProvider();
+
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        var terminal = this.RunToEnd(SourceToCollect(Node("src", "test.stream.source")), services);
+        watch.Stop();
+
+        terminal.Should().BeOfType<WorkflowFailed>().Which.Error.Message.Should().Contain("overall limit");
+        binder.Calls.Should().BeGreaterThan(0, because: "the region started binding");
+        watch.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(2), because: "the limit cancelled the binding in progress");
+    }
+
+    /// <summary>A real binder whose property binding is slow: it blocks, but stops when cancelled.</summary>
+    private sealed class SlowCancellableBinder : Workflow.Modules.Binding.IPropertyBinder
+    {
+        private readonly TimeSpan delay;
+        private readonly Workflow.Modules.Binding.PropertyBinder inner = new();
+        private int calls;
+
+        public SlowCancellableBinder(TimeSpan delay) => this.delay = delay;
+
+        public int Calls => this.calls;
+
+        public ValueTask<Workflow.Modules.Binding.PropertyBindingResult> BindPropertiesAsync(IReadOnlyDictionary<string, object?> rawValues, Arr<PortDefinition> schema, Workflow.Modules.Binding.PropertyBindingContext context, CancellationToken cancellationToken = default)
+            => this.inner.BindPropertiesAsync(rawValues, schema, context, cancellationToken);
+
+        public ValueTask<Workflow.Modules.Binding.PropertyBindingResult> BindModulePropertiesAsync(IReadOnlyDictionary<string, object?> rawValues, Arr<ModulePropertyDefinition> schema, Workflow.Modules.Binding.PropertyBindingContext context, CancellationToken cancellationToken = default)
+        {
+            Interlocked.Increment(ref this.calls);
+            cancellationToken.WaitHandle.WaitOne(this.delay); // blocks the calling thread~
+            cancellationToken.ThrowIfCancellationRequested();
+            return this.inner.BindModulePropertiesAsync(rawValues, schema, context, cancellationToken);
+        }
+    }
+
     // ── Stage 7.7 (§9.5): regions inside construct bodies ─────────────────────────────────────────
 
     private static NodeDefinition Foreach(string id, int count)
