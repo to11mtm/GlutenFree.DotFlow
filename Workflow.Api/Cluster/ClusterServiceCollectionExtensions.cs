@@ -15,6 +15,9 @@ using Workflow.Persistence.Abstractions;
 /// <summary>Phase 4.4.0 — creates the ActorSystem, clustered or not, from the <c>Cluster</c> section.</summary>
 public static class ClusterServiceCollectionExtensions
 {
+    /// <summary>What the host's shutdown timeout allows after the drain: the cluster leave and shard handoff.</summary>
+    public static readonly TimeSpan ShutdownAfterDrain = TimeSpan.FromSeconds(30);
+
     /// <summary>
     /// Registers the <see cref="ClusterOptions"/> and the <see cref="ActorSystem"/>. With
     /// <c>Cluster:Enabled</c> off the system is created with no configuration, exactly as before.
@@ -48,7 +51,18 @@ public static class ClusterServiceCollectionExtensions
 
         if (options.Enabled)
         {
+            services.AddSingleton<NodeDrain>();
             services.AddHostedService<ClusterHostedService>();
+
+            // The host's stop must outlast the drain and then the cluster leave, or it cancels them half way.
+            services.Configure<HostOptions>(o =>
+            {
+                var needed = options.DrainTimeout + ShutdownAfterDrain;
+                if (o.ShutdownTimeout < needed)
+                {
+                    o.ShutdownTimeout = needed;
+                }
+            });
             services.AddSingleton<IExecutionCheckpointProtector, DataProtectionCheckpointProtector>();
             services.AddSingleton(StartExecutionSharding);
             services.AddHostedService<ClusterExecutionHostedService>();
@@ -70,6 +84,7 @@ public static class ClusterServiceCollectionExtensions
             ExecutorProps = sp.GetService<ExecutorPropsFactory>() ?? ExecutorPropsFactories.Default,
             Protector = sp.GetRequiredService<IExecutionCheckpointProtector>(),
             Codec = sp.GetService<ExecutionCheckpointCodec>() ?? ExecutionCheckpointCodec.Default,
+            Drain = sp.GetRequiredService<NodeDrain>(),
             LoggerFactory = sp.GetService<ILoggerFactory>(),
             Options = sp.GetService<ExecutionPlacementOptions>() ?? new ExecutionPlacementOptions(),
         };

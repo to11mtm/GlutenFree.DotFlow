@@ -135,7 +135,8 @@ public sealed class ClusterHarness : IAsyncDisposable
         {
             DownRemovalMargin = TimeSpan.FromSeconds(2),
             ScanInterval = TimeSpan.FromSeconds(1),
-            RemoveRetryDelay = TimeSpan.FromMilliseconds(100),
+            RetryDelay = TimeSpan.FromMilliseconds(100),
+            RetryMaxDelay = TimeSpan.FromMilliseconds(400),
         };
         this.Nodes.Add(node);
 
@@ -256,6 +257,12 @@ public sealed class TestNode
 
     public string Owner => ExecutionOwner.For(this.System.AsCluster().SelfUniqueAddress);
 
+    /// <summary>Gets or sets a gate the fake executor waits on, after its terminal state is written, before it stops.</summary>
+    public TaskCompletionSource? StopGate { get; set; }
+
+    /// <summary>Gets or sets modules the node's registry knows besides the stub (set before <see cref="StartSharding"/>).</summary>
+    public IReadOnlyList<IWorkflowModule> ExtraModules { get; set; } = Array.Empty<IWorkflowModule>();
+
     /// <summary>Gets or sets a replacement for the executor factory (default: the fake executor).</summary>
     public ExecutorPropsFactory? ExecutorOverride { get; set; }
 
@@ -263,6 +270,11 @@ public sealed class TestNode
     {
         var registry = new InMemoryModuleRegistry(skipValidation: true);
         registry.RegisterModule(new StubModule("test.module"));
+        foreach (var module in this.ExtraModules)
+        {
+            registry.RegisterModule(module);
+        }
+
         var di = new ServiceCollection();
         di.AddSingleton<WorkflowValidator>();
         di.AddSingleton<IModuleRegistry>(registry);
@@ -290,6 +302,7 @@ public sealed class TestNode
             Protector = this.Services.Protector,
             Codec = this.Services.Codec,
             Options = this.Services.Options,
+            Drain = this.Services.Drain,
         };
         this.Supervisor = this.System.ActorOf(WorkflowSupervisor.Props(this.Services.ServiceProvider), "workflow-supervisor");
     }
@@ -316,6 +329,17 @@ public sealed class GuardedOwnershipStore : IExecutionOwnershipStore
     }
 
     public Func<Guid, Exception?>? FailCreate { get; set; }
+
+    /// <summary>Gets or sets a gate every row removal waits on (null = no waiting).</summary>
+    public TaskCompletionSource? RemoveGate { get; set; }
+
+    /// <summary>Gets how many removals reached the gate.</summary>
+    public int RemovesGated => Volatile.Read(ref this.removesGated);
+
+    /// <summary>Gets or sets how many "is it still mine" claims (owner to the same owner) throw before they work.</summary>
+    public int FailSelfClaims { get; set; }
+
+    private int removesGated;
 
     private void Guard()
     {
@@ -345,6 +369,12 @@ public sealed class GuardedOwnershipStore : IExecutionOwnershipStore
     public Task<bool> TryClaimAsync(Guid executionId, string expectedOwner, string newOwner, CancellationToken ct = default)
     {
         this.Guard();
+        if (expectedOwner == newOwner && this.FailSelfClaims > 0)
+        {
+            this.FailSelfClaims--;
+            throw new InvalidOperationException("the store is down");
+        }
+
         return this.inner.TryClaimAsync(executionId, expectedOwner, newOwner, ct);
     }
 
@@ -360,10 +390,16 @@ public sealed class GuardedOwnershipStore : IExecutionOwnershipStore
         return this.inner.ListAsync(ct);
     }
 
-    public Task<bool> TryRemoveAsync(Guid executionId, string owner, CancellationToken ct = default)
+    public async Task<bool> TryRemoveAsync(Guid executionId, string owner, CancellationToken ct = default)
     {
         this.Guard();
-        return this.inner.TryRemoveAsync(executionId, owner, ct);
+        if (this.RemoveGate is { } gate)
+        {
+            Interlocked.Increment(ref this.removesGated);
+            await gate.Task.ConfigureAwait(false);
+        }
+
+        return await this.inner.TryRemoveAsync(executionId, owner, ct).ConfigureAwait(false);
     }
 }
 
@@ -383,6 +419,14 @@ public sealed class GuardedHistory : IExecutionHistoryRepository
 
     public int FailUpdates { get; set; }
 
+    /// <summary>Gets or sets a gate every terminal-state write waits on (null = no waiting).</summary>
+    public TaskCompletionSource? UpdateGate { get; set; }
+
+    /// <summary>Gets how many writes reached the gate.</summary>
+    public int Gated => Volatile.Read(ref this.gated);
+
+    private int gated;
+
     private void Guard()
     {
         if (this.node.Killed)
@@ -397,9 +441,15 @@ public sealed class GuardedHistory : IExecutionHistoryRepository
         return this.inner.CreateExecutionAsync(record, ct);
     }
 
-    public Task UpdateExecutionStatusAsync(Guid executionId, ExecutionState state, DateTimeOffset? endTime = null, string? error = null, CancellationToken ct = default)
+    public async Task UpdateExecutionStatusAsync(Guid executionId, ExecutionState state, DateTimeOffset? endTime = null, string? error = null, CancellationToken ct = default)
     {
         this.Guard();
+        if (this.UpdateGate is { } gate)
+        {
+            Interlocked.Increment(ref this.gated);
+            await gate.Task.ConfigureAwait(false);
+        }
+
         if (this.FailUpdates > 0)
         {
             this.FailUpdates--;
@@ -407,7 +457,7 @@ public sealed class GuardedHistory : IExecutionHistoryRepository
         }
 
         this.StatusWrites.Enqueue((executionId, state, error));
-        return this.inner.UpdateExecutionStatusAsync(executionId, state, endTime, error, ct);
+        await this.inner.UpdateExecutionStatusAsync(executionId, state, endTime, error, ct).ConfigureAwait(false);
     }
 
     public Task<ExecutionRecord?> GetExecutionAsync(Guid executionId, CancellationToken ct = default)
@@ -471,7 +521,21 @@ public sealed class FakeExecutor : ReceiveActor
             m.ExecutionId, this.state, 0, HashMap<string, NodeExecutionState>.Empty, this.startedAt, Option<DateTimeOffset>.None, Option<string>.None)));
         this.Receive<CancelExecution>(_ => this.Finish(ExecutionState.Cancelled));
         this.Receive<Complete>(_ => this.Finish(ExecutionState.Completed));
-        this.Receive<Written>(_ => Context.Stop(this.Self));
+        this.Receive<Fail>(m => this.Finish(ExecutionState.Failed, m.Error));
+        this.Receive<Written>(_ =>
+        {
+            // A real executor outlives its terminal event by a grace period: the gate stands in for it.
+            var self = this.Self;
+            if (this.node.StopGate is { } gate)
+            {
+                gate.Task.ContinueWith(_ => self.Tell(new Stop()), TaskScheduler.Default);
+            }
+            else
+            {
+                Context.Stop(self);
+            }
+        });
+        this.Receive<Stop>(_ => Context.Stop(this.Self));
         this.Receive<Started>(_ =>
         {
             var old = this.state;
@@ -484,7 +548,13 @@ public sealed class FakeExecutor : ReceiveActor
 
     public sealed record Complete;
 
+    /// <summary>Ends the run as Failed with <paramref name="Error"/> (the executor tells its parent first, then writes history).</summary>
+    /// <param name="Error">The error text.</param>
+    public sealed record Fail(string Error);
+
     private sealed record Written;
+
+    private sealed record Stop;
 
     private void OnStart()
     {
@@ -508,20 +578,33 @@ public sealed class FakeExecutor : ReceiveActor
         }).PipeTo(self);
     }
 
-    private void Finish(ExecutionState terminal)
+    private void Finish(ExecutionState terminal, string? error = null)
     {
         var id = this.start.ExecutionId;
         var old = this.state;
         this.state = terminal;
         Context.Parent.Tell(new ExecutionStateChanged(id, old, terminal, DateTimeOffset.UtcNow));
+        if (error is not null)
+        {
+            Context.Parent.Tell(new WorkflowFailed(id, new InvalidOperationException(error), TimeSpan.Zero, Option<HashMap<string, object?>>.None));
+        }
+
         Task.Run(async () =>
         {
-            await this.node.History.UpdateExecutionStatusAsync(id, terminal, DateTimeOffset.UtcNow);
+            try
+            {
+                await this.node.History.UpdateExecutionStatusAsync(id, terminal, DateTimeOffset.UtcNow, error);
+            }
+            catch (Exception)
+            {
+                // Like the real executor: a history write that fails is logged, and the executor still stops.
+            }
+
             return new Written();
         }).PipeTo(this.Self);
     }
 
-    private static ExecutionCheckpoint Checkpoint(Guid id, WorkflowDefinition definition, IReadOnlyDictionary<string, object?> inputs, DateTimeOffset started) => new()
+    public static ExecutionCheckpoint Checkpoint(Guid id, WorkflowDefinition definition, IReadOnlyDictionary<string, object?> inputs, DateTimeOffset started) => new()
     {
         ExecutionId = id,
         Sequence = 1,

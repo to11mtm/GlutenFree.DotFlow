@@ -14,13 +14,22 @@ using Workflow.Engine.Serialization;
 /// </summary>
 /// <param name="ExecutionId">The id the supervisor generated; also the entity id.</param>
 /// <param name="Create">The create request, carrying the already resolved definition.</param>
-public sealed record PlaceExecution(Guid ExecutionId, CreateWorkflowInstance Create) : IWorkflowMessage;
+/// <param name="Hops">
+/// How many times a draining node passed it on (with a new id) to land on another shard. After
+/// <see cref="MaxHops"/> the cluster is taken to be shutting down and the run is refused.
+/// </param>
+public sealed record PlaceExecution(Guid ExecutionId, CreateWorkflowInstance Create, int Hops = 0) : IWorkflowMessage
+{
+    /// <summary>The most times a run is passed on before it is refused.</summary>
+    public const int MaxHops = 10;
+}
 
 /// <summary>The wire form of <see cref="PlaceExecution"/>.</summary>
 /// <param name="ExecutionId">The execution id.</param>
 /// <param name="Create">The create request in wire form.</param>
+/// <param name="Hops">The hop count.</param>
 [MessagePackObject(keyAsPropertyName: true)]
-public sealed record PlaceExecutionWire(Guid ExecutionId, CreateWorkflowInstanceWire Create);
+public sealed record PlaceExecutionWire(Guid ExecutionId, CreateWorkflowInstanceWire Create, int Hops = 0);
 
 /// <summary>
 /// Phase 4.4 — sent by the recovery coordinator: the owner of this execution is gone, take it over

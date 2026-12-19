@@ -286,8 +286,16 @@ public partial class WorkflowExecutor
             RetryAttempts = new Dictionary<string, int>(_nodeRetryAttempts),
             StartedNodes = started,
             NotResumableReason = NotResumableReason(started),
+            ResumesWithoutProgress = ResumesWithoutProgressNow(),
         };
     }
+
+    // 0 unless this run was resumed and has completed no more nodes than the checkpoint it resumed from; the
+    // first checkpoint after a resume is saved before any node starts, so a crashing node is counted.
+    private int ResumesWithoutProgressNow() =>
+        _resumeFrom is { } from && _completedNodes.Count <= from.CompletedNodes.Count
+            ? from.ResumesWithoutProgress + 1
+            : 0;
 
     // Cleared to start and not settled: running, waiting for a save, held by a pause, or in a retry delay~
     private List<string> StartedNodeIds(List<string> nodeIds, System.Collections.Generic.HashSet<string> retrying)

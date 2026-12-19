@@ -32,7 +32,9 @@ using Workflow.Engine.Messages;
 /// request, so submission records nothing and this recorder counts a run as started when the node it
 /// executes on sees it start running, and finished on its terminal event. A run that ends without
 /// ever starting (it failed before running) is counted as started and finished at once, so it never
-/// leaves the gauge raised. Every node therefore counts the runs executing on it.
+/// leaves the gauge raised. Every node therefore counts the runs executing on it. A run that leaves the node
+/// with no terminal event (released, or taken by another node) is dropped from the gauge on the entity's
+/// local <see cref="ExecutionLeftNode"/> message, with no outcome counted.
 /// </para>
 /// </remarks>
 public sealed class ExecutionMetricsRecorder : IHostedService
@@ -64,6 +66,7 @@ public sealed class ExecutionMetricsRecorder : IHostedService
         if (this.clustered)
         {
             this.system.EventStream.Subscribe(this.listener, typeof(ExecutionStateChanged));
+            this.system.EventStream.Subscribe(this.listener, typeof(ExecutionLeftNode));
         }
 
         return Task.CompletedTask;
@@ -127,6 +130,15 @@ public sealed class ExecutionMetricsRecorder : IHostedService
                     if (m.OldState == ExecutionState.Pending && m.NewState == ExecutionState.Running && this.running.Add(m.ExecutionId))
                     {
                         metrics.RecordStarted();
+                    }
+                });
+
+                // Released or taken by another node: no outcome here. A run this node never counted changes nothing.
+                this.Receive<ExecutionLeftNode>(m =>
+                {
+                    if (this.running.Remove(m.ExecutionId))
+                    {
+                        metrics.RecordAbandoned();
                     }
                 });
             }

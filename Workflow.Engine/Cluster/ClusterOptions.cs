@@ -55,6 +55,15 @@ public sealed partial class ClusterOptions
     /// <summary>Gets or sets how many members must be present before any becomes Up.</summary>
     public int MinimumMembers { get; set; } = HighAvailabilityMinimum;
 
+    /// <summary>
+    /// Gets or sets how long (seconds) a stopping node waits for the runs executing on it to finish before it
+    /// leaves the cluster; 0 skips the wait. Runs still unfinished then are failed or resumed by another node.
+    /// </summary>
+    public int DrainTimeoutSeconds { get; set; } = 30;
+
+    /// <summary>Gets <see cref="DrainTimeoutSeconds"/> as a time span.</summary>
+    public TimeSpan DrainTimeout => TimeSpan.FromSeconds(Math.Max(0, this.DrainTimeoutSeconds));
+
     /// <summary>Returns every problem with these options; empty when they are usable (or clustering is off).</summary>
     /// <returns>The error messages.</returns>
     public IReadOnlyList<string> Validate()
@@ -108,6 +117,11 @@ public sealed partial class ClusterOptions
         if (this.MinimumMembers < 1)
         {
             errors.Add($"{SectionName}:MinimumMembers must be at least 1.");
+        }
+
+        if (this.DrainTimeoutSeconds < 0)
+        {
+            errors.Add($"{SectionName}:DrainTimeoutSeconds must be 0 or more.");
         }
 
         return errors;

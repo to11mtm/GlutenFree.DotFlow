@@ -32,14 +32,19 @@ On resume: rebuild that state, don't create a second history record, then start 
 - the checkpoint is missing, unreadable, or another format version;
 - a loop, parallel, try/catch, transaction, error-handler path or streaming region was in flight. Their inner progress isn't checkpointed, so resuming would repeat all of it.
 
+A run that kills its process (an out-of-memory node, say) must not take down node after node. The checkpoint counts `ResumesWithoutProgress`: 0 for a run that wasn't resumed or has completed a node since, otherwise the checkpoint it resumed from plus one. The executor sets it when it builds a checkpoint; the first checkpoint after a resume is taken before any node starts, so a node that crashes the process is counted. Recovery fails the run once the stored value reaches `RecoveryPlanner.MaxResumesWithoutProgress` (3). It is part of format version 1: nothing was released with the old layout, and a missing value reads as 0.
+
 Non-resumable runs write no checkpoints and have no extra latency per node.
 
 ## Placement
 
 - `WorkflowSupervisor` validates and creates the id as today. With clustering on, it sends the run to the `execution` shard region instead of `Context.ActorOf`. The entity (`ExecutionEntity`, id = execution id) owns the row and is the parent of an ordinary `WorkflowExecutor`.
-- Status and cancel go through the region. An entity with no run replies "not found", so the API falls back to history as today.
+- Status and cancel go through the region. An entity with no run replies "not found", so the API falls back to history as today. An entity that is finishing (writing the failure, finishing the history, removing the row) also answers "not found" but does not passivate: it passivates when that work is done, so its result is never dropped.
+- The entity's supervision **always stops** the executor and publishes a `SupervisionEvent` (`ExecutorSupervision.CreateStopping`; `WorkflowSupervisor` keeps its own strategy). A restart would lose the executor's state and hang the run, and escalating would restart the entity.
 - `remember-entities` is off, idle passivation is off, and an entity passivates only once its run is over. Shard count is fixed at 100 (`ExecutionShards.NumberOfShards`); never change it in a running cluster. Shard state is `ddata`, on the `worker` role; other nodes run a proxy.
-- The row is removed only after the executor has stopped in a terminal state (the executor stays up for its terminal grace period, 60s by default, so the row lives that long after the run ends; a crash then only leaves a row whose history is terminal).
+- The row is removed only after the executor has stopped in a terminal state (the executor stays up for its terminal grace period, 60s by default, so the row lives that long after the run ends). Before removing it the entity reads history: if it is not terminal (the executor's own status write failed) the entity writes the terminal state, end time and the error it got from the executor's terminal event (already redacted); a status that is already terminal is never overwritten. That write and the removal are retried with growing backoff (1s, doubling, at most 30s) until they succeed or the entity stops; an entity that stops first releases the row, and recovery finishes the job.
+- **An executor that stops with no terminal state on a healthy node is not resumed.** Resuming would repeat the crashing step on every scan. The entity confirms it still owns the row with `TryClaim(self -> self)`: if so it fails the run (reason "The workflow executor stopped unexpectedly...", not the "node stopped" text) through the same path recovery uses; if not (ownership was lost) it writes nothing and publishes no terminal event. A store error is retried with the same backoff. Resume is only for node failure.
+- A run that leaves a node without a terminal event (its row released when the entity stopped, or ownership lost) is announced on that node's `EventStream` as `ExecutionLeftNode` (local only, never sent to another node). `ExecutionMetricsRecorder` drops the run from its running set and the active gauge without counting an outcome, and ignores a run it never counted.
 - Rebalancing must never kill a run: new shards go to the worker with the fewest shards, and a rebalance moves only shards that `GetClusterShardingStats` shows with no entities (incomplete stats: nothing moves). A shard that gets its first entity between the stats and the handoff is still stopped; its run is then released and recovered, not lost.
 
 ## Recovery
@@ -48,11 +53,24 @@ A cluster singleton (on worker nodes) compares ownership rows with current membe
 
 - history already terminal: removes the row;
 - resumable with a usable checkpoint: restarts the executor from it;
+- resumable with a checkpoint saying it was resumed three times without completing a node: **Failed**, naming that;
 - otherwise: writes **Failed** (end time, reason "The node running this execution stopped ...") to history, creating the record if missing, publishes the normal terminal events, then removes the row. If history can't be written the row is released, so the next scan retries.
 
 Only members **removed** by the split-brain resolver count as gone, never merely unreachable ones. An owner must have been absent for the down-removal margin (25s by default, a little over the resolver's `stable-after`) before its rows are acted on; this counts from the removal, or from the first scan that missed it, so a singleton that has just moved or started waits too.
 
 A node that is downed stops its host process, so the orchestrator restarts it.
+
+## Graceful shutdown (plan 4.4.6)
+
+Configured by `Cluster:DrainTimeoutSeconds` (default 30, must be 0 or more; 0 skips the wait). On host stop, in `ClusterHostedService.StopAsync`, before CoordinatedShutdown:
+
+1. The node is marked **draining** (`NodeDrain`). It then starts no run: an entity asked to place one sends it back to the region with a **new** execution id and the original requester (so it lands on another shard, and the caller gets the new id), and counts a hop in `PlaceExecution.Hops`. After 10 hops (a cluster that is all draining, or one node) the requester gets a `Status.Failure` saying the cluster is shutting down, instead of a loop. A `RecoverExecution` is ignored (the next scan asks again). Status and cancel keep working.
+2. It waits until no run executing on the node is unfinished, or the timeout passes. Entities count themselves in when they accept a run and out when it reaches a terminal state, so a run that has ended and only waits out its grace period or its row removal does not hold the drain up. The wait is a `TaskCompletionSource`, not polling.
+3. CoordinatedShutdown runs as before. A run still unfinished has its entity stop and release its row, and another node's recovery fails it (the default) or resumes it (`ResumeOnFailover`, from the last checkpoint, without repeating completed steps).
+
+A node that was downed or removed (or is leaving already) skips the drain: its runs are being recovered elsewhere. The drain also ends if the node is removed while it waits.
+
+Timeouts. `HostOptions.ShutdownTimeout` is raised to at least drain + 30s when clustering is on (a larger configured value is kept); the 30s covers the cluster leave and shard handoff. The shard `handoff-timeout` is set to 15s (entities stop in moments), and the `cluster-sharding-shutdown-region` shutdown phase to 20s, because Akka's default of 10s is shorter than a handoff may take and would abandon it. **An orchestrator's termination grace period (for example Kubernetes `terminationGracePeriodSeconds`) must be at least drain + 30s**, or the process is killed in the middle of the drain and its runs are recovered as for a crash, after the down-removal margin.
 
 ## Not covered here
 

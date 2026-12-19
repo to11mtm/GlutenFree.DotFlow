@@ -54,4 +54,11 @@ public sealed record ExecutionCheckpoint
 
     /// <summary>Why this checkpoint can't be resumed (for example a loop in flight), or <c>null</c>.</summary>
     public string? NotResumableReason { get; init; }
+
+    /// <summary>
+    /// How many times in a row this run was resumed without completing a node since: 0 for a run that wasn't
+    /// resumed or has made progress. Recovery stops resuming a run at <c>RecoveryPlanner.MaxResumesWithoutProgress</c>,
+    /// so a run that kills its process can't take down node after node.
+    /// </summary>
+    public int ResumesWithoutProgress { get; init; }
 }

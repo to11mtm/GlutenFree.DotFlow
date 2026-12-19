@@ -40,6 +40,27 @@ public sealed class ClusterOptionsTests
     }
 
     [Fact]
+    public void TheDrainTimeout_DefaultsToThirtySeconds_AndZeroIsAllowed()
+    {
+        var options = Valid();
+
+        options.DrainTimeoutSeconds.Should().Be(30);
+        options.DrainTimeout.Should().Be(TimeSpan.FromSeconds(30));
+        options.DrainTimeoutSeconds = 0;
+        options.Validate().Should().BeEmpty();
+        options.DrainTimeout.Should().Be(TimeSpan.Zero);
+    }
+
+    [Fact]
+    public void ANegativeDrainTimeout_IsRejected_NamingTheSetting()
+    {
+        var options = Valid();
+        options.DrainTimeoutSeconds = -1;
+
+        options.Validate().Should().ContainSingle().Which.Should().Contain("Cluster:DrainTimeoutSeconds");
+    }
+
+    [Fact]
     public void AValidEnabledConfiguration_PassesWithoutWarnings()
     {
         var options = Valid();

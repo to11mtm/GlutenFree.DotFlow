@@ -337,6 +337,42 @@ public sealed class ExecutorCheckpointTests : TestKit
     }
 
     [Fact]
+    public void AFreshRun_NeverCountsResumes()
+    {
+        var g = Linear(out _, out _, out _);
+        var sink = new RecordingSink();
+
+        RunToEnd(g.Build(), g.Services(), Guid.NewGuid(), sink).Should().BeOfType<WorkflowCompleted>();
+
+        sink.Saved.Should().NotBeEmpty().And.OnlyContain(c => c.ResumesWithoutProgress == 0);
+    }
+
+    [Fact]
+    public void AResumedRun_CountsFromItsFirstCheckpoint_BeforeAnyNodeStarts_AndResetsOnceANodeCompletes()
+    {
+        var g = Linear(out _, out _, out _);
+        var id = Guid.NewGuid();
+        var first = new RecordingSink();
+        RunToEnd(g.Build(), g.Services(), id, first).Should().BeOfType<WorkflowCompleted>();
+        var cp = first.Saved.First(c => c.StartedNodes.Contains("b")) with { ResumesWithoutProgress = 1 };
+        g.Log.Clear();
+
+        // Hold the first checkpoint of the resumed run: it must be saved before node b is started.
+        var resumed = new RecordingSink { BlockWhen = c => c.Sequence == cp.Sequence + 1 };
+        var (executor, probe) = Launch(g.Build(), g.Services(), id, resumed, cp);
+        AwaitAssert(() => resumed.Arrived.Should().Be(1), Timeout);
+        g.Log.Snapshot().Should().BeEmpty(because: "the resume is counted before the node that may kill the process starts");
+        resumed.Release();
+        probe.FishForMessage(m => m is WorkflowCompleted, Timeout);
+        probe.Watch(executor);
+        probe.ExpectTerminated(executor, Timeout);
+
+        resumed.Saved[0].ResumesWithoutProgress.Should().Be(2, because: "one more resume with no node completed since");
+        resumed.Saved[^1].CompletedNodes.Count.Should().BeGreaterThan(cp.CompletedNodes.Count);
+        resumed.Saved[^1].ResumesWithoutProgress.Should().Be(0, because: "progress was made");
+    }
+
+    [Fact]
     public void ACrashInARetryDelay_KeepsTheAttemptCount()
     {
         var g = new Builder();
