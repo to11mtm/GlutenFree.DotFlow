@@ -95,6 +95,61 @@ public sealed class ClusterDrainTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task TheDrain_WaitsUntilTheEndOfTheRunIsInHistory_WithTheRealExecutor()
+    {
+        // The executor announces the end first and saves it afterwards. A node that left in between would leave a
+        // finished run behind as Running, which recovery then fails or runs again.
+        var modules = new IWorkflowModule[] { new PassModule("drain.a") };
+        var n1 = await this.harness.AddNodeAsync("n1", startSharding: false);
+        n1.ExtraModules = modules;
+        var provider = this.RealExecutorServices(n1, modules);
+        n1.ExecutorOverride = start => ExecutorPropsFactories.Default(start with { ServiceProvider = provider });
+        n1.StartSharding();
+        var historyIsSlow = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        n1.History.UpdateGate = historyIsSlow;
+        var definition = FindingDefs.Definition(new[] { FindingDefs.Node("a", "drain.a") }, System.Array.Empty<ConnectionDefinition>());
+        var id = (await this.harness.StartRunAsync(n1, definition)).ExecutionId;
+        await ClusterHarness.Eventually(() => n1.History.Gated > 0, 60, "the run has ended and its status is being saved");
+
+        var drain = ClusterDrain.RunAsync(n1.System, n1.Services.Drain, TimeSpan.FromSeconds(60));
+
+        await ClusterHarness.StaysFalse(() => drain.IsCompleted, TimeSpan.FromSeconds(1.5), "the end is not in history yet");
+        historyIsSlow.SetResult();
+        (await drain.WaitAsync(TimeSpan.FromSeconds(30))).Should().Be(DrainOutcome.Drained);
+        (await this.harness.History.GetExecutionAsync(id))!.State.Should().Be(ExecutionState.Completed);
+    }
+
+    [Fact]
+    public async Task TheDrainStarts_AsSoonAsTheHostBeginsToStop_NotWhenItsTurnComes()
+    {
+        var n1 = await this.harness.AddNodeAsync("n1");
+        var lifetime = new FakeLifetime();
+        var service = new ClusterHostedService(n1.System, n1.Services.Drain, new ClusterOptions { DrainTimeoutSeconds = 5 }, lifetime: lifetime);
+        await service.StartAsync(CancellationToken.None);
+        n1.Services.Drain.IsDraining.Should().BeFalse();
+
+        lifetime.StopApplication();
+
+        // StopAsync is never called here: the web server may hold the host's stop for as long as a request is open.
+        await ClusterHarness.Eventually(() => n1.Services.Drain.IsDraining, 10);
+        await ClusterHarness.Eventually(() => n1.System.AsCluster().IsTerminated, 60);
+        await service.StopAsync(CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(30));
+    }
+
+    private sealed class FakeLifetime : IHostApplicationLifetime
+    {
+        private readonly CancellationTokenSource stopping = new();
+
+        public CancellationToken ApplicationStarted => CancellationToken.None;
+
+        public CancellationToken ApplicationStopping => this.stopping.Token;
+
+        public CancellationToken ApplicationStopped => CancellationToken.None;
+
+        public void StopApplication() => this.stopping.Cancel();
+    }
+
+    [Fact]
     public async Task TheHostStop_DrainsBeforeItLeavesTheCluster_SoARunningRunCompletesOnItsNode()
     {
         var n1 = await this.harness.AddNodeAsync("n1");

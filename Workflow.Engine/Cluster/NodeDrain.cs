@@ -7,7 +7,7 @@ namespace Workflow.Engine.Cluster;
 /// <summary>
 /// Phase 4.4.6 — a node's drain state. Entities count the runs executing on this node; once the node is
 /// draining it takes no new run, and <see cref="WhenIdle"/> completes when the last unfinished run is over.
-/// A run that has ended (and only waits out its terminal grace period) is not counted.
+/// A run whose end is recorded in history (and only waits out its terminal grace period) is not counted.
 /// </summary>
 public sealed class NodeDrain
 {

@@ -365,6 +365,7 @@ public sealed class ExecutorCheckpointTests : TestKit
         resumed.Release();
         probe.FishForMessage(m => m is WorkflowCompleted, Timeout);
         probe.Watch(executor);
+        probe.ExpectMsg<Workflow.Engine.Cluster.ExecutionEndRecorded>(Timeout);
         probe.ExpectTerminated(executor, Timeout);
 
         resumed.Saved[0].ResumesWithoutProgress.Should().Be(2, because: "one more resume with no node completed since");
@@ -426,6 +427,7 @@ public sealed class ExecutorCheckpointTests : TestKit
 
         probe.FishForMessage(m => m is WorkflowCompleted, Timeout);
         probe.Watch(executor);
+        probe.ExpectMsg<Workflow.Engine.Cluster.ExecutionEndRecorded>(Timeout);
         probe.ExpectTerminated(executor, Timeout);
 
         var marked = sink.Saved.Where(cp => cp.NotResumableReason != null).ToList();
@@ -653,6 +655,7 @@ public sealed class ExecutorCheckpointTests : TestKit
         var (executor, probe) = Launch(definition, services, id, sink, resumeFrom);
         var terminal = probe.FishForMessage(m => m is WorkflowCompleted or WorkflowFailed, Timeout);
         probe.Watch(executor);
+        probe.ExpectMsg<Workflow.Engine.Cluster.ExecutionEndRecorded>(Timeout);
         probe.ExpectTerminated(executor, Timeout);
         return terminal;
     }

@@ -111,6 +111,16 @@ public sealed class RecoveryPlannerTests
             .Should().BeOfType<RecoveryPlan.Fail>();
     }
 
+    [Fact]
+    public void ARunHandedOverByAPlannedStop_IsResumed_AndItsResumeCountStartsAgain()
+    {
+        var row = Row(resumable: true, checkpoint: this.Stored(Checkpoint() with { ResumesWithoutProgress = RecoveryPlanner.MaxResumesWithoutProgress }));
+
+        RecoveryPlanner.Decide(this.id, row, History(ExecutionState.Running), this.protector, this.codec, released: true)
+            .Should().BeOfType<RecoveryPlan.Resume>().Which.Checkpoint.ResumesWithoutProgress.Should().Be(0);
+        this.Decide(row, History(ExecutionState.Running)).Should().BeOfType<RecoveryPlan.Fail>(because: "a node that died may have been killed by the run");
+    }
+
     private static ExecutionRecord History(ExecutionState state) => new(Guid.NewGuid(), Guid.NewGuid(), state, DateTimeOffset.UtcNow);
 
     private RecoveryPlan Decide(ExecutionOwnership? row, ExecutionRecord? history)

@@ -21,29 +21,42 @@ public sealed class ClusterHostedService : IHostedService
     private readonly NodeDrain drain;
     private readonly ClusterOptions options;
     private readonly ILogger? logger;
+    private readonly IHostApplicationLifetime? lifetime;
+    private readonly Lazy<Task> stop;
 
     /// <summary>Initializes a new instance of the <see cref="ClusterHostedService"/> class.</summary>
     /// <param name="system">The actor system; resolving it starts it and joins the cluster.</param>
     /// <param name="drain">This node's drain state.</param>
     /// <param name="options">The cluster options (the drain timeout).</param>
     /// <param name="loggerFactory">The logger factory.</param>
-    public ClusterHostedService(ActorSystem system, NodeDrain drain, ClusterOptions options, ILoggerFactory? loggerFactory = null)
+    /// <param name="lifetime">The host lifetime; with it the drain starts as soon as the host begins to stop.</param>
+    public ClusterHostedService(ActorSystem system, NodeDrain drain, ClusterOptions options, ILoggerFactory? loggerFactory = null, IHostApplicationLifetime? lifetime = null)
     {
         this.system = system;
         this.drain = drain;
         this.options = options;
         this.logger = loggerFactory?.CreateLogger("Workflow.Cluster");
+        this.lifetime = lifetime;
+        this.stop = new Lazy<Task>(() => Task.Run(this.DrainAndLeaveAsync));
     }
 
     /// <inheritdoc/>
-    public Task StartAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+    public Task StartAsync(CancellationToken cancellationToken)
+    {
+        // Hosted services stop one after another, and the web server goes first: it waits for open requests (an
+        // "execute and wait" can last minutes) with the time this service needs. So don't wait for our turn.
+        this.lifetime?.ApplicationStopping.Register(() => _ = this.stop.Value);
+        return Task.CompletedTask;
+    }
 
     /// <inheritdoc/>
-    public async Task StopAsync(CancellationToken cancellationToken)
+    public Task StopAsync(CancellationToken cancellationToken) => this.stop.Value.WaitAsync(cancellationToken);
+
+    private async Task DrainAndLeaveAsync()
     {
         // Runs still unfinished after the drain are released by their entities when CoordinatedShutdown hands the
         // shards off, and failed or resumed by another node.
-        await ClusterDrain.RunAsync(this.system, this.drain, this.options.DrainTimeout, this.logger, cancellationToken).ConfigureAwait(false);
-        await CoordinatedShutdown.Get(this.system).Run(CoordinatedShutdown.ClrExitReason.Instance).WaitAsync(cancellationToken).ConfigureAwait(false);
+        await ClusterDrain.RunAsync(this.system, this.drain, this.options.DrainTimeout, this.logger).ConfigureAwait(false);
+        await CoordinatedShutdown.Get(this.system).Run(CoordinatedShutdown.ClrExitReason.Instance).ConfigureAwait(false);
     }
 }

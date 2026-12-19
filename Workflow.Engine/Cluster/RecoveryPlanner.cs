@@ -39,13 +39,18 @@ public static class RecoveryPlanner
     /// <param name="history">The history record, or <c>null</c> when there is none.</param>
     /// <param name="protector">Decrypts the checkpoint.</param>
     /// <param name="codec">Reads the checkpoint.</param>
+    /// <param name="released">
+    /// Whether the previous owner handed the run over (a planned stop), so it can't be what killed the node: the
+    /// count of resumes without progress starts again. Otherwise rolling restarts would fail a run with a long step.
+    /// </param>
     /// <returns>The plan.</returns>
     public static RecoveryPlan Decide(
         Guid executionId,
         ExecutionOwnership? row,
         ExecutionRecord? history,
         IExecutionCheckpointProtector protector,
-        ExecutionCheckpointCodec codec)
+        ExecutionCheckpointCodec codec,
+        bool released = false)
     {
         if (history is { State: ExecutionState.Completed or ExecutionState.Failed or ExecutionState.Cancelled })
         {
@@ -90,6 +95,11 @@ public static class RecoveryPlanner
         if (checkpoint.NotResumableReason is { Length: > 0 } why)
         {
             return Fail($", and it could not be resumed: {why}");
+        }
+
+        if (released)
+        {
+            checkpoint = checkpoint with { ResumesWithoutProgress = 0 };
         }
 
         if (checkpoint.ResumesWithoutProgress >= MaxResumesWithoutProgress)

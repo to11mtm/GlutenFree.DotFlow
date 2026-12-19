@@ -65,6 +65,25 @@ public sealed class ExecutionRecoveryTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task AnEntityStoppedWhileItsClaimIsUnderWay_HandsTheRunBack()
+    {
+        // The claim went through but nobody is left to hear it: the row would name a live node that doesn't run it.
+        var n1 = await this.harness.AddNodeAsync("n1");
+        var id = Guid.NewGuid();
+        var reply = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        n1.Ownership.HoldNextClaimReply(reply);
+        await this.harness.History.CreateExecutionAsync(new ExecutionRecord(id, Guid.NewGuid(), ExecutionState.Running, DateTimeOffset.UtcNow));
+        await this.harness.Ownership.TryCreateAsync(id, Guid.NewGuid(), DeadOwner, resumable: false);
+        await n1.Ownership.ClaimReplyHeld.Task.WaitAsync(TimeSpan.FromSeconds(60));
+
+        n1.System.ActorSelection($"/system/sharding/{ExecutionShards.TypeName}/{ExecutionShards.ShardId(id)}/{ExecutionShards.EntityId(id)}").Tell(PoisonPill.Instance);
+
+        await ClusterHarness.Eventually(async () => (await this.harness.History.GetExecutionAsync(id))!.State == ExecutionState.Failed, 30, "the next scan recovers it");
+        reply.SetResult();
+        await ClusterHarness.Eventually(async () => await this.harness.Ownership.GetAsync(id) is null, 30);
+    }
+
+    [Fact]
     public async Task KillingTheOldestNode_StillRecoversItsRuns_ThroughTheMovedSingleton()
     {
         var n1 = await this.harness.AddNodeAsync("n1");

@@ -42,7 +42,14 @@ public sealed class ExecutionEntity : ReceiveActor, IWithUnboundedStash
     private Guid executionId;
     private bool ownsRow;
     private bool terminal;
+    private EndState endState;
     private bool counted;
+
+    // A create or claim is in flight: the row may already name this node although ownsRow is still false.
+    private bool acquiring;
+
+    // The previous owner handed the run over (a planned stop or a moved shard), rather than dying with it.
+    private bool recoveredFromRelease;
     private TerminalInfo? terminalInfo;
     private IActorRef? executor;
 
@@ -77,11 +84,17 @@ public sealed class ExecutionEntity : ReceiveActor, IWithUnboundedStash
         // The executor (a child) is already stopped, so nothing on this node keeps running it.
         if (this.ownsRow)
         {
-            _ = ReleaseAsync(this.services, this.executionId, this.owner);
+            _ = SettleAndReleaseAsync(this.services, this.executionId, this.owner, this.terminalInfo);
             if (!this.terminal)
             {
                 this.PublishLeft();
             }
+        }
+        else if (this.acquiring)
+        {
+            // The reply of the create or claim will find nobody. If it went through, the row would name a live node
+            // that does not run it, and nobody would recover it.
+            _ = ReleaseAsync(this.services, this.executionId, this.owner);
         }
 
         base.PostStop();
@@ -97,6 +110,36 @@ public sealed class ExecutionEntity : ReceiveActor, IWithUnboundedStash
         catch (Exception)
         {
             // The system is going down: nothing is counting any more.
+        }
+    }
+
+    // Stopping before the end of a finished run was recorded: try once more, so recovery doesn't take it for unfinished.
+    private static async Task SettleAndReleaseAsync(ExecutionPlacementServices services, Guid id, string owner, TerminalInfo? info)
+    {
+        try
+        {
+            await SettleHistoryAsync(services, id, info, CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception)
+        {
+            // The store is down: recovery decides from what history says.
+        }
+
+        await ReleaseAsync(services, id, owner).ConfigureAwait(false);
+    }
+
+    // Makes sure history says how the run ended. A terminal status is final: only a run still shown as unfinished gets one.
+    private static async Task SettleHistoryAsync(ExecutionPlacementServices services, Guid id, TerminalInfo? info, CancellationToken token)
+    {
+        if (info is null)
+        {
+            return;
+        }
+
+        var record = await services.History.GetExecutionAsync(id, token).ConfigureAwait(false);
+        if (record is not null && !IsTerminal(record.State))
+        {
+            await services.History.UpdateExecutionStatusAsync(id, info.State, info.At, info.Error, token).ConfigureAwait(false);
         }
     }
 
@@ -160,6 +203,7 @@ public sealed class ExecutionEntity : ReceiveActor, IWithUnboundedStash
         var ownerString = this.owner;
         var definition = place.Create.Definition;
 
+        this.acquiring = true;
         this.Become(this.Creating);
 
         Task.Run(async () =>
@@ -237,6 +281,7 @@ public sealed class ExecutionEntity : ReceiveActor, IWithUnboundedStash
 
     private void OnCreated(CreateResult result)
     {
+        this.acquiring = false;
         switch (result.Outcome)
         {
             case CreateOutcome.Duplicate:
@@ -316,6 +361,10 @@ public sealed class ExecutionEntity : ReceiveActor, IWithUnboundedStash
             m.Cancelled ? ExecutionState.Cancelled : ExecutionState.Failed,
             DateTimeOffset.UtcNow,
             m.Cancelled ? "Cancelled by user" : ExecutionSecrets.For(this.executionId).Text(m.Error.Message)));
+
+        // Only now may a draining node stop waiting for this run: the terminal event comes before the history write.
+        this.Receive<ExecutionEndRecorded>(_ => this.SettleThenLeave());
+        this.Receive<EndSettled>(_ => this.OnEndSettled());
         this.Receive<PlaceExecution>(m => this.Sender.Tell(new Status.Failure(new InvalidOperationException($"Execution {m.ExecutionId} already exists"))));
         this.Receive<RecoverExecution>(_ => { /* we hold this run: the dead owner's claim is stale */ });
         this.Receive<Terminated>(t =>
@@ -331,14 +380,16 @@ public sealed class ExecutionEntity : ReceiveActor, IWithUnboundedStash
         {
             this.executor = null;
             this.BecomeFinishing();
-            if (this.terminal)
-            {
-                this.RemoveRow();
-            }
-            else
+            if (!this.terminal)
             {
                 this.ConfirmOwnership();
             }
+            else if (this.endState != EndState.Settling)
+            {
+                this.RemoveRow();
+            }
+
+            // else: the end is being settled right now; EndSettled removes the row.
         });
 
         // Anything else from the executor (progress, pause notices, ...) is of no interest here.
@@ -350,15 +401,14 @@ public sealed class ExecutionEntity : ReceiveActor, IWithUnboundedStash
     private void MarkTerminal(ExecutionState state, DateTimeOffset at, string? error)
     {
         this.terminal = true;
-        this.Leave();
         this.terminalInfo = new TerminalInfo(state, this.terminalInfo?.At ?? at, error ?? this.terminalInfo?.Error);
     }
 
     // ── Finishing: the run is over (or never started); only the row is left ───────────────────
 
+    // The run keeps counting for a drain until the entity stops: its history and row are not settled yet.
     private void BecomeFinishing()
     {
-        this.Leave();
         this.Become(() =>
         {
             this.Receive<GetWorkflowStatus>(m => this.NotFound(m, passivate: false));
@@ -366,6 +416,11 @@ public sealed class ExecutionEntity : ReceiveActor, IWithUnboundedStash
             this.Receive<PlaceExecution>(m => this.Sender.Tell(new Status.Failure(new InvalidOperationException($"Execution {m.ExecutionId} already exists"))));
             this.Receive<FailureWritten>(this.OnFailureWritten);
             this.Receive<OwnershipChecked>(this.OnOwnershipChecked);
+            this.Receive<EndSettled>(_ =>
+            {
+                this.OnEndSettled();
+                this.RemoveRow();
+            });
             this.Receive<RowSettled>(_ =>
             {
                 this.ownsRow = false;
@@ -457,7 +512,7 @@ public sealed class ExecutionEntity : ReceiveActor, IWithUnboundedStash
         var svc = this.services;
         var id = this.executionId;
         var ownerString = this.owner;
-        var info = this.terminalInfo;
+        var info = this.endState == EndState.Settled ? null : this.terminalInfo;
         var token = this.stopping.Token;
 
         Task.Run(async () =>
@@ -466,17 +521,7 @@ public sealed class ExecutionEntity : ReceiveActor, IWithUnboundedStash
             {
                 try
                 {
-                    if (info is not null)
-                    {
-                        var record = await svc.History.GetExecutionAsync(id, token).ConfigureAwait(false);
-
-                        // A terminal status is final: only a run still shown as unfinished gets one.
-                        if (record is not null && !IsTerminal(record.State))
-                        {
-                            await svc.History.UpdateExecutionStatusAsync(id, info.State, info.At, info.Error, token).ConfigureAwait(false);
-                        }
-                    }
-
+                    await SettleHistoryAsync(svc, id, info, token).ConfigureAwait(false);
                     await svc.Ownership.TryRemoveAsync(id, ownerString, token).ConfigureAwait(false);
                     return new RowSettled(null);
                 }
@@ -495,6 +540,44 @@ public sealed class ExecutionEntity : ReceiveActor, IWithUnboundedStash
         }).PipeTo(this.Self);
     }
 
+    /// <summary>The executor's own writes are done; repair the history if they failed, then stop counting the run.</summary>
+    private void SettleThenLeave()
+    {
+        this.endState = EndState.Settling;
+        var svc = this.services;
+        var id = this.executionId;
+        var info = this.terminalInfo;
+        var token = this.stopping.Token;
+        Task.Run(async () =>
+        {
+            for (var attempt = 0; ; attempt++)
+            {
+                try
+                {
+                    await SettleHistoryAsync(svc, id, info, token).ConfigureAwait(false);
+                    return EndSettled.Instance;
+                }
+                catch (Exception)
+                {
+                    try
+                    {
+                        await Task.Delay(svc.Options.Backoff(attempt), token).ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        return EndSettled.Instance;
+                    }
+                }
+            }
+        }).PipeTo(this.Self);
+    }
+
+    private void OnEndSettled()
+    {
+        this.endState = EndState.Settled;
+        this.Leave();
+    }
+
     private static bool IsTerminal(ExecutionState state) => state is ExecutionState.Completed or ExecutionState.Failed or ExecutionState.Cancelled;
 
     // ── Recover ─────────────────────────────────────────────────────────────────────────────
@@ -510,8 +593,11 @@ public sealed class ExecutionEntity : ReceiveActor, IWithUnboundedStash
 
         this.counted = true;
         this.executionId = recover.ExecutionId;
+        this.recoveredFromRelease = string.Equals(recover.DeadOwner, ExecutionOwner.Released, StringComparison.Ordinal);
         var svc = this.services;
         var ownerString = this.owner;
+        var token = this.stopping.Token;
+        this.acquiring = true;
         this.Become(this.Recovering);
 
         Task.Run(async () =>
@@ -528,6 +614,8 @@ public sealed class ExecutionEntity : ReceiveActor, IWithUnboundedStash
                 // From here this node owns the row. Anything that goes wrong must hand it back.
                 try
                 {
+                    // The entity may have stopped while the claim was under way; its own release came too early then.
+                    token.ThrowIfCancellationRequested();
                     var row = await svc.Ownership.GetAsync(recover.ExecutionId).ConfigureAwait(false);
                     var history = await svc.History.GetExecutionAsync(recover.ExecutionId).ConfigureAwait(false);
                     return new Claimed(true, row, history, null);
@@ -559,6 +647,7 @@ public sealed class ExecutionEntity : ReceiveActor, IWithUnboundedStash
 
     private void OnClaimed(Claimed claimed)
     {
+        this.acquiring = false;
         if (!claimed.Ok)
         {
             if (claimed.Error is not null)
@@ -573,7 +662,7 @@ public sealed class ExecutionEntity : ReceiveActor, IWithUnboundedStash
         }
 
         this.ownsRow = true;
-        var plan = RecoveryPlanner.Decide(this.executionId, claimed.Row, claimed.History, this.services.Protector, this.services.Codec);
+        var plan = RecoveryPlanner.Decide(this.executionId, claimed.Row, claimed.History, this.services.Protector, this.services.Codec, this.recoveredFromRelease);
         switch (plan)
         {
             case RecoveryPlan.Resume resume:
@@ -679,6 +768,14 @@ public sealed class ExecutionEntity : ReceiveActor, IWithUnboundedStash
         this.RemoveRow();
     }
 
+    /// <summary>Whether the end of the run is in history for certain.</summary>
+    private enum EndState
+    {
+        Open,
+        Settling,
+        Settled,
+    }
+
     private enum CreateOutcome
     {
         Created,
@@ -698,6 +795,11 @@ public sealed class ExecutionEntity : ReceiveActor, IWithUnboundedStash
     private sealed record TerminalInfo(ExecutionState State, DateTimeOffset At, string? Error);
 
     private sealed record OwnershipChecked(Claimed? Claimed);
+
+    private sealed class EndSettled
+    {
+        public static readonly EndSettled Instance = new();
+    }
 
     private sealed class ExecutorStopped
     {

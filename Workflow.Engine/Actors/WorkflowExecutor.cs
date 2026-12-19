@@ -14,6 +14,7 @@ using Akka.Event;
 using Akka.Pattern;
 using LanguageExt;
 using Workflow.Core.Models;
+using Workflow.Engine.Cluster;
 using Workflow.Engine.Messages;
 using Workflow.Engine.Models;
 using Workflow.Engine.Services;
@@ -104,6 +105,9 @@ public partial class WorkflowExecutor : ReceiveActor
 
     /// <summary>§12.2: persistence writes launched but not yet acknowledged (piped back to Self).</summary>
     private int _pendingPersistence;
+
+    /// <summary>Whether the parent was told that this ended run's history writes are done.</summary>
+    private bool _endRecorded;
 
     /// <summary>§12.2: set once the run is Completed/Failed/Cancelled; the actor stops when writes drain.</summary>
     private bool _stopWhenDrained;
@@ -2736,6 +2740,14 @@ public partial class WorkflowExecutor : ReceiveActor
 
     private void TryStopWhenDrained()
     {
+        // The end of the run was announced before it was saved. Say when the writes are done too, so a node that
+        // is shutting down doesn't go while history still shows the run as unfinished.
+        if (_stopWhenDrained && !_endRecorded && _pendingPersistence <= 0)
+        {
+            _endRecorded = true;
+            Context.Parent.Tell(new ExecutionEndRecorded(_executionId));
+        }
+
         if (_stopWhenDrained && _graceElapsed && _pendingPersistence <= 0)
         {
             StopSelf("persistence drained");

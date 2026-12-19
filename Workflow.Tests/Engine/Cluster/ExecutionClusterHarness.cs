@@ -366,7 +366,7 @@ public sealed class GuardedOwnershipStore : IExecutionOwnershipStore
         return this.inner.TrySaveCheckpointAsync(executionId, owner, sequence, checkpoint, ct);
     }
 
-    public Task<bool> TryClaimAsync(Guid executionId, string expectedOwner, string newOwner, CancellationToken ct = default)
+    public async Task<bool> TryClaimAsync(Guid executionId, string expectedOwner, string newOwner, CancellationToken ct = default)
     {
         this.Guard();
         if (expectedOwner == newOwner && this.FailSelfClaims > 0)
@@ -375,8 +375,24 @@ public sealed class GuardedOwnershipStore : IExecutionOwnershipStore
             throw new InvalidOperationException("the store is down");
         }
 
-        return this.inner.TryClaimAsync(executionId, expectedOwner, newOwner, ct);
+        var claimed = await this.inner.TryClaimAsync(executionId, expectedOwner, newOwner, ct).ConfigureAwait(false);
+        if (newOwner == this.node.Owner && Interlocked.Exchange(ref this.claimReplyGate, null) is { } gate)
+        {
+            this.ClaimReplyHeld.TrySetResult();
+            await gate.Task.ConfigureAwait(false);
+        }
+
+        return claimed;
     }
+
+    private TaskCompletionSource? claimReplyGate;
+
+    /// <summary>Gets a source that completes when a claim by this node went through but its reply is being held.</summary>
+    public TaskCompletionSource ClaimReplyHeld { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    /// <summary>Holds the reply of this node's next claim (the row is already changed) until the gate opens.</summary>
+    /// <param name="gate">The gate.</param>
+    public void HoldNextClaimReply(TaskCompletionSource gate) => this.claimReplyGate = gate;
 
     public Task<ExecutionOwnership?> GetAsync(Guid executionId, CancellationToken ct = default)
     {
@@ -524,6 +540,8 @@ public sealed class FakeExecutor : ReceiveActor
         this.Receive<Fail>(m => this.Finish(ExecutionState.Failed, m.Error));
         this.Receive<Written>(_ =>
         {
+            Context.Parent.Tell(new ExecutionEndRecorded(this.start.ExecutionId));
+
             // A real executor outlives its terminal event by a grace period: the gate stands in for it.
             var self = this.Self;
             if (this.node.StopGate is { } gate)
