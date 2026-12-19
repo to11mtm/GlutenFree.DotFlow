@@ -562,6 +562,27 @@ public sealed class PropertiesPanelTests : TestContext
     }
 
     [Fact]
+    public void WorkflowMeta_ResumeOnFailover_LoadsChangesAndSavesAsOneUndoableEdit()
+    {
+        var doc = new DesignerDocument { Name = "wf", ResumeOnFailover = true };
+        var sel = new SelectionState();
+        var cmd = new CommandStack(doc);
+
+        var cut = this.Render(doc, sel, cmd);
+        cut.Find("[data-testid=wf-resume-on-failover]").HasAttribute("checked").Should().BeTrue();
+
+        cut.Find("[data-testid=wf-resume-on-failover]").Change(false);
+        cut.Find("[data-testid=wf-apply]").Click();
+
+        doc.ResumeOnFailover.Should().BeFalse();
+        cmd.IsDirty.Should().BeTrue();
+
+        cmd.Undo();
+
+        doc.ResumeOnFailover.Should().BeTrue();
+    }
+
+    [Fact]
     public void CodeEditor_MonacoLoadFails_UsesTextareaFallback()
     {
         // Loose JS interop returns default(false) for the Monaco create call → textarea stays.

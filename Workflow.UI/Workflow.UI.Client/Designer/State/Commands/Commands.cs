@@ -395,15 +395,15 @@ public sealed class SetConnectionTargetCommand : IDesignerCommand
 /// <summary>📝 Phase 3.3.b.3 — Edits workflow-level metadata (name/description/tags)~ ✨.</summary>
 public sealed class EditWorkflowMetaCommand : IDesignerCommand
 {
-    private readonly (string Name, string? Description, List<string> Tags) before;
-    private readonly (string Name, string? Description, List<string> Tags) after;
+    private readonly (string Name, string? Description, List<string> Tags, bool ResumeOnFailover) before;
+    private readonly (string Name, string? Description, List<string> Tags, bool ResumeOnFailover) after;
 
     /// <summary>Initializes a new instance of the <see cref="EditWorkflowMetaCommand"/> class~ 📝.</summary>
     /// <param name="before">The prior meta.</param>
     /// <param name="after">The new meta.</param>
     public EditWorkflowMetaCommand(
-        (string Name, string? Description, List<string> Tags) before,
-        (string Name, string? Description, List<string> Tags) after)
+        (string Name, string? Description, List<string> Tags, bool ResumeOnFailover) before,
+        (string Name, string? Description, List<string> Tags, bool ResumeOnFailover) after)
     {
         this.before = before;
         this.after = after;
@@ -418,12 +418,13 @@ public sealed class EditWorkflowMetaCommand : IDesignerCommand
     /// <inheritdoc/>
     public void Undo(DesignerDocument document) => Apply(document, this.before);
 
-    private static void Apply(DesignerDocument document, (string Name, string? Description, List<string> Tags) meta)
+    private static void Apply(DesignerDocument document, (string Name, string? Description, List<string> Tags, bool ResumeOnFailover) meta)
     {
         document.Name = meta.Name;
         document.Description = meta.Description;
         document.Tags.Clear();
         document.Tags.AddRange(meta.Tags);
+        document.ResumeOnFailover = meta.ResumeOnFailover;
     }
 }
 

@@ -26,6 +26,7 @@ using System.Text.Json;
 /// <param name="CreatedAt">Created timestamp.</param>
 /// <param name="UpdatedAt">Updated timestamp.</param>
 /// <param name="Tags">Optional tags.</param>
+/// <param name="ResumeOnFailover">Cluster only: resume on another node if this one fails. Missing means false.</param>
 public sealed record WorkflowDto(
     Guid Id,
     string Name,
@@ -38,7 +39,8 @@ public sealed record WorkflowDto(
     JsonElement? ErrorHandling,
     DateTimeOffset? CreatedAt,
     DateTimeOffset? UpdatedAt,
-    List<string>? Tags);
+    List<string>? Tags,
+    bool ResumeOnFailover = false);
 
 /// <summary>
 /// 🎯 Phase 3.3.a.0 — A graph node (module instance). Properties are raw <see cref="JsonElement"/>
