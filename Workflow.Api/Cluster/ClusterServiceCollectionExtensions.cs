@@ -1,0 +1,55 @@
+﻿// <copyright file="ClusterServiceCollectionExtensions.cs" company="GlutenFree">
+// Copyright (c) GlutenFree. All rights reserved.
+// </copyright>
+
+namespace Workflow.Api.Cluster;
+
+using Akka.Actor;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using Workflow.Engine.Cluster;
+
+/// <summary>Phase 4.4.0 — creates the ActorSystem, clustered or not, from the <c>Cluster</c> section.</summary>
+public static class ClusterServiceCollectionExtensions
+{
+    /// <summary>
+    /// Registers the <see cref="ClusterOptions"/> and the <see cref="ActorSystem"/>. With
+    /// <c>Cluster:Enabled</c> off the system is created with no configuration, exactly as before.
+    /// </summary>
+    /// <param name="services">The service collection.</param>
+    /// <param name="configuration">The app configuration.</param>
+    /// <returns>The same <paramref name="services"/> for chaining.</returns>
+    /// <exception cref="InvalidOperationException">Clustering is enabled and the options are invalid.</exception>
+    public static IServiceCollection AddDotFlowActorSystem(this IServiceCollection services, IConfiguration configuration)
+    {
+        var options = new ClusterOptions();
+        configuration.GetSection(ClusterOptions.SectionName).Bind(options);
+        options.ThrowIfInvalid();
+        services.AddSingleton(options);
+
+        services.AddSingleton(sp =>
+        {
+            if (!options.Enabled)
+            {
+                return ActorSystem.Create(ClusterOptions.SystemName);
+            }
+
+            var logger = sp.GetService<ILoggerFactory>()?.CreateLogger("Workflow.Cluster");
+            foreach (var warning in options.GetWarnings())
+            {
+                logger?.LogWarning("{Warning}", warning);
+            }
+
+            return ActorSystem.Create(ClusterOptions.SystemName, ClusterHocon.Build(options));
+        });
+
+        if (options.Enabled)
+        {
+            services.AddHostedService<ClusterHostedService>();
+        }
+
+        return services;
+    }
+}
