@@ -37,6 +37,11 @@
     </ItemGroup>
 
     <ItemGroup>
+        <!-- shared ownership-store contract, run here against Postgres -->
+        <Compile Include="..\Workflow.Tests\Persistence\ExecutionOwnershipStoreContract.cs" Link="Persistence\ExecutionOwnershipStoreContract.cs" />
+    </ItemGroup>
+
+    <ItemGroup>
         <ProjectReference Include="..\Workflow.Core\Workflow.Core.csproj" />
         <ProjectReference Include="..\Workflow.Modules.Database\Workflow.Modules.Database.csproj" />
         <!-- 🧬 Phase 2.4.b — typed linq family (compiler + cache + ALC runner + module)~ -->

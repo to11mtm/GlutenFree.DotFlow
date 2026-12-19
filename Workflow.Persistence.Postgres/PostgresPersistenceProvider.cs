@@ -39,6 +39,7 @@ public sealed class PostgresPersistenceProvider : IPersistenceProvider
         Variables = new PostgresVariableStore(_factory);
         Blobs = new PostgresBlobStore(_factory);
         Locks = new PostgresDistributedLock(connectionString);
+        ExecutionOwnership = new PostgresExecutionOwnershipStore(connectionString);
     }
 
     /// <inheritdoc/>
@@ -65,6 +66,9 @@ public sealed class PostgresPersistenceProvider : IPersistenceProvider
 
     /// <inheritdoc/>
     public IDistributedLock? Locks { get; }
+
+    /// <inheritdoc />
+    public IExecutionOwnershipStore? ExecutionOwnership { get; }
 
     /// <summary>Gets the connection string used by this provider~ .</summary>
     public string ConnectionString { get; }

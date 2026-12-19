@@ -87,6 +87,10 @@ public sealed class CompositePersistenceProvider : IPersistenceProvider
         _uniqueProviders.Select(p => p.Locks).FirstOrDefault(l => l is not null);
 
     /// <inheritdoc />
+    /// <remarks>Routed with execution history: ownership rows describe unfinished executions.</remarks>
+    public IExecutionOwnershipStore? ExecutionOwnership => _executionHistoryProvider.ExecutionOwnership;
+
+    /// <inheritdoc />
     /// <remarks>Initialises all unique sub-providers in parallel~ .</remarks>
     public async Task InitializeAsync(CancellationToken ct = default)
     {

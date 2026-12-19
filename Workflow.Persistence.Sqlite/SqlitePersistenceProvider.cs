@@ -48,6 +48,7 @@ public sealed class SqlitePersistenceProvider : IPersistenceProvider
         Blobs = new SqliteBlobStore(_factory);
         Webhooks = new SqliteWebhookRegistrationRepository(_factory);
         Locks = new SqliteDistributedLock(connectionString);
+        ExecutionOwnership = new SqliteExecutionOwnershipStore(connectionString);
     }
 
     /// <inheritdoc/>
@@ -74,6 +75,9 @@ public sealed class SqlitePersistenceProvider : IPersistenceProvider
 
     /// <inheritdoc/>
     public IDistributedLock? Locks { get; }
+
+    /// <inheritdoc />
+    public IExecutionOwnershipStore? ExecutionOwnership { get; }
 
     /// <summary>Gets the connection string used by this provider~ .</summary>
     public string ConnectionString { get; }
