@@ -38,6 +38,7 @@ public sealed class PostgresPersistenceProvider : IPersistenceProvider
         ExecutionHistory = new PostgresExecutionHistoryRepository(_factory);
         Variables = new PostgresVariableStore(_factory);
         Blobs = new PostgresBlobStore(_factory);
+        ExecutionOwnership = new PostgresExecutionOwnershipStore(connectionString);
     }
 
     /// <inheritdoc/>
@@ -61,6 +62,9 @@ public sealed class PostgresPersistenceProvider : IPersistenceProvider
     /// <inheritdoc />
     /// <remarks>CopilotNote: Postgres webhook repo is not implemented in V1 — deferred to Phase 4~ </remarks>
     public IWebhookRegistrationRepository? Webhooks => null;
+
+    /// <inheritdoc />
+    public IExecutionOwnershipStore? ExecutionOwnership { get; }
 
     /// <summary>Gets the connection string used by this provider~ .</summary>
     public string ConnectionString { get; }

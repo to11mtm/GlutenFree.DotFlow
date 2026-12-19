@@ -163,6 +163,8 @@ public sealed class MonitoringEndpointsTests
 
         public IWebhookRegistrationRepository? Webhooks => null;
 
+        public IExecutionOwnershipStore? ExecutionOwnership => null;
+
         public Task InitializeAsync(CancellationToken ct = default) => Task.CompletedTask;
 
         public Task<HealthCheckResult> HealthCheckAsync(CancellationToken ct = default)

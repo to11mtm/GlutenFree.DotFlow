@@ -67,6 +67,9 @@ public sealed class NatsPersistenceProvider : IPersistenceProvider
     /// <remarks>CopilotNote: NATS webhook repo is not implemented in V1 — deferred to Phase 4~ </remarks>
     public IWebhookRegistrationRepository? Webhooks => null;
 
+    /// <inheritdoc />
+    public IExecutionOwnershipStore? ExecutionOwnership => null;
+
     /// <summary>Gets the NATS server URL~ .</summary>
     public string NatsUrl { get; }
 

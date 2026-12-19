@@ -44,6 +44,9 @@ public interface IPersistenceProvider : IAsyncDisposable
     /// </remarks>
     IWebhookRegistrationRepository? Webhooks { get; }
 
+    /// <summary>Gets the cluster execution ownership store, or <c>null</c> if this provider doesn't support it.</summary>
+    IExecutionOwnershipStore? ExecutionOwnership { get; }
+
     /// <summary>
     /// Initializes the provider: runs migrations, creates buckets, verifies connectivity~ .
     /// Must be called before using any repository.
