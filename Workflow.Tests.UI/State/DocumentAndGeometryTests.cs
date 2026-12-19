@@ -50,6 +50,28 @@ public sealed class DocumentAndGeometryTests
         JsonSerializer.Serialize(back).Should().Be(JsonSerializer.Serialize(dto));
     }
 
+    [Fact]
+    public void Document_ResumeOnFailover_RoundTripsThroughTheDesigner()
+    {
+        var dto = SampleDto() with { ResumeOnFailover = true };
+
+        var back = DesignerDocument.FromDto(dto, _ => null).ToDto();
+
+        back.ResumeOnFailover.Should().BeTrue();
+    }
+
+    [Fact]
+    public void Dto_WithoutResumeOnFailover_ReadsAsFalse()
+    {
+        var json = JsonSerializer.Serialize(SampleDto(), new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        json.Should().Contain("\"resumeOnFailover\"");
+        var withoutFlag = json.Replace(",\"resumeOnFailover\":false", string.Empty, StringComparison.Ordinal);
+
+        var dto = JsonSerializer.Deserialize<WorkflowDto>(withoutFlag, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+
+        dto!.ResumeOnFailover.Should().BeFalse();
+    }
+
     /// <summary>
     /// 🌊 Phase 5.1.0 — a streaming connection's buffer capacity must survive an open/save cycle,
     /// otherwise the designer would silently reset a tuned region back to the default~ 🛡️.

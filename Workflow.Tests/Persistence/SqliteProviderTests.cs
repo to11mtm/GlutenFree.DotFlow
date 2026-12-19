@@ -160,6 +160,37 @@ public sealed class SqliteProviderTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Workflow_ResumeOnFailover_RoundTripsThroughCreateAndUpdate()
+    {
+        var id = await _provider.Workflows.CreateAsync(MakeWorkflow("Failover") with { ResumeOnFailover = true });
+        (await _provider.Workflows.GetByIdAsync(id))!.ResumeOnFailover.Should().BeTrue();
+
+        await _provider.Workflows.UpdateAsync(id, MakeWorkflow("Failover") with { Id = id, ResumeOnFailover = false });
+        (await _provider.Workflows.GetByIdAsync(id))!.ResumeOnFailover.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task Workflow_StoredWithoutResumeOnFailover_LoadsAsFalse()
+    {
+        var id = await _provider.Workflows.CreateAsync(MakeWorkflow("Legacy") with { ResumeOnFailover = true });
+
+        // Rewrite the stored JSON the way a row from before the property existed looks.
+        await using var select = _heldConnection.CreateCommand();
+        select.CommandText = "SELECT Definition FROM workflows WHERE Id = @id";
+        select.Parameters.AddWithValue("@id", id.ToString());
+        var json = (string)(await select.ExecuteScalarAsync())!;
+        json.Should().Contain(",\"resumeOnFailover\":true");
+
+        await using var update = _heldConnection.CreateCommand();
+        update.CommandText = "UPDATE workflows SET Definition = @json WHERE Id = @id";
+        update.Parameters.AddWithValue("@json", json.Replace(",\"resumeOnFailover\":true", string.Empty, StringComparison.Ordinal));
+        update.Parameters.AddWithValue("@id", id.ToString());
+        await update.ExecuteNonQueryAsync();
+
+        (await _provider.Workflows.GetByIdAsync(id))!.ResumeOnFailover.Should().BeFalse();
+    }
+
+    [Fact]
     public async Task Workflow_UpdateAsync_ShouldChangeName()
     {
         var id = await _provider.Workflows.CreateAsync(MakeWorkflow("Original Name"));

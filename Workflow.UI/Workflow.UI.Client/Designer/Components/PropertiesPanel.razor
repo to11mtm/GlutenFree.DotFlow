@@ -610,6 +610,15 @@
                 <label class="df-label">Tags (comma-separated)</label>
                 <input class="df-input" @bind="wfTags" data-testid="wf-tags" />
             </div>
+            <div class="df-field">
+                <label class="df-label">
+                    <input type="checkbox" data-testid="wf-resume-on-failover" @bind="wfResumeOnFailover" />
+                    Resume on another node if this one fails
+                </label>
+                <div class="df-hint">
+                    Cluster only. The step that was running may run twice, so turn this on only if every step is safe to repeat.
+                </div>
+            </div>
             <button class="df-btn df-btn--primary" data-testid="wf-apply" @onclick="ApplyWorkflowMeta">Apply</button>
             <VariablesPanel Document="Document" Commands="Commands" />
         </div>
@@ -639,6 +648,7 @@
     private string wfName = string.Empty;
     private string? wfDescription;
     private string wfTags = string.Empty;
+    private bool wfResumeOnFailover;
     private bool wfSeeded;
 
     private string? seededConnKey;
@@ -1177,6 +1187,7 @@
         this.wfName = this.Document.Name;
         this.wfDescription = this.Document.Description;
         this.wfTags = string.Join(", ", this.Document.Tags);
+        this.wfResumeOnFailover = this.Document.ResumeOnFailover;
     }
 
     private JsonElement ValueFor(string name)
@@ -1445,8 +1456,8 @@
             tags.Add(t);
         }
 
-        var before = (this.Document.Name, this.Document.Description, new List<string>(this.Document.Tags));
-        var after = (this.wfName, this.wfDescription, tags);
+        var before = (this.Document.Name, this.Document.Description, new List<string>(this.Document.Tags), this.Document.ResumeOnFailover);
+        var after = (this.wfName, this.wfDescription, tags, this.wfResumeOnFailover);
         this.Commands.Execute(new EditWorkflowMetaCommand(before, after));
     }
 }
