@@ -135,7 +135,6 @@ public sealed class ClusterHarness : IAsyncDisposable
         {
             DownRemovalMargin = TimeSpan.FromSeconds(2),
             ScanInterval = TimeSpan.FromSeconds(1),
-            RemoveRetryDelay = TimeSpan.FromMilliseconds(100),
             RetryDelay = TimeSpan.FromMilliseconds(100),
             RetryMaxDelay = TimeSpan.FromMilliseconds(400),
         };
@@ -319,8 +318,16 @@ public sealed class GuardedOwnershipStore : IExecutionOwnershipStore
 
     public Func<Guid, Exception?>? FailCreate { get; set; }
 
+    /// <summary>Gets or sets a gate every row removal waits on (null = no waiting).</summary>
+    public TaskCompletionSource? RemoveGate { get; set; }
+
+    /// <summary>Gets how many removals reached the gate.</summary>
+    public int RemovesGated => Volatile.Read(ref this.removesGated);
+
     /// <summary>Gets or sets how many "is it still mine" claims (owner to the same owner) throw before they work.</summary>
     public int FailSelfClaims { get; set; }
+
+    private int removesGated;
 
     private void Guard()
     {
@@ -371,10 +378,16 @@ public sealed class GuardedOwnershipStore : IExecutionOwnershipStore
         return this.inner.ListAsync(ct);
     }
 
-    public Task<bool> TryRemoveAsync(Guid executionId, string owner, CancellationToken ct = default)
+    public async Task<bool> TryRemoveAsync(Guid executionId, string owner, CancellationToken ct = default)
     {
         this.Guard();
-        return this.inner.TryRemoveAsync(executionId, owner, ct);
+        if (this.RemoveGate is { } gate)
+        {
+            Interlocked.Increment(ref this.removesGated);
+            await gate.Task.ConfigureAwait(false);
+        }
+
+        return await this.inner.TryRemoveAsync(executionId, owner, ct).ConfigureAwait(false);
     }
 }
 
@@ -496,6 +509,7 @@ public sealed class FakeExecutor : ReceiveActor
             m.ExecutionId, this.state, 0, HashMap<string, NodeExecutionState>.Empty, this.startedAt, Option<DateTimeOffset>.None, Option<string>.None)));
         this.Receive<CancelExecution>(_ => this.Finish(ExecutionState.Cancelled));
         this.Receive<Complete>(_ => this.Finish(ExecutionState.Completed));
+        this.Receive<Fail>(m => this.Finish(ExecutionState.Failed, m.Error));
         this.Receive<Written>(_ => Context.Stop(this.Self));
         this.Receive<Started>(_ =>
         {
@@ -508,6 +522,10 @@ public sealed class FakeExecutor : ReceiveActor
     }
 
     public sealed record Complete;
+
+    /// <summary>Ends the run as Failed with <paramref name="Error"/> (the executor tells its parent first, then writes history).</summary>
+    /// <param name="Error">The error text.</param>
+    public sealed record Fail(string Error);
 
     private sealed record Written;
 
@@ -533,15 +551,28 @@ public sealed class FakeExecutor : ReceiveActor
         }).PipeTo(self);
     }
 
-    private void Finish(ExecutionState terminal)
+    private void Finish(ExecutionState terminal, string? error = null)
     {
         var id = this.start.ExecutionId;
         var old = this.state;
         this.state = terminal;
         Context.Parent.Tell(new ExecutionStateChanged(id, old, terminal, DateTimeOffset.UtcNow));
+        if (error is not null)
+        {
+            Context.Parent.Tell(new WorkflowFailed(id, new InvalidOperationException(error), TimeSpan.Zero, Option<HashMap<string, object?>>.None));
+        }
+
         Task.Run(async () =>
         {
-            await this.node.History.UpdateExecutionStatusAsync(id, terminal, DateTimeOffset.UtcNow);
+            try
+            {
+                await this.node.History.UpdateExecutionStatusAsync(id, terminal, DateTimeOffset.UtcNow, error);
+            }
+            catch (Exception)
+            {
+                // Like the real executor: a history write that fails is logged, and the executor still stops.
+            }
+
             return new Written();
         }).PipeTo(this.Self);
     }

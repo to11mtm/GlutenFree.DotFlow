@@ -8,6 +8,7 @@ using System.Collections.Concurrent;
 using Akka.Actor;
 using FluentAssertions;
 using Workflow.Core.Models;
+using Workflow.Engine.Actors;
 using Workflow.Engine.Cluster;
 using Workflow.Engine.Messages;
 using Workflow.Persistence.Models;
@@ -117,6 +118,97 @@ public sealed class ExecutionEntityLifecycleTests : IAsyncLifetime
         await ClusterHarness.Eventually(async () => await this.harness.Ownership.GetAsync(id) is null, 30);
         (await this.harness.History.GetExecutionAsync(id))!.State.Should().Be(ExecutionState.Failed);
         n1.History.StatusWrites.Count(w => w.Id == id).Should().Be(1);
+    }
+
+    [Fact]
+    public async Task IfTheExecutorCouldNotWriteTheEnd_TheEntityWritesIt_BeforeTheRowGoes_RetryingUntilItWorks()
+    {
+        var n1 = await this.harness.AddNodeAsync("n1");
+        var created = await this.harness.StartRunAsync(n1);
+        var id = created.ExecutionId;
+        await ClusterHarness.Eventually(() => this.harness.Executors.ContainsKey(id));
+        await ClusterHarness.Eventually(async () => (await this.harness.History.GetExecutionAsync(id)) is not null);
+
+        // The executor's own write fails, then the entity's first two tries do too.
+        n1.History.FailUpdates = 3;
+        this.harness.Executors[id].Actor.Tell(new FakeExecutor.Complete());
+
+        await ClusterHarness.Eventually(async () => await this.harness.Ownership.GetAsync(id) is null, 30);
+        var record = (await this.harness.History.GetExecutionAsync(id))!;
+        record.State.Should().Be(ExecutionState.Completed, because: "the row must not be removed while history could still say Running");
+        record.CompletedAt.Should().NotBeNull();
+        n1.History.FailUpdates.Should().Be(0);
+        n1.History.StatusWrites.Count(w => w.Id == id).Should().Be(1);
+    }
+
+    [Fact]
+    public async Task TheEntityWritesTheExecutorsRedactedError_WhenTheExecutorCouldNotWriteIt()
+    {
+        var n1 = await this.harness.AddNodeAsync("n1");
+        var definition = ClusterHarness.Definition() with
+        {
+            Variables = LanguageExt.HashMap.create(("token", new VariableDefinition("token", PropertyType.String, null, IsSecret: true))),
+        };
+        var created = await this.harness.StartRunAsync(n1, definition);
+        var id = created.ExecutionId;
+        await ClusterHarness.Eventually(async () => (await this.harness.History.GetExecutionAsync(id)) is not null);
+        ExecutionSecrets.Set(id, SecretRedactor.For(definition, new Dictionary<string, object?> { ["token"] = "hunter2hunter2" }));
+        n1.History.FailUpdates = 1;
+
+        this.harness.Executors[id].Actor.Tell(new FakeExecutor.Fail("the call with hunter2hunter2 was refused"));
+
+        await ClusterHarness.Eventually(async () => await this.harness.Ownership.GetAsync(id) is null, 30);
+        var record = (await this.harness.History.GetExecutionAsync(id))!;
+        record.State.Should().Be(ExecutionState.Failed);
+        record.Error.Should().Be($"the call with {SecretRedactor.Mask} was refused");
+        record.CompletedAt.Should().NotBeNull();
+        ExecutionSecrets.Remove(id);
+    }
+
+    [Fact]
+    public async Task AStatusThatIsAlreadyTerminal_IsNeverOverwritten()
+    {
+        var n1 = await this.harness.AddNodeAsync("n1");
+        var created = await this.harness.StartRunAsync(n1);
+        var id = created.ExecutionId;
+        await ClusterHarness.Eventually(async () => (await this.harness.History.GetExecutionAsync(id)) is not null);
+
+        // The executor says Failed to its parent but history already says Cancelled (someone else's write).
+        await this.harness.History.UpdateExecutionStatusAsync(id, ExecutionState.Cancelled, DateTimeOffset.UtcNow, "Cancelled by user");
+        n1.History.FailUpdates = 1;
+        this.harness.Executors[id].Actor.Tell(new FakeExecutor.Fail("late failure"));
+
+        await ClusterHarness.Eventually(async () => await this.harness.Ownership.GetAsync(id) is null, 30);
+        var record = (await this.harness.History.GetExecutionAsync(id))!;
+        record.State.Should().Be(ExecutionState.Cancelled);
+        record.Error.Should().Be("Cancelled by user");
+    }
+
+    [Fact]
+    public async Task WhileTheRowIsBeingRemoved_QueriesAnswerNotFound_WithoutEndingTheEntity()
+    {
+        var n1 = await this.harness.AddNodeAsync("n1");
+        var created = await this.harness.StartRunAsync(n1);
+        var id = created.ExecutionId;
+        await ClusterHarness.Eventually(async () => (await this.harness.History.GetExecutionAsync(id)) is not null);
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        n1.Ownership.RemoveGate = gate;
+
+        this.harness.Executors[id].Actor.Tell(new FakeExecutor.Complete());
+        await ClusterHarness.Eventually(() => n1.Ownership.RemovesGated >= 1, 30, "the row removal is in flight");
+
+        (await n1.Region.Ask<Status.Failure>(new GetWorkflowStatus(id), TimeSpan.FromSeconds(10))).Cause.Message.Should().Contain("not found");
+        (await n1.Region.Ask<Status.Failure>(new CancelExecution(id), TimeSpan.FromSeconds(10))).Cause.Message.Should().Contain("not found");
+
+        // A passivated entity would have released the row (PostStop) while the removal waits.
+        await ClusterHarness.StaysFalse(
+            () => this.harness.Ownership.GetAsync(id).GetAwaiter().GetResult()?.Owner != n1.Owner,
+            TimeSpan.FromSeconds(2),
+            "the entity still holds the row while it removes it");
+        gate.SetResult();
+
+        await ClusterHarness.Eventually(async () => await this.harness.Ownership.GetAsync(id) is null, 30);
+        (await this.harness.History.GetExecutionAsync(id))!.State.Should().Be(ExecutionState.Completed);
     }
 
     private ConcurrentQueue<object> Listen(TestNode node)

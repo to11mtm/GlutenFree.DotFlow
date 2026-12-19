@@ -71,13 +71,10 @@ public sealed class ExecutionPlacementOptions
     /// <summary>Gets or sets the most recoveries started per scan; the rest wait for the next one.</summary>
     public int MaxRecoveriesPerScan { get; set; } = 200;
 
-    /// <summary>Gets or sets how often removing a finished run's row is tried.</summary>
-    public int RemoveAttempts { get; set; } = 5;
-
-    /// <summary>Gets or sets the wait between those attempts.</summary>
-    public TimeSpan RemoveRetryDelay { get; set; } = TimeSpan.FromSeconds(1);
-
-    /// <summary>Gets or sets the first wait when a store call is retried; it doubles up to <see cref="RetryMaxDelay"/>.</summary>
+    /// <summary>
+    /// Gets or sets the first wait when a store call is retried (finishing the history of an ended run and removing
+    /// its row, confirming ownership); it doubles up to <see cref="RetryMaxDelay"/>.
+    /// </summary>
     public TimeSpan RetryDelay { get; set; } = TimeSpan.FromSeconds(1);
 
     /// <summary>Gets or sets the longest wait between retries.</summary>
