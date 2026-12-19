@@ -121,6 +121,18 @@ internal sealed class ConstructSpawnCore
     /// <summary>Gets the number of constructs whose actor is still running.</summary>
     public int RunningCount => _running.Count;
 
+    /// <summary>Gets the construct nodes whose actor is still running.</summary>
+    public IEnumerable<string> RunningNodeIds => _running.Keys;
+
+    /// <summary>Gets whether a construct node asked for a construct that hasn't been started yet.</summary>
+    /// <param name="nodeId">The node.</param>
+    /// <returns>True when a loop, parallel, try/catch or transaction request is waiting for the node to complete.</returns>
+    public bool HasRequest(string nodeId)
+        => _requestedLoops.ContainsKey(nodeId)
+           || _requestedParallels.ContainsKey(nodeId)
+           || _requestedTryCatches.ContainsKey(nodeId)
+           || _requestedTransactions.ContainsKey(nodeId);
+
     /// <summary>Gets the construct node whose running actor is <paramref name="actor"/>, or null.</summary>
     public string? RunningNodeFor(IActorRef actor)
         => _running.FirstOrDefault(kv => kv.Value.Equals(actor)).Key;
