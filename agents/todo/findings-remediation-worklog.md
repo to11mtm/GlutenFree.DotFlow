@@ -181,7 +181,7 @@ test first (§2 loop). Tracked here so nothing in the table is untracked (§5).
   - It touches the binder interface, modules that call the binder, and both executors' completion
     paths.
 
-- [ ] **Flaky test `StreamRegionExecutionTests.Region_PublishesLiveCounts_WhileItRuns_ThenTheFinalSummary`
+- [x] ✅ **fixed 2026-12-18** (test only: the last live update may already show all 8) — **Flaky test `StreamRegionExecutionTests.Region_PublishesLiveCounts_WhileItRuns_ThenTheFinalSummary`
   (Stage 7.6).** It failed once in a full `Workflow.Tests` run during the Async binding work, then
   passed in the next full run and 5/5 alone. The failure message wasn't captured. It's timing-based
   (a 25 ms interval against 8 items × 150 ms), so it probably flakes under load. Capture the message
@@ -203,13 +203,13 @@ test first (§2 loop). Tracked here so nothing in the table is untracked (§5).
   - fix the rough edges found.
 
   The UI is only covered by bUnit tests so far.
-- [ ] **Flaky test `HttpRetryTests.Retry_ExponentialBackoff_DelaysIncrease`.** It failed once in a
+- [x] ✅ **fixed 2026-12-18** (asserts the computed waits with the jitter pinned) — **Flaky test `HttpRetryTests.Retry_ExponentialBackoff_DelaysIncrease`.** It failed once in a
   full run (2026-11-11, during the scope-path work, which doesn't touch HTTP) and passed 5/5 alone
   and in the next full run. It's timing-based: the run must take more than 150 ms over 2 jittered
   exponential backoffs from 100 ms, and the failed run took 174 ms in total. Polly's jitter can
   likely bring the delays under 150 ms. Don't just lower the threshold (that weakens it). If it
   recurs, assert on the computed delays, or pin the jitter.
-- [ ] **Rare test-host crash in `StreamRegionRunnerTests`.** Once during the §12.7 run:
+- [x] ✅ **fixed 2026-12-18** (a real engine bug: `StageItems` waits for the pending read before disposing) — **Rare test-host crash in `StreamRegionRunnerTests`.** Once during the §12.7 run:
   `ArgumentOutOfRangeException: An unexpected state object was encountered` from
   `CountingSource.ExecuteStreamAsync` (an async-iterator stub), which aborted the test run. It
   didn't reproduce on a re-run. Likely the stub's enumerator is used concurrently. Pre-existing and
@@ -322,6 +322,28 @@ test first (§2 loop). Tracked here so nothing in the table is untracked (§5).
 Append one entry per working session. Keep it short: what you touched, test status, open decisions.
 
 ```
+### 2026-12-18 — Three intermittent test problems: one was an engine crash
+- No decision needed.
+- **Stream region could end the process** (the rare `StreamRegionRunnerTests` host crash).
+  - Cause: Akka's async-enumerable source disposes the enumerator without waiting for a pending
+    read. `StreamRegionRunner.Attribute` was a compiler-generated iterator, for which that is
+    illegal: it could throw on a pool thread, or leave the module's `finally` never run.
+  - Fix: a hand-written enumerator (`StageItems`) whose dispose waits for the pending read.
+  - Stress (scratch program, not in the repo; regions stopped early or cancelled, 25 s a run):
+    before, 2 of 3 runs crashed and the third left ~4% of sources without cleanup. After, 6 of 6
+    survived (~2.1 million regions), all cleaned up.
+  - Guard: `Region_StoppedWhileTheSourceWaits_AndALastItemArrives_CleansTheSourceUp` (old iterator
+    → red). The crash race has no deterministic test.
+- **`Region_PublishesLiveCounts_…`**: caught in 1 of 64 runs under load ("n < 8, but {8}"). A tick
+  can land after the last item and before the region ends. Now allows 8 and requires an update
+  from part-way through. Not caused by async binding.
+- **`Retry_ExponentialBackoff_DelaysIncrease`**: not reproduced; two jittered waits can add up to
+  less than 150 ms. `HttpResiliencePipelineFactory` takes an optional clock and jitter source, and
+  the test checks the waits. Mutant: exponential → constant → red. Production stays random.
+- Suites: `Workflow.Tests` (`Category!=Finding`) 2094/2094; `Workflow.Tests.UI` 840/840; the three
+  test groups 96/96 runs clean under load.
+- Memorizer: added 52814f23 (Akka disposes async enumerators during a pending read).
+
 ### 2026-11-29 — Async binding: test gaps closed, two cancel defects found and fixed
 - No decision needed.
 - New tests:
