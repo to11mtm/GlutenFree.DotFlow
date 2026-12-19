@@ -72,6 +72,10 @@ A node that was downed or removed (or is leaving already) skips the drain: its r
 
 Timeouts. `HostOptions.ShutdownTimeout` is raised to at least drain + 30s when clustering is on (a larger configured value is kept); the 30s covers the cluster leave and shard handoff. The shard `handoff-timeout` is set to 15s (entities stop in moments), and the `cluster-sharding-shutdown-region` shutdown phase to 20s, because Akka's default of 10s is shorter than a handoff may take and would abandon it. **An orchestrator's termination grace period (for example Kubernetes `terminationGracePeriodSeconds`) must be at least drain + 30s**, or the process is killed in the middle of the drain and its runs are recovered as for a crash, after the down-removal margin.
 
+## A node that wakes up late
+
+A frozen or cut-off process can continue after its runs were recovered. Before it writes a run's status or its variable updates, the executor (and the entity) asks the store whether the row still names this node (`TryClaim(self -> self)`); if not, nothing is written. The check and the write are two steps, so a freeze exactly between them isn't covered. Node history rows aren't checked: they record what really ran. A resumable run can't start another node (its checkpoint is refused); another run can, until the process notices its removal and stops.
+
 ## Not covered here
 
 Per-node state that doesn't follow the cluster: in-memory blob store and webhook registrations (Postgres has no webhook store), installed modules, metrics, rate limits.

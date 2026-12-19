@@ -126,6 +126,8 @@ For a rolling update, stop one node at a time and wait until it is back and read
   every node until that changes.
 - **Database connections:** with Postgres, connections added in the UI also stay on the node where they were added, so a run on
   another node can't find them. Define them in the configuration (`Workflow:Database`) of every node instead.
+- **A frozen node that wakes up** (a paused virtual machine, for example) may start another step of its runs in the seconds before it
+  notices that it was removed. It can't change the recorded result or variables of a run that another node took over.
 - **Metrics are per node.** Add the nodes up in your monitoring system.
 - **A module change on one node** doesn't reach the others.
 - **The shard count is fixed.** Upgrading to a version that changes it needs a full stop of the cluster.
