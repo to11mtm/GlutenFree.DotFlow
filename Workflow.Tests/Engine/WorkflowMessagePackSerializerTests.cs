@@ -393,6 +393,32 @@ public sealed class WorkflowMessagePackSerializerTests : IDisposable
         tooDeep.Should().Throw<Exception>();
     }
 
+    [Fact]
+    public void NullInAStringDictionary_RoundTrips()
+    {
+        var headers = new Dictionary<string, string> { ["a"] = null!, ["b"] = string.Empty };
+
+        var result = this.RoundTrip(new CreateWorkflowInstance(Guid.NewGuid(), SimpleDefinition(), HashMap(("h", (object?)headers))));
+
+        result.Inputs["h"].Should().BeOfType<Dictionary<string, string>>().Which.Should().Equal(headers);
+    }
+
+    [Fact]
+    public void DeeplyNestedJson_IsReadableByTheReceiverOrRefusedAtTheSender()
+    {
+        static CreateWorkflowInstance With(int depth)
+        {
+            var options = new JsonDocumentOptions { MaxDepth = 1000 };
+            var json = JsonDocument.Parse(new string('[', depth) + new string(']', depth), options).RootElement.Clone();
+            return new CreateWorkflowInstance(Guid.NewGuid(), SimpleDefinition(), HashMap(("j", (object?)json)));
+        }
+
+        this.RoundTrip(With(200)).Inputs["j"].Should().BeOfType<JsonElement>();
+
+        var tooDeep = () => WorkflowMessagePackSerializer.EnsureSendable(With(300));
+        tooDeep.Should().Throw<WireSerializationException>().WithMessage("*input 'j'*");
+    }
+
     private static WireValue NestWire(int depth)
     {
         var value = new WireValue("null");

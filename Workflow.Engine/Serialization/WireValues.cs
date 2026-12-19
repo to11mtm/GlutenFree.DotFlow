@@ -95,7 +95,11 @@ public static class WireValues
     /// <summary>The deepest nesting of input values that can be sent.</summary>
     public const int MaxDepth = 100;
 
+    private const int MaxJsonDepth = 256;
+
     private static readonly JsonSerializerOptions DefinitionJson = CreateDefinitionJson();
+
+    private static readonly JsonDocumentOptions JsonInput = new() { MaxDepth = MaxJsonDepth };
 
     /// <summary>Converts a create message to its wire form.</summary>
     /// <param name="message">The message.</param>
@@ -234,7 +238,18 @@ public static class WireValues
                         $"Workflow {path} is an undefined System.Text.Json.JsonElement and can't be sent to another node.");
                 }
 
-                return new WireValue("json", je.GetRawText());
+                var raw = je.GetRawText();
+                try
+                {
+                    // The receiver parses it with the same limit: refuse here rather than fail there.
+                    using var check = JsonDocument.Parse(raw, JsonInput);
+                }
+                catch (JsonException ex)
+                {
+                    throw new WireSerializationException($"Workflow {path} is JSON that can't be sent to another node: {ex.Message}", ex);
+                }
+
+                return new WireValue("json", raw);
         }
 
         var type = value.GetType();
@@ -262,7 +277,7 @@ public static class WireValues
             var d = (Dictionary<string, string>)value;
             var ignoreCase = IgnoreCase(d.Comparer, path, type);
             var keys = d.Keys.ToArray();
-            var items = keys.Select(k => new WireValue("str", d[k])).ToArray();
+            var items = keys.Select(k => Encode(d[k], path, depth + 1)).ToArray();
             return new WireValue(ignoreCase ? "sdict-ic" : "sdict", Keys: keys, Items: items);
         }
 
@@ -336,7 +351,7 @@ public static class WireValues
                 case "bytes":
                     return wire.Bytes ?? throw new FormatException("no bytes");
                 case "json":
-                    using (var doc = JsonDocument.Parse(Required(text)))
+                    using (var doc = JsonDocument.Parse(Required(text), JsonInput))
                     {
                         return doc.RootElement.Clone();
                     }
@@ -354,7 +369,7 @@ public static class WireValues
                     var (skeys, sitems) = KeysAndItems(wire);
                     for (var i = 0; i < skeys.Length; i++)
                     {
-                        sd[skeys[i]] = Required(sitems[i].Text);
+                        sd[skeys[i]] = sitems[i].Tag == "null" ? null! : Required(sitems[i].Text);
                     }
 
                     return sd;
@@ -372,7 +387,7 @@ public static class WireValues
     private static JsonSerializerOptions CreateDefinitionJson()
     {
         var options = JsonSerializerOptionsExtensions.CreateWorkflowJsonOptions();
-        options.MaxDepth = 256;
+        options.MaxDepth = MaxJsonDepth;
         return options;
     }
 
