@@ -42,6 +42,9 @@ public static class ClusterHocon
         var sb = new StringBuilder();
         sb.AppendLine("akka {");
         sb.AppendLine("  actor.provider = cluster");
+
+        // Live events between nodes: started with the system, so gossip that arrives early is understood.
+        sb.AppendLine("  extensions = [\"Akka.Cluster.Tools.PublishSubscribe.DistributedPubSubExtensionProvider, Akka.Cluster.Tools\"]");
         sb.AppendLine("  remote.dot-netty.tcp {");
         sb.AppendLine("    hostname = " + Quote(options.Hostname ?? string.Empty));
         sb.AppendLine("    port = " + options.Port.ToString(CultureInfo.InvariantCulture));

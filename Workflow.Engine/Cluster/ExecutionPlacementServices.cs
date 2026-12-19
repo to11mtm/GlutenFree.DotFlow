@@ -44,16 +44,14 @@ public static class ExecutorPropsFactories
     public static Props Default(ExecutorStart start)
     {
         ArgumentNullException.ThrowIfNull(start);
-
-        // MERGE POINT: WorkflowExecutor.Props gains trailing (checkpointSink, resumeFrom) parameters in
-        // another branch. Pass start.CheckpointSink and start.ResumeFrom here once it does. Until then a
-        // resume must not silently start the run from the beginning, so it is refused.
-        if (start.ResumeFrom is not null)
-        {
-            throw new NotSupportedException("This WorkflowExecutor cannot resume from a checkpoint yet.");
-        }
-
-        return WorkflowExecutor.Props(start.ExecutionId, start.Definition, start.Inputs, start.ServiceProvider, start.StartOptions);
+        return WorkflowExecutor.Props(
+            start.ExecutionId,
+            start.Definition,
+            start.Inputs,
+            start.ServiceProvider,
+            start.StartOptions,
+            start.CheckpointSink,
+            start.ResumeFrom);
     }
 }
 

@@ -34,13 +34,10 @@ public sealed record ExecutionCheckpointCodec(
     Func<ExecutionCheckpoint, byte[]> Serialize,
     Func<byte[], ExecutionCheckpoint> Deserialize)
 {
-    /// <summary>
-    /// Gets a codec that stores nothing: every checkpoint is saved as "not resumable" and none is ever read.
-    /// Used until a real serializer is registered; a resumable run then still runs, and fails with a clear reason on node failure.
-    /// </summary>
-    public static ExecutionCheckpointCodec Unavailable { get; } = new(
-        _ => throw new WireSerializationException("No checkpoint serializer is registered."),
-        _ => throw new InvalidOperationException("No checkpoint serializer is registered."));
+    /// <summary>Gets the codec over <see cref="ExecutionCheckpointSerializer"/>.</summary>
+    public static ExecutionCheckpointCodec Default { get; } = new(
+        ExecutionCheckpointSerializer.Serialize,
+        ExecutionCheckpointSerializer.Deserialize);
 }
 
 /// <summary>

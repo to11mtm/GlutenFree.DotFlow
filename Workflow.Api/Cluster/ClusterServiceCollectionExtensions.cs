@@ -69,7 +69,7 @@ public static class ClusterServiceCollectionExtensions
             ServiceProvider = sp,
             ExecutorProps = sp.GetService<ExecutorPropsFactory>() ?? ExecutorPropsFactories.Default,
             Protector = sp.GetRequiredService<IExecutionCheckpointProtector>(),
-            Codec = sp.GetService<ExecutionCheckpointCodec>() ?? ExecutionCheckpointCodec.Unavailable,
+            Codec = sp.GetService<ExecutionCheckpointCodec>() ?? ExecutionCheckpointCodec.Default,
             LoggerFactory = sp.GetService<ILoggerFactory>(),
             Options = sp.GetService<ExecutionPlacementOptions>() ?? new ExecutionPlacementOptions(),
         };
