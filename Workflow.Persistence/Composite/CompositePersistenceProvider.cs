@@ -83,6 +83,10 @@ public sealed class CompositePersistenceProvider : IPersistenceProvider
         _uniqueProviders.Select(p => p.Webhooks).FirstOrDefault(w => w is not null);
 
     /// <inheritdoc />
+    public IDistributedLock? Locks =>
+        _uniqueProviders.Select(p => p.Locks).FirstOrDefault(l => l is not null);
+
+    /// <inheritdoc />
     /// <remarks>Initialises all unique sub-providers in parallel~ .</remarks>
     public async Task InitializeAsync(CancellationToken ct = default)
     {

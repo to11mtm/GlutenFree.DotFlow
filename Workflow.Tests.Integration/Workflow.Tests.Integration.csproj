@@ -50,5 +50,9 @@
         <ProjectReference Include="..\Workflow.Modules.Cloud\Workflow.Modules.Cloud.csproj" />
     </ItemGroup>
 
+    <ItemGroup>
+        <Compile Include="..\Workflow.Tests\Persistence\Locks\DistributedLockContract.cs" Link="Persistence\DistributedLockContract.cs" />
+    </ItemGroup>
+
 </Project>
 
