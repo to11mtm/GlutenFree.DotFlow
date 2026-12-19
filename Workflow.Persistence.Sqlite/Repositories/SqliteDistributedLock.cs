@@ -100,10 +100,16 @@ public sealed class SqliteDistributedLock : IDistributedLock
     {
         await using var conn = new SqliteConnection(_connectionString);
         await conn.OpenAsync(ct).ConfigureAwait(false);
+
+        // Take the write lock up front and commit explicitly. On its own, a RETURNING statement commits
+        // when its reader is disposed, which the driver doesn't retry: contention would throw "locked".
+        await using var tx = conn.BeginTransaction(deferred: false);
         await using var cmd = conn.CreateCommand();
+        cmd.Transaction = tx;
         cmd.CommandText = sql;
         Bind(cmd, name, owner, token, ttlMs);
         var result = await cmd.ExecuteScalarAsync(ct).ConfigureAwait(false);
+        await tx.CommitAsync(ct).ConfigureAwait(false);
         return result is null or DBNull ? null : Convert.ToInt64(result, CultureInfo.InvariantCulture);
     }
 

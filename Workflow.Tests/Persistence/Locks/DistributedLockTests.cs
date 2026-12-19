@@ -42,6 +42,28 @@ public sealed class SqliteDistributedLockTests : DistributedLockContract, IAsync
     }
 
     [Fact]
+    public async Task Acquire_waits_for_a_reader_instead_of_failing_with_database_is_locked()
+    {
+        await using var conn = new SqliteConnection($"Data Source={_path}");
+        await conn.OpenAsync();
+        await using var tx = conn.BeginTransaction(deferred: true);
+        await using (var read = conn.CreateCommand())
+        {
+            read.Transaction = tx;
+            read.CommandText = "SELECT COUNT(*) FROM distributed_locks";
+            await read.ExecuteScalarAsync();
+        }
+
+        // The open read transaction keeps the acquire from committing until it ends.
+        var acquire = Task.Run(() => Lock.TryAcquireAsync("x", TimeSpan.FromMinutes(1)));
+        await Task.WhenAny(acquire, Task.Delay(500));
+        acquire.IsCompleted.Should().BeFalse("it can't commit yet, and must keep trying");
+        await tx.RollbackAsync();
+
+        (await acquire).Should().NotBeNull();
+    }
+
+    [Fact]
     public async Task Migration_applies_to_an_existing_database_and_keeps_its_data()
     {
         var path = Path.Combine(Path.GetTempPath(), "dotflow-lock-mig-" + Guid.NewGuid().ToString("N") + ".db");
