@@ -10,6 +10,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Workflow.Engine.Cluster;
+using Workflow.Persistence.Abstractions;
 
 /// <summary>Phase 4.4.0 — creates the ActorSystem, clustered or not, from the <c>Cluster</c> section.</summary>
 public static class ClusterServiceCollectionExtensions
@@ -48,8 +49,30 @@ public static class ClusterServiceCollectionExtensions
         if (options.Enabled)
         {
             services.AddHostedService<ClusterHostedService>();
+            services.AddSingleton<IExecutionCheckpointProtector, DataProtectionCheckpointProtector>();
+            services.AddSingleton(StartExecutionSharding);
+            services.AddHostedService<ClusterExecutionHostedService>();
         }
 
         return services;
+    }
+
+    // The supervisor finds this handle in DI; its presence is what switches runs over to the cluster.
+    private static ExecutionRegionHandle StartExecutionSharding(IServiceProvider sp)
+    {
+        var provider = sp.GetRequiredService<IPersistenceProvider>();
+        var placement = new ExecutionPlacementServices
+        {
+            Ownership = provider.ExecutionOwnership
+                ?? throw new InvalidOperationException("The persistence provider has no execution ownership store."),
+            History = provider.ExecutionHistory,
+            ServiceProvider = sp,
+            ExecutorProps = sp.GetService<ExecutorPropsFactory>() ?? ExecutorPropsFactories.Default,
+            Protector = sp.GetRequiredService<IExecutionCheckpointProtector>(),
+            Codec = sp.GetService<ExecutionCheckpointCodec>() ?? ExecutionCheckpointCodec.Unavailable,
+            LoggerFactory = sp.GetService<ILoggerFactory>(),
+            Options = sp.GetService<ExecutionPlacementOptions>() ?? new ExecutionPlacementOptions(),
+        };
+        return ExecutionSharding.Start(sp.GetRequiredService<ActorSystem>(), placement);
     }
 }

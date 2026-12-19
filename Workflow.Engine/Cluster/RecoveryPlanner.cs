@@ -1,0 +1,96 @@
+﻿// <copyright file="RecoveryPlanner.cs" company="GlutenFree">
+// Copyright (c) GlutenFree. All rights reserved.
+// </copyright>
+
+namespace Workflow.Engine.Cluster;
+
+using Workflow.Core.Models;
+using Workflow.Engine.Models;
+using Workflow.Persistence.Abstractions;
+using Workflow.Persistence.Models;
+
+/// <summary>What to do with a run whose owner is gone.</summary>
+public abstract record RecoveryPlan
+{
+    /// <summary>The run already finished (history is terminal): only the ownership row is left over.</summary>
+    public sealed record RemoveRow : RecoveryPlan;
+
+    /// <summary>Continue the run from its checkpoint.</summary>
+    /// <param name="Checkpoint">The checkpoint.</param>
+    public sealed record Resume(ExecutionCheckpoint Checkpoint) : RecoveryPlan;
+
+    /// <summary>Mark the run Failed.</summary>
+    /// <param name="Reason">The reason shown to the user.</param>
+    public sealed record Fail(string Reason) : RecoveryPlan;
+}
+
+/// <summary>Phase 4.4 — decides what recovery does with an orphaned run. Pure.</summary>
+public static class RecoveryPlanner
+{
+    /// <summary>The start of every failure reason.</summary>
+    public const string ReasonPrefix = "The node running this execution stopped";
+
+    /// <summary>Decides.</summary>
+    /// <param name="executionId">The execution.</param>
+    /// <param name="row">The ownership row after the claim (with its checkpoint), or <c>null</c>.</param>
+    /// <param name="history">The history record, or <c>null</c> when there is none.</param>
+    /// <param name="protector">Decrypts the checkpoint.</param>
+    /// <param name="codec">Reads the checkpoint.</param>
+    /// <returns>The plan.</returns>
+    public static RecoveryPlan Decide(
+        Guid executionId,
+        ExecutionOwnership? row,
+        ExecutionRecord? history,
+        IExecutionCheckpointProtector protector,
+        ExecutionCheckpointCodec codec)
+    {
+        if (history is { State: ExecutionState.Completed or ExecutionState.Failed or ExecutionState.Cancelled })
+        {
+            return new RecoveryPlan.RemoveRow();
+        }
+
+        if (row is null)
+        {
+            return new RecoveryPlan.RemoveRow();
+        }
+
+        if (!row.Resumable)
+        {
+            return Fail(", and this workflow is not set to resume after a node failure");
+        }
+
+        if (row.Checkpoint is not { Length: > 0 } stored)
+        {
+            return Fail(" before a checkpoint was saved, so it could not be resumed");
+        }
+
+        ExecutionCheckpoint checkpoint;
+        try
+        {
+            checkpoint = codec.Deserialize(protector.Unprotect(stored));
+        }
+        catch (Exception ex)
+        {
+            return Fail($", and its checkpoint could not be read ({ex.GetType().Name}), so it could not be resumed");
+        }
+
+        if (checkpoint.Version != ExecutionCheckpoint.CurrentVersion)
+        {
+            return Fail($", and its checkpoint was written by another version of DotFlow (format {checkpoint.Version}), so it could not be resumed");
+        }
+
+        if (checkpoint.ExecutionId != executionId)
+        {
+            return Fail(", and its checkpoint belongs to another execution, so it could not be resumed");
+        }
+
+        if (checkpoint.NotResumableReason is { Length: > 0 } why)
+        {
+            return Fail($", and it could not be resumed: {why}");
+        }
+
+        return new RecoveryPlan.Resume(checkpoint);
+    }
+
+    private static RecoveryPlan Fail(string why) => new RecoveryPlan.Fail($"{ReasonPrefix}{why}.");
+}

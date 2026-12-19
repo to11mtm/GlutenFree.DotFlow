@@ -78,6 +78,12 @@ public sealed class WorkflowMessagePackSerializer : Serializer
                 MessagePackSerializer.Deserialize<CreateWorkflowInstanceWire>(bytes, MsgPack2Setup.WorkflowOptions)!);
         }
 
+        if (type == typeof(PlaceExecution))
+        {
+            var wire = MessagePackSerializer.Deserialize<PlaceExecutionWire>(bytes, MsgPack2Setup.WorkflowOptions)!;
+            return new PlaceExecution(wire.ExecutionId, WireValues.FromWire(wire.Create));
+        }
+
         if (IsJsonModel(type))
         {
             return WireValues.ModelFromJson(bytes, type);
@@ -91,6 +97,13 @@ public sealed class WorkflowMessagePackSerializer : Serializer
         if (obj is CreateWorkflowInstance create)
         {
             return MessagePackSerializer.Serialize(WireValues.ToWire(create), MsgPack2Setup.WorkflowOptions);
+        }
+
+        if (obj is PlaceExecution place)
+        {
+            return MessagePackSerializer.Serialize(
+                new PlaceExecutionWire(place.ExecutionId, WireValues.ToWire(place.Create)),
+                MsgPack2Setup.WorkflowOptions);
         }
 
         if (IsJsonModel(obj.GetType()))

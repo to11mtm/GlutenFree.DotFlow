@@ -38,12 +38,19 @@ Non-resumable runs write no checkpoints and have no extra latency per node.
 
 - `WorkflowSupervisor` validates and creates the id as today. With clustering on, it sends the run to the `execution` shard region instead of `Context.ActorOf`. The entity (`ExecutionEntity`, id = execution id) owns the row and is the parent of an ordinary `WorkflowExecutor`.
 - Status and cancel go through the region. An entity with no run replies "not found", so the API falls back to history as today.
-- `remember-entities` is off, and an entity passivates only once its run is terminal.
-- Rebalancing must never kill a run: the allocation strategy only moves shards that have no entities.
+- `remember-entities` is off, idle passivation is off, and an entity passivates only once its run is over. Shard count is fixed at 100 (`ExecutionShards.NumberOfShards`); never change it in a running cluster. Shard state is `ddata`, on the `worker` role; other nodes run a proxy.
+- The row is removed only after the executor has stopped in a terminal state (the executor stays up for its terminal grace period, 60s by default, so the row lives that long after the run ends; a crash then only leaves a row whose history is terminal).
+- Rebalancing must never kill a run: new shards go to the worker with the fewest shards, and a rebalance moves only shards that `GetClusterShardingStats` shows with no entities (incomplete stats: nothing moves). A shard that gets its first entity between the stats and the handoff is still stopped; its run is then released and recovered, not lost.
 
 ## Recovery
 
-A cluster singleton compares ownership rows with current members, on `MemberRemoved`, at startup and on a slow timer. For a row whose owner is gone it sends `RecoverExecution` to the region. The entity claims the row (compare-and-swap on the old owner), then resumes or fails the run. Only members **removed** by the split-brain resolver count as gone, never merely unreachable ones.
+A cluster singleton (on worker nodes) compares ownership rows with current members, on `MemberRemoved`, at startup and on a slow timer. A row is orphaned when its owner is `released` (the entity stopped with the run unfinished and gave the row back) or is not a current member by full unique address. For an orphan it sends `RecoverExecution` to the region. The entity claims the row (compare-and-swap on the old owner), then:
+
+- history already terminal: removes the row;
+- resumable with a usable checkpoint: restarts the executor from it;
+- otherwise: writes **Failed** (end time, reason "The node running this execution stopped ...") to history, creating the record if missing, publishes the normal terminal events, then removes the row. If history can't be written the row is released, so the next scan retries.
+
+Only members **removed** by the split-brain resolver count as gone, never merely unreachable ones. An owner must have been absent for the down-removal margin (25s by default, a little over the resolver's `stable-after`) before its rows are acted on; this counts from the removal, or from the first scan that missed it, so a singleton that has just moved or started waits too.
 
 A node that is downed stops its host process, so the orchestrator restarts it.
 

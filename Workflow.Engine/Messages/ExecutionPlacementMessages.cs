@@ -1,0 +1,32 @@
+﻿// <copyright file="ExecutionPlacementMessages.cs" company="GlutenFree">
+// Copyright (c) GlutenFree. All rights reserved.
+// </copyright>
+
+namespace Workflow.Engine.Messages;
+
+using MessagePack;
+using Workflow.Engine.Serialization;
+
+/// <summary>
+/// Phase 4.4 — sent to the execution shard region: start this run on whichever node owns the
+/// entity. It crosses nodes, so it is encoded by <see cref="WorkflowMessagePackSerializer"/> through
+/// <see cref="WireValues"/> (input types kept), like <see cref="CreateWorkflowInstance"/>.
+/// </summary>
+/// <param name="ExecutionId">The id the supervisor generated; also the entity id.</param>
+/// <param name="Create">The create request, carrying the already resolved definition.</param>
+public sealed record PlaceExecution(Guid ExecutionId, CreateWorkflowInstance Create) : IWorkflowMessage;
+
+/// <summary>The wire form of <see cref="PlaceExecution"/>.</summary>
+/// <param name="ExecutionId">The execution id.</param>
+/// <param name="Create">The create request in wire form.</param>
+[MessagePackObject(keyAsPropertyName: true)]
+public sealed record PlaceExecutionWire(Guid ExecutionId, CreateWorkflowInstanceWire Create);
+
+/// <summary>
+/// Phase 4.4 — sent by the recovery coordinator: the owner of this execution is gone, take it over
+/// (claim the ownership row from <paramref name="DeadOwner"/>), then resume it or fail it.
+/// </summary>
+/// <param name="ExecutionId">The execution id.</param>
+/// <param name="DeadOwner">The owner string currently on the row (<c>host:port#uid</c>, or <c>released</c>).</param>
+[MessagePackObject(keyAsPropertyName: true)]
+public sealed record RecoverExecution(Guid ExecutionId, string DeadOwner) : IWorkflowMessage;
