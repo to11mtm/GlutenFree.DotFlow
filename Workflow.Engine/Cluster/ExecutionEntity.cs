@@ -1,0 +1,505 @@
+﻿// <copyright file="ExecutionEntity.cs" company="GlutenFree">
+// Copyright (c) GlutenFree. All rights reserved.
+// </copyright>
+
+namespace Workflow.Engine.Cluster;
+
+using Akka.Actor;
+using Akka.Cluster.Sharding;
+using Akka.Event;
+using Workflow.Core.Models;
+using Workflow.Engine.Actors;
+using Workflow.Engine.Messages;
+using Workflow.Persistence.Abstractions;
+using Workflow.Persistence.Models;
+
+/// <summary>
+/// Phase 4.4 — the sharded entity of one execution (entity id = execution id). It owns the run's
+/// ownership row and is the parent of one <c>WorkflowExecutor</c>.
+/// </summary>
+/// <remarks>
+/// <para>
+/// Order matters: the row is created <b>before</b> the executor starts, so a run that is executing always
+/// has a row; and the row is removed only after the executor stopped in a terminal state. When the entity
+/// stops with the run unfinished (handoff, restart, shutdown) it <b>releases</b> the row (owner =
+/// <see cref="ExecutionOwner.Released"/>) and never writes a terminal status: recovery decides.
+/// </para>
+/// <para>
+/// An entity with no run answers status and cancel with "not found" and passivates, as the supervisor does.
+/// It passivates a run only once the run is over; there is no idle passivation.
+/// </para>
+/// </remarks>
+public sealed class ExecutionEntity : ReceiveActor, IWithUnboundedStash
+{
+    private readonly ExecutionPlacementServices services;
+    private readonly string owner;
+    private readonly ILoggingAdapter log = Context.GetLogger();
+    private readonly CancellationTokenSource stopping = new();
+
+    private Guid executionId;
+    private bool ownsRow;
+    private bool terminal;
+    private IActorRef? executor;
+
+    /// <summary>Initializes a new instance of the <see cref="ExecutionEntity"/> class.</summary>
+    /// <param name="services">The placement services.</param>
+    public ExecutionEntity(ExecutionPlacementServices services)
+    {
+        this.services = services;
+        this.owner = ExecutionOwner.For(Akka.Cluster.Cluster.Get(Context.System).SelfUniqueAddress);
+        this.Idle();
+    }
+
+    /// <inheritdoc/>
+    public IStash Stash { get; set; } = null!;
+
+    /// <summary>Creates the props.</summary>
+    /// <param name="services">The placement services.</param>
+    /// <returns>The props.</returns>
+    public static Props Props(ExecutionPlacementServices services) => Akka.Actor.Props.Create(() => new ExecutionEntity(services));
+
+    /// <inheritdoc/>
+    protected override SupervisorStrategy SupervisorStrategy() => ExecutorSupervision.Create(this.log, Context);
+
+    /// <inheritdoc/>
+    protected override void PostStop()
+    {
+        this.stopping.Cancel();
+
+        // The run is unfinished and this node still has the row: hand it to recovery. The executor (a child)
+        // is already stopped, so nothing on this node keeps running it.
+        if (this.ownsRow && !this.terminal)
+        {
+            _ = ReleaseAsync(this.services, this.executionId, this.owner);
+        }
+
+        base.PostStop();
+    }
+
+    private static async Task ReleaseAsync(ExecutionPlacementServices services, Guid id, string owner)
+    {
+        try
+        {
+            await services.Ownership.TryClaimAsync(id, owner, ExecutionOwner.Released).ConfigureAwait(false);
+        }
+        catch (Exception)
+        {
+            // The store is down: the row keeps this owner and is recovered once this node is gone.
+        }
+    }
+
+    // ── Idle: no run yet ─────────────────────────────────────────────────────────────────────
+
+    private void Idle()
+    {
+        this.Receive<PlaceExecution>(this.OnPlace);
+        this.Receive<RecoverExecution>(this.OnRecover);
+        this.Receive<GetWorkflowStatus>(this.NotFound);
+        this.Receive<CancelExecution>(this.NotFound);
+    }
+
+    private void NotFound(IWorkflowMessage message)
+    {
+        var id = message switch
+        {
+            GetWorkflowStatus s => s.ExecutionId,
+            CancelExecution c => c.ExecutionId,
+            _ => this.executionId,
+        };
+        this.Sender.Tell(new Status.Failure(new InvalidOperationException($"Execution {id} not found")));
+        this.Passivate();
+    }
+
+    private void Passivate() => Context.Parent.Tell(new Passivate(PoisonPill.Instance));
+
+    // ── Create ──────────────────────────────────────────────────────────────────────────────
+
+    private void OnPlace(PlaceExecution place)
+    {
+        this.executionId = place.ExecutionId;
+        var requester = this.Sender;
+        var self = this.Self;
+        var token = this.stopping.Token;
+        var svc = this.services;
+        var ownerString = this.owner;
+        var definition = place.Create.Definition;
+
+        this.Become(this.Creating);
+
+        Task.Run(async () =>
+        {
+            try
+            {
+                var created = await svc.Ownership
+                    .TryCreateAsync(place.ExecutionId, place.Create.WorkflowId, ownerString, definition.ResumeOnFailover)
+                    .ConfigureAwait(false);
+                if (!created)
+                {
+                    return new CreateResult(place, requester, CreateOutcome.Duplicate, null);
+                }
+
+                if (token.IsCancellationRequested)
+                {
+                    // Stopped while creating: the row is ours and there is no run. Take it back.
+                    await svc.Ownership.TryRemoveAsync(place.ExecutionId, ownerString).ConfigureAwait(false);
+                    return new CreateResult(place, requester, CreateOutcome.Aborted, null);
+                }
+
+                return new CreateResult(place, requester, CreateOutcome.Created, null);
+            }
+            catch (Exception ex)
+            {
+                // The insert may have gone through before the failure: don't leave a row for a run that never started.
+                try
+                {
+                    await svc.Ownership.TryRemoveAsync(place.ExecutionId, ownerString).ConfigureAwait(false);
+                }
+                catch (Exception)
+                {
+                    // Nothing more to do: a leftover row is recovered (and cleaned up) once this node is gone.
+                }
+
+                return new CreateResult(place, requester, CreateOutcome.StoreFailed, ex);
+            }
+        }).PipeTo(self);
+    }
+
+    private void Creating()
+    {
+        this.Receive<CreateResult>(this.OnCreated);
+        this.ReceiveAny(_ => this.Stash.Stash());
+    }
+
+    private void OnCreated(CreateResult result)
+    {
+        switch (result.Outcome)
+        {
+            case CreateOutcome.Duplicate:
+                this.log.Warning("Execution {0} already has an ownership row; not starting it again", this.executionId);
+                result.Requester.Tell(new Status.Failure(new InvalidOperationException($"Execution {this.executionId} already exists")));
+                this.BecomeFinishing();
+                this.Passivate();
+                return;
+
+            case CreateOutcome.StoreFailed:
+                this.log.Error(result.Error, "Could not record ownership of execution {0}; not starting it", this.executionId);
+                result.Requester.Tell(new Status.Failure(result.Error!));
+                this.BecomeFinishing();
+                this.Passivate();
+                return;
+
+            case CreateOutcome.Aborted:
+                return;
+        }
+
+        this.ownsRow = true;
+        var create = result.Place.Create;
+        try
+        {
+            var inputs = new Dictionary<string, object?>(create.Inputs.Select(kv => new KeyValuePair<string, object?>(kv.Key, kv.Value)));
+            this.StartExecutor(create.Definition, inputs, create.StartOptions, resumeFrom: null);
+        }
+        catch (Exception ex)
+        {
+            this.log.Error(ex, "Could not start the executor of execution {0}", this.executionId);
+            result.Requester.Tell(new Status.Failure(ex));
+            this.BecomeFinishing();
+            this.RemoveRow(ended: true);
+            return;
+        }
+
+        result.Requester.Tell(new WorkflowInstanceCreated(this.executionId, create.WorkflowId));
+        this.executor!.Tell(new StartExecution(this.executionId));
+    }
+
+    private void StartExecutor(
+        WorkflowDefinition definition,
+        Dictionary<string, object?> inputs,
+        ExecutionStartOptions? startOptions,
+        Models.ExecutionCheckpoint? resumeFrom)
+    {
+        var sink = definition.ResumeOnFailover ? this.services.CreateSink(this.owner) : null;
+        var props = this.services.ExecutorProps(new ExecutorStart(
+            this.executionId,
+            definition,
+            inputs,
+            this.services.ServiceProvider,
+            startOptions,
+            sink,
+            resumeFrom));
+        this.executor = Context.ActorOf(props, $"executor-{this.executionId:N}");
+        Context.Watch(this.executor);
+        this.Become(this.Running);
+        this.Stash.UnstashAll();
+    }
+
+    // ── Running ─────────────────────────────────────────────────────────────────────────────
+
+    private void Running()
+    {
+        this.Receive<GetWorkflowStatus>(m => this.executor!.Forward(m));
+        this.Receive<CancelExecution>(m => this.executor!.Forward(m));
+        this.Receive<ExecutionStateChanged>(m =>
+        {
+            if (m.NewState is ExecutionState.Completed or ExecutionState.Failed or ExecutionState.Cancelled)
+            {
+                this.terminal = true;
+            }
+        });
+        this.Receive<WorkflowCompleted>(_ => this.terminal = true);
+        this.Receive<WorkflowFailed>(_ => this.terminal = true);
+        this.Receive<PlaceExecution>(m => this.Sender.Tell(new Status.Failure(new InvalidOperationException($"Execution {m.ExecutionId} already exists"))));
+        this.Receive<RecoverExecution>(_ => { /* we hold this run: the dead owner's claim is stale */ });
+        this.Receive<Terminated>(t =>
+        {
+            if (t.ActorRef.Equals(this.executor))
+            {
+                // Terminated is a system message and can overtake the executor's last user messages
+                // (the state change that says the run is over). Decide after they were handled.
+                this.Self.Tell(ExecutorStopped.Instance);
+            }
+        });
+        this.Receive<ExecutorStopped>(_ =>
+        {
+            this.executor = null;
+            this.BecomeFinishing();
+            this.RemoveRow(ended: this.terminal);
+        });
+
+        // Anything else from the executor (progress, pause notices, ...) is of no interest here.
+        this.ReceiveAny(_ => { });
+    }
+
+    // ── Finishing: the run is over (or never started); only the row is left ───────────────────
+
+    private void BecomeFinishing()
+    {
+        this.Become(() =>
+        {
+            this.Receive<GetWorkflowStatus>(this.NotFound);
+            this.Receive<CancelExecution>(this.NotFound);
+            this.Receive<PlaceExecution>(m => this.Sender.Tell(new Status.Failure(new InvalidOperationException($"Execution {m.ExecutionId} already exists"))));
+            this.Receive<FailureWritten>(this.OnFailureWritten);
+            this.Receive<RowSettled>(_ =>
+            {
+                this.ownsRow = false;
+                this.Passivate();
+            });
+            this.ReceiveAny(_ => { });
+        });
+        this.Stash.UnstashAll();
+    }
+
+    /// <summary>Removes the row (the run is over, or never started), or releases it when the run is unfinished.</summary>
+    private void RemoveRow(bool ended)
+    {
+        var svc = this.services;
+        var id = this.executionId;
+        var ownerString = this.owner;
+        Task.Run(async () =>
+        {
+            if (!ended)
+            {
+                await ReleaseAsync(svc, id, ownerString).ConfigureAwait(false);
+                return new RowSettled(null);
+            }
+
+            for (var attempt = 1; ; attempt++)
+            {
+                try
+                {
+                    await svc.Ownership.TryRemoveAsync(id, ownerString).ConfigureAwait(false);
+                    return new RowSettled(null);
+                }
+                catch (Exception ex)
+                {
+                    if (attempt >= svc.Options.RemoveAttempts)
+                    {
+                        // History is final. Leave the row to recovery, which sees a terminal history and only removes it.
+                        await ReleaseAsync(svc, id, ownerString).ConfigureAwait(false);
+                        return new RowSettled(ex);
+                    }
+
+                    await Task.Delay(svc.Options.RemoveRetryDelay).ConfigureAwait(false);
+                }
+            }
+        }).PipeTo(this.Self);
+    }
+
+    // ── Recover ─────────────────────────────────────────────────────────────────────────────
+
+    private void OnRecover(RecoverExecution recover)
+    {
+        this.executionId = recover.ExecutionId;
+        var svc = this.services;
+        var ownerString = this.owner;
+        this.Become(this.Recovering);
+
+        Task.Run(async () =>
+        {
+            var claimAttempted = false;
+            try
+            {
+                claimAttempted = true;
+                if (!await svc.Ownership.TryClaimAsync(recover.ExecutionId, recover.DeadOwner, ownerString).ConfigureAwait(false))
+                {
+                    return new Claimed(false, null, null, null);
+                }
+
+                // From here this node owns the row. Anything that goes wrong must hand it back.
+                try
+                {
+                    var row = await svc.Ownership.GetAsync(recover.ExecutionId).ConfigureAwait(false);
+                    var history = await svc.History.GetExecutionAsync(recover.ExecutionId).ConfigureAwait(false);
+                    return new Claimed(true, row, history, null);
+                }
+                catch (Exception)
+                {
+                    await ReleaseAsync(svc, recover.ExecutionId, ownerString).ConfigureAwait(false);
+                    throw;
+                }
+            }
+            catch (Exception ex)
+            {
+                if (claimAttempted)
+                {
+                    // The claim itself may have gone through before the failure; if so give it back.
+                    await ReleaseAsync(svc, recover.ExecutionId, ownerString).ConfigureAwait(false);
+                }
+
+                return new Claimed(false, null, null, ex);
+            }
+        }).PipeTo(this.Self);
+    }
+
+    private void Recovering()
+    {
+        this.Receive<Claimed>(this.OnClaimed);
+        this.ReceiveAny(_ => this.Stash.Stash());
+    }
+
+    private void OnClaimed(Claimed claimed)
+    {
+        if (!claimed.Ok)
+        {
+            if (claimed.Error is not null)
+            {
+                this.log.Warning("Recovery of execution {0} failed: {1}", this.executionId, claimed.Error.Message);
+            }
+
+            // Someone else claimed it, or it is gone: nothing to do.
+            this.BecomeFinishing();
+            this.Passivate();
+            return;
+        }
+
+        this.ownsRow = true;
+        var plan = RecoveryPlanner.Decide(this.executionId, claimed.Row, claimed.History, this.services.Protector, this.services.Codec);
+        switch (plan)
+        {
+            case RecoveryPlan.Resume resume:
+                try
+                {
+                    var checkpoint = resume.Checkpoint;
+                    this.log.Info("Resuming execution {0} from checkpoint {1}", this.executionId, checkpoint.Sequence);
+                    var inputs = new Dictionary<string, object?>(checkpoint.Inputs);
+                    this.StartExecutor(checkpoint.Definition, inputs, checkpoint.StartOptions, checkpoint);
+                    this.executor!.Tell(new StartExecution(this.executionId));
+                }
+                catch (Exception ex)
+                {
+                    this.log.Error(ex, "Could not resume execution {0}", this.executionId);
+                    this.FailRun(claimed, $"{RecoveryPlanner.ReasonPrefix}, and it could not be resumed ({ex.GetType().Name}).");
+                }
+
+                return;
+
+            case RecoveryPlan.Fail fail:
+                this.FailRun(claimed, fail.Reason);
+                return;
+
+            default:
+                this.BecomeFinishing();
+                this.terminal = true;
+                this.RemoveRow(ended: true);
+                return;
+        }
+    }
+
+    /// <summary>Marks the run Failed in history, tells live viewers, then removes the row. If history can't be written the row is released to be retried.</summary>
+    private void FailRun(Claimed claimed, string reason)
+    {
+        var svc = this.services;
+        var id = this.executionId;
+        var ownerString = this.owner;
+        var workflowId = claimed.Row?.WorkflowId ?? Guid.Empty;
+        var startedAt = claimed.History?.StartedAt;
+        var hasRecord = claimed.History is not null;
+        this.BecomeFinishing();
+
+        Task.Run(async () =>
+        {
+            var now = DateTimeOffset.UtcNow;
+            try
+            {
+                if (!hasRecord)
+                {
+                    await svc.History.CreateExecutionAsync(new ExecutionRecord(id, workflowId, ExecutionState.Running, now)).ConfigureAwait(false);
+                }
+
+                await svc.History.UpdateExecutionStatusAsync(id, ExecutionState.Failed, now, reason).ConfigureAwait(false);
+                return new FailureWritten(true, now, startedAt, workflowId, reason, null);
+            }
+            catch (Exception ex)
+            {
+                await ReleaseAsync(svc, id, ownerString).ConfigureAwait(false);
+                return new FailureWritten(false, now, startedAt, workflowId, reason, ex);
+            }
+        }).PipeTo(this.Self);
+    }
+
+    private void OnFailureWritten(FailureWritten written)
+    {
+        if (!written.Ok)
+        {
+            this.log.Warning("Could not record the failure of execution {0}; released it for another attempt: {1}", this.executionId, written.Error?.Message);
+            this.ownsRow = false;
+            this.Passivate();
+            return;
+        }
+
+        // The same events a run that failed here would have published, so live viewers see the end.
+        var duration = written.StartedAt is { } started ? written.Now - started : TimeSpan.Zero;
+        var stream = Context.System.EventStream;
+        stream.Publish(new ExecutionStateChanged(this.executionId, ExecutionState.Running, ExecutionState.Failed, written.Now));
+        stream.Publish(new WorkflowFailed(
+            this.executionId,
+            new InvalidOperationException(written.Reason),
+            duration < TimeSpan.Zero ? TimeSpan.Zero : duration,
+            LanguageExt.Option<LanguageExt.HashMap<string, object?>>.None));
+
+        this.terminal = true;
+        this.RemoveRow(ended: true);
+    }
+
+    private enum CreateOutcome
+    {
+        Created,
+        Duplicate,
+        StoreFailed,
+        Aborted,
+    }
+
+    private sealed record CreateResult(PlaceExecution Place, IActorRef Requester, CreateOutcome Outcome, Exception? Error);
+
+    private sealed record Claimed(bool Ok, ExecutionOwnership? Row, ExecutionRecord? History, Exception? Error);
+
+    private sealed record FailureWritten(bool Ok, DateTimeOffset Now, DateTimeOffset? StartedAt, Guid WorkflowId, string Reason, Exception? Error);
+
+    private sealed record RowSettled(Exception? Error);
+
+    private sealed class ExecutorStopped
+    {
+        public static readonly ExecutorStopped Instance = new();
+    }
+}

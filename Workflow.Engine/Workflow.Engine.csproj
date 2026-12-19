@@ -17,6 +17,7 @@
         <PackageReference Include="Akka.Streams" />
         <PackageReference Include="Akka.Persistence" />
         <PackageReference Include="Akka.Cluster" />
+        <PackageReference Include="Akka.Cluster.Sharding" />
         <PackageReference Include="Akka.DependencyInjection" />
         <PackageReference Include="LanguageExt.Core" />
         <PackageReference Include="MessagePack" />

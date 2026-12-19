@@ -60,6 +60,18 @@ public static class ClusterHocon
         sb.AppendLine("      active-strategy = keep-majority");
         sb.AppendLine("      stable-after = " + SplitBrainStableAfter);
         sb.AppendLine("    }");
+        sb.AppendLine("    down-removal-margin = " + SplitBrainStableAfter);
+
+        // Execution placement (docs/architecture/plans/10-clustering.md). Every value is stated here, none left to
+        // Akka's defaults: runs are long, so an entity must never be passivated for being idle, and entities are
+        // not remembered (a restarted node recovers its runs through the ownership rows, not by restarting entities).
+        sb.AppendLine("    sharding {");
+        sb.AppendLine("      role = " + Quote(ClusterOptions.WorkerRole));
+        sb.AppendLine("      state-store-mode = ddata");
+        sb.AppendLine("      remember-entities = off");
+        sb.AppendLine("      passivate-idle-entity-after = off");
+        sb.AppendLine("      distributed-data.durable.keys = []");
+        sb.AppendLine("    }");
         sb.AppendLine("  }");
 
         // The ASP.NET host owns the process lifetime: shutting the actor system down must not
