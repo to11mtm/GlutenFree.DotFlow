@@ -2,6 +2,7 @@ using Akka.Actor;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 using Workflow.Api.Auth;
+using Workflow.Api.Cluster;
 using Workflow.Api.Database;
 using Workflow.Api.Observability;
 using Workflow.Api.RealTime;
@@ -71,6 +72,11 @@ builder.Services.AddHealthChecks()
         "persistence", tags: new[] { Workflow.Api.V1.MonitoringEndpoints.ReadyTag })
     .AddCheck<Workflow.Api.Observability.ActorSystemHealthCheck>(
         "actor-system", tags: new[] { Workflow.Api.V1.MonitoringEndpoints.LiveTag });
+if (builder.Configuration.GetValue<bool>(Workflow.Engine.Cluster.ClusterOptions.SectionName + ":Enabled"))
+{
+    // Phase 4.4.7 — a clustered node is ready only while it is Up and reaches a majority~
+    builder.Services.AddHealthChecks().AddCheck<ClusterReadinessHealthCheck>("cluster", tags: new[] { Workflow.Api.V1.MonitoringEndpoints.ReadyTag });
+}
 
 // 📦 Phase 2.7.0 — Register the module registry (D5) — the one API-DI gap. Seed builtins + the
 // host-wired families (database/cloud/transform-script modules resolved from DI as IWorkflowModule)~
@@ -256,7 +262,7 @@ builder.Services.Configure<LinqEndpointsOptions>(
 //  Akka actor system + WorkflowSupervisor (Phase 2.3.9)~
 // CopilotNote: The factory runs lazily on first IWorkflowLauncher resolution so the full DI
 // container (including IWorkflowRepository) is available at that point~
-builder.Services.AddSingleton(sp => ActorSystem.Create("dotflow"));
+builder.Services.AddDotFlowActorSystem(builder.Configuration);
 builder.Services.AddSingleton(sp =>
 {
     var system = sp.GetRequiredService<ActorSystem>();

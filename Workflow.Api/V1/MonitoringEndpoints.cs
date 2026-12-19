@@ -110,21 +110,21 @@ public static class MonitoringEndpoints
         var snapshot = metrics?.Snapshot();
         var spill = http.RequestServices.GetService<IOptions<Workflow.Api.Streaming.SpillOptions>>()?.Value;
 
-        var payload = new
+        var payload = new Dictionary<string, object?>
         {
-            version = ApiVersion,
-            uptimeSeconds = Math.Max(0, (DateTimeOffset.UtcNow - StartedAt).TotalSeconds),
-            persistence = new { provider = providerName, healthy = providerHealthy },
-            moduleCount = registry?.GetAllModules().Count ?? 0,
-            activeExecutions = snapshot?.Active ?? 0,
-            activeConnections = tracker?.ConnectionCount ?? 0,
-            activeSubscriptions = tracker?.SubscriptionCount ?? 0,
+            ["version"] = ApiVersion,
+            ["uptimeSeconds"] = Math.Max(0, (DateTimeOffset.UtcNow - StartedAt).TotalSeconds),
+            ["persistence"] = new { provider = providerName, healthy = providerHealthy },
+            ["moduleCount"] = registry?.GetAllModules().Count ?? 0,
+            ["activeExecutions"] = snapshot?.Active ?? 0,
+            ["activeConnections"] = tracker?.ConnectionCount ?? 0,
+            ["activeSubscriptions"] = tracker?.SubscriptionCount ?? 0,
 
             // 💾 Phase 5.1.6 (Q-D) — the designer can't see host settings, so spill availability and
             // whether spill is encrypted ride along here. Without this the designer would have to
             // stay silent about an unencrypted spill, and "quietly unencrypted" is exactly the
             // outcome the decision rules out~
-            spill = new
+            ["spill"] = new
             {
                 configured = spill is not null && spill.Store != Workflow.Api.Streaming.SpillStoreKind.None,
                 store = spill?.Store.ToString() ?? "None",
@@ -132,16 +132,48 @@ public static class MonitoringEndpoints
             },
 
             // 🌐 Stage 7.3 — so the designer can warn when outbound HTTP hasn't been set up~
-            outboundHttp = OutboundHttpStatus(http.RequestServices.GetService<Workflow.Core.Http.IOutboundHttpPolicyProvider>()),
+            ["outboundHttp"] = OutboundHttpStatus(http.RequestServices.GetService<Workflow.Core.Http.IOutboundHttpPolicyProvider>()),
 
             // 🔑 Plan 08 — where the keys that decrypt stored secrets live, and whether that's safe~
-            dataProtection = http.RequestServices.GetService<Workflow.Api.Security.DataProtectionKeyStatus>() is { } keys
+            ["dataProtection"] = http.RequestServices.GetService<Workflow.Api.Security.DataProtectionKeyStatus>() is { } keys
                 ? new { keyStorage = keys.Storage.ToString(), location = keys.Location, warning = keys.Warning }
                 : null,
         };
 
+        // Phase 4.4.7 — cluster membership names internal nodes, and this endpoint is anonymous when
+        // auth is off or for anonymous callers when it is on, so only a caller who can read
+        // workflows gets it. Absent entirely when clustering is off.
+        if (http.RequestServices.GetService<Workflow.Engine.Cluster.ClusterOptions>() is { Enabled: true }
+            && http.RequestServices.GetService<Akka.Actor.ActorSystem>() is { } system
+            && await CanSeeClusterAsync(http).ConfigureAwait(false))
+        {
+            payload["cluster"] = ClusterPayload(Workflow.Engine.Cluster.ClusterStatus.Capture(Akka.Cluster.Cluster.Get(system)));
+        }
+
         return Results.Ok(payload);
     }
+
+    private static async Task<bool> CanSeeClusterAsync(HttpContext http)
+    {
+        var authorization = http.RequestServices.GetService<Microsoft.AspNetCore.Authorization.IAuthorizationService>();
+        if (authorization is null)
+        {
+            return false;
+        }
+
+        var result = await authorization.AuthorizeAsync(http.User, null, Workflow.Api.Auth.AuthConstants.WorkflowReadPolicy).ConfigureAwait(false);
+        return result.Succeeded;
+    }
+
+    private static object ClusterPayload(Workflow.Engine.Cluster.ClusterStatus status) => new
+    {
+        self = status.Self,
+        selfStatus = status.SelfStatus,
+        leader = status.Leader,
+        ready = status.Ready,
+        members = status.Members.Select(m => new { address = m.Address, status = m.Status, roles = m.Roles, self = m.IsSelf, reachable = m.Reachable }),
+        unreachable = status.Unreachable,
+    };
 
     private static object? OutboundHttpStatus(Workflow.Core.Http.IOutboundHttpPolicyProvider? provider)
     {

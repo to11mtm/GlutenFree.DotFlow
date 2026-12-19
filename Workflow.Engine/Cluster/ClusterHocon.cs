@@ -1,0 +1,84 @@
+﻿// <copyright file="ClusterHocon.cs" company="GlutenFree">
+// Copyright (c) GlutenFree. All rights reserved.
+// </copyright>
+
+namespace Workflow.Engine.Cluster;
+
+using System.Globalization;
+using System.Text;
+using Akka.Configuration;
+using Workflow.Engine.Serialization;
+
+/// <summary>
+/// Phase 4.4.0 — builds the ActorSystem HOCON for a clustered node: the cluster provider, classic
+/// DotNetty TCP remoting (Artery is experimental upstream and not for production), seed nodes and
+/// roles, the split-brain resolver with keep-majority set explicitly, and the MessagePack
+/// serializer bindings. Only used when <see cref="ClusterOptions.Enabled"/> is true.
+/// </summary>
+public static class ClusterHocon
+{
+    /// <summary>How long the membership must be stable before the resolver acts on a partition.</summary>
+    public const string SplitBrainStableAfter = "20s";
+
+    /// <summary>Builds the full configuration for <paramref name="options"/>.</summary>
+    /// <param name="options">The cluster options; validate them first.</param>
+    /// <returns>The cluster configuration with the serialization configuration as fallback.</returns>
+    public static Config Build(ClusterOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        return ConfigurationFactory.ParseString(BuildString(options))
+            .WithFallback(ConfigurationFactory.ParseString(MsgPack2Setup.GetSerializationHocon()));
+    }
+
+    /// <summary>Builds the cluster HOCON text (without the serialization part).</summary>
+    /// <param name="options">The cluster options; validate them first.</param>
+    /// <returns>The HOCON text.</returns>
+    public static string BuildString(ClusterOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+
+        // Every value that comes from configuration goes through Quote: validation limits what is
+        // accepted, and Quote refuses anything that could end the string or start a new HOCON key.
+        var sb = new StringBuilder();
+        sb.AppendLine("akka {");
+        sb.AppendLine("  actor.provider = cluster");
+        sb.AppendLine("  remote.dot-netty.tcp {");
+        sb.AppendLine("    hostname = " + Quote(options.Hostname ?? string.Empty));
+        sb.AppendLine("    port = " + options.Port.ToString(CultureInfo.InvariantCulture));
+        if (!string.IsNullOrWhiteSpace(options.PublicHostname))
+        {
+            sb.AppendLine("    public-hostname = " + Quote(options.PublicHostname));
+        }
+
+        sb.AppendLine("  }");
+        sb.AppendLine("  cluster {");
+        sb.AppendLine("    seed-nodes = [" + string.Join(", ", options.SeedNodes.Select(Quote)) + "]");
+        sb.AppendLine("    roles = [" + string.Join(", ", options.EffectiveRoles.Select(Quote)) + "]");
+        sb.AppendLine("    min-nr-of-members = " + options.MinimumMembers.ToString(CultureInfo.InvariantCulture));
+        sb.AppendLine("    downing-provider-class = \"Akka.Cluster.SBR.SplitBrainResolverProvider, Akka.Cluster\"");
+        sb.AppendLine("    split-brain-resolver {");
+        sb.AppendLine("      active-strategy = keep-majority");
+        sb.AppendLine("      stable-after = " + SplitBrainStableAfter);
+        sb.AppendLine("    }");
+        sb.AppendLine("  }");
+
+        // The ASP.NET host owns the process lifetime: shutting the actor system down must not
+        // call Environment.Exit underneath it.
+        sb.AppendLine("  coordinated-shutdown.exit-clr = off");
+        sb.AppendLine("}");
+        return sb.ToString();
+    }
+
+    private static string Quote(string value)
+    {
+        foreach (var c in value)
+        {
+            if (char.IsControl(c))
+            {
+                throw new ArgumentException("Cluster configuration values may not contain control characters.");
+            }
+        }
+
+        return "\"" + value.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("\"", "\\\"", StringComparison.Ordinal) + "\"";
+    }
+}
