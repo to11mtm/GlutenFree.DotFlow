@@ -47,6 +47,7 @@ public sealed class StreamRegionExecutor : ReceiveActor
     private readonly Guid executionId;
     private readonly IServiceProvider serviceProvider;
     private readonly CancellationToken parentToken;
+    private readonly IReadOnlyList<string>? transactionConnectionIds;
     private readonly ILoggingAdapter log = Context.GetLogger();
 
     // 📡 Stage 7.6 — live progress while the region runs~
@@ -82,7 +83,8 @@ public sealed class StreamRegionExecutor : ReceiveActor
         HashMap<string, object?> variables,
         Guid executionId,
         IServiceProvider serviceProvider,
-        CancellationToken parentToken)
+        CancellationToken parentToken,
+        IReadOnlyList<string>? transactionConnectionIds = null)
     {
         this.region = region;
         this.definition = definition;
@@ -91,6 +93,7 @@ public sealed class StreamRegionExecutor : ReceiveActor
         this.executionId = executionId;
         this.serviceProvider = serviceProvider;
         this.parentToken = parentToken;
+        this.transactionConnectionIds = transactionConnectionIds;
 
         this.Receive<ExecuteStreamRegion>(_ => this.HandleExecute());
         this.Receive<RegionRunFinished>(this.HandleFinished);
@@ -109,6 +112,7 @@ public sealed class StreamRegionExecutor : ReceiveActor
     /// <param name="executionId">The execution id.</param>
     /// <param name="serviceProvider">The DI container.</param>
     /// <param name="parentToken">The execution's cancellation token.</param>
+    /// <param name="transactionConnectionIds">Connections whose ambient transaction the region runs inside (null = none).</param>
     /// <returns>The props.</returns>
     public static Props Props(
         StreamRegion region,
@@ -117,9 +121,10 @@ public sealed class StreamRegionExecutor : ReceiveActor
         HashMap<string, object?> variables,
         Guid executionId,
         IServiceProvider serviceProvider,
-        CancellationToken parentToken)
+        CancellationToken parentToken,
+        IReadOnlyList<string>? transactionConnectionIds = null)
         => Akka.Actor.Props.Create(() => new StreamRegionExecutor(
-            region, definition, inputs, variables, executionId, serviceProvider, parentToken));
+            region, definition, inputs, variables, executionId, serviceProvider, parentToken, transactionConnectionIds));
 
     private void HandleExecute()
     {
@@ -567,6 +572,7 @@ public sealed class StreamRegionExecutor : ReceiveActor
             Services = this.serviceProvider,
             ExecutionId = this.executionId,
             NodeId = nodeId,
+            TransactionConnectionIds = this.transactionConnectionIds,
         };
     }
 

@@ -131,6 +131,28 @@ public sealed class LinqTransactionEnlistmentTests : IAsyncLifetime, IDisposable
         result.Outputs["rowCount"].Should().Be(1);
     }
 
+    [Fact]
+    public async Task LinqStep_InsideTransactionBody_AmbientMissing_FailsInsteadOfOpeningItsOwnConnection()
+    {
+        foreach (var ambient in new IAmbientDbTransactions?[] { null, new FakeAmbientTransactions() })
+        {
+            var result = await this.RunLinq(
+                "return db.Orders.ToList();", ambient, Guid.NewGuid(), transactionConnectionIds: new[] { ConnId });
+
+            result.Success.Should().BeFalse();
+            result.ErrorMessage.Should().Contain(ConnId).And.Contain("outside the transaction");
+        }
+    }
+
+    [Fact]
+    public async Task LinqStep_InsideTransactionBodyOnAnotherConnection_RunsNormally()
+    {
+        var result = await this.RunLinq(
+            "return db.Orders.ToList();", new FakeAmbientTransactions(), Guid.NewGuid(), transactionConnectionIds: new[] { "SomeOtherDb" });
+
+        result.Success.Should().BeTrue(Dump(result));
+    }
+
     private static string Dump(ModuleResult r) => r.ErrorMessage ?? "(no error)";
 
     private static WorkflowTableMetadata OrdersTable() =>
@@ -164,7 +186,7 @@ public sealed class LinqTransactionEnlistmentTests : IAsyncLifetime, IDisposable
     private CompiledAssemblyCache Cache() =>
         new(this.blobStore, this.signer, Options.Create(new LinqCompileCacheOptions()));
 
-    private async Task<ModuleResult> RunLinq(string body, IAmbientDbTransactions? ambient, Guid executionId)
+    private async Task<ModuleResult> RunLinq(string body, IAmbientDbTransactions? ambient, Guid executionId, string[]? transactionConnectionIds = null)
     {
         var tables = new[] { OrdersTable() };
         var compile = await this.compiler.CompileAsync(new LinqCompileRequest("def1", "node1", body, tables, Schema()));
@@ -188,6 +210,7 @@ public sealed class LinqTransactionEnlistmentTests : IAsyncLifetime, IDisposable
             Services = new Provider(cache, new CollectibleScriptRunner(), this.Factory(), ambient),
             ExecutionId = executionId,
             NodeId = "linq-node",
+            TransactionConnectionIds = transactionConnectionIds,
         };
 
         return await this.module.ExecuteAsync(context, CancellationToken.None);

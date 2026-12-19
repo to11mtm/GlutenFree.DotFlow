@@ -253,6 +253,178 @@ public sealed class DatabaseTransactionStructuralEngineTests : TestKit
         }
     }
 
+    /// <summary>
+    /// 4.4.2: the body node's ambient connection is gone (as when it runs on another node): it must be
+    /// refused, naming the connection, and nothing is written.
+    /// </summary>
+    [Fact]
+    public void TransactionBody_AmbientMissing_RefusesNodeAndWritesNothing()
+    {
+        var dbPath = NewDbPath();
+        try
+        {
+            var services = BuildServices(new[] { ("TestDb", dbPath) }, hideAmbient: true);
+            Seed(services, "TestDb");
+
+            var definition = Workflow(
+                Node("insert", "builtin.database.execute", Props(
+                    ("connectionId", "TestDb"),
+                    ("command", "INSERT INTO users (id, name) VALUES (50, 'outside')"))),
+                Connections(Conn("txn", "transactionBody", "insert")));
+
+            var completed = RunTransaction(definition, services, "TestDb");
+
+            completed.Outputs["rolledBack"].Should().Be(true);
+            var error = (WorkflowError)completed.Outputs["error"]!;
+            error.Message.Should().Contain("TestDb").And.Contain("outside the transaction");
+            CountUsers(services, "TestDb").Should().Be(0);
+        }
+        finally
+        {
+            DeleteDb(dbPath);
+        }
+    }
+
+    [Fact]
+    public void TransactionBody_AmbientMissing_RefusesNodeNestedInLoop()
+    {
+        var dbPath = NewDbPath();
+        try
+        {
+            var services = BuildServices(new[] { ("TestDb", dbPath) }, new ForEachModule(), hideAmbient: true);
+            Seed(services, "TestDb");
+
+            var definition = Workflow(
+                Node("loop", "builtin.loop.foreach", Props(("collection", new[] { 1, 2 }))),
+                Node("insert", "builtin.database.execute", Props(
+                    ("connectionId", "TestDb"),
+                    ("command", "INSERT INTO users (name) VALUES ('outside')"))),
+                Connections(
+                    Conn("txn", "transactionBody", "loop"),
+                    Conn("loop", "loopBody", "insert")));
+
+            var completed = RunTransaction(definition, services, "TestDb");
+
+            completed.Outputs["rolledBack"].Should().Be(true);
+            ((WorkflowError)completed.Outputs["error"]!).Message.Should().Contain("outside the transaction");
+            CountUsers(services, "TestDb").Should().Be(0);
+        }
+        finally
+        {
+            DeleteDb(dbPath);
+        }
+    }
+
+    [Fact]
+    public void TransactionBody_AmbientMissing_RefusesNodeNestedInTryCatch()
+    {
+        var dbPath = NewDbPath();
+        try
+        {
+            var onCatch = new CountingModule("test.caught");
+            var services = BuildServices(new[] { ("TestDb", dbPath) }, new TryCatchModule(), onCatch, hideAmbient: true);
+            Seed(services, "TestDb");
+
+            var definition = Workflow(
+                Node("tc", "builtin.trycatch", HashMap<string, JsonElement>.Empty),
+                Node("insert", "builtin.database.execute", Props(
+                    ("connectionId", "TestDb"),
+                    ("command", "INSERT INTO users (name) VALUES ('outside')"))),
+                Node("caught", "test.caught", HashMap<string, JsonElement>.Empty),
+                Connections(
+                    Conn("txn", "transactionBody", "tc"),
+                    Conn("tc", "try", "insert"),
+                    Conn("tc", "catch", "caught")));
+
+            RunTransaction(definition, services, "TestDb");
+
+            onCatch.Calls.Should().Be(1, "the refusal is an ordinary node failure, so the catch branch runs");
+            CountUsers(services, "TestDb").Should().Be(0, "even a swallowed refusal must not write outside the transaction");
+        }
+        finally
+        {
+            DeleteDb(dbPath);
+        }
+    }
+
+    /// <summary>A body node on a different connection is not refused, and a node after the transaction runs normally.</summary>
+    [Fact]
+    public void TransactionBody_AmbientMissing_OtherConnectionAndNodesAfterTheTransactionStillWork()
+    {
+        var mainPath = NewDbPath();
+        var auditPath = NewDbPath();
+        try
+        {
+            var services = BuildServices(new[] { ("MainDb", mainPath), ("AuditDb", auditPath) }, hideAmbient: true);
+            Seed(services, "MainDb");
+            Seed(services, "AuditDb");
+
+            var definition = Workflow(
+                Node("txn", "builtin.database.transaction", Props(("connectionId", "MainDb"))),
+                Node("audit", "builtin.database.execute", Props(
+                    ("connectionId", "AuditDb"),
+                    ("command", "INSERT INTO users (id, name) VALUES (1, 'other-connection')"))),
+                Node("after", "builtin.database.execute", Props(
+                    ("connectionId", "MainDb"),
+                    ("command", "INSERT INTO users (id, name) VALUES (2, 'after')"))),
+                Connections(
+                    Conn("txn", "transactionBody", "audit"),
+                    Conn("txn", "committed", "after")));
+
+            RunWorkflow(definition, services);
+
+            CountUsers(services, "AuditDb").Should().Be(1);
+            CountUsers(services, "MainDb").Should().Be(1);
+        }
+        finally
+        {
+            DeleteDb(mainPath);
+            DeleteDb(auditPath);
+        }
+    }
+
+    /// <summary>With the ambient connection present, a loop in the body enlists in the transaction: commit and rollback as before.</summary>
+    [Fact]
+    public void TransactionBody_LoopInBody_EnlistsAndCommitsOrRollsBack()
+    {
+        var dbPath = NewDbPath();
+        try
+        {
+            var services = BuildServices(new[] { ("TestDb", dbPath) }, new ForEachModule());
+            Seed(services, "TestDb");
+
+            var commit = Workflow(
+                Node("loop", "builtin.loop.foreach", Props(("collection", new[] { 1, 2 }))),
+                Node("insert", "builtin.database.execute", Props(
+                    ("connectionId", "TestDb"),
+                    ("command", "INSERT INTO users (name) VALUES ('in-loop')"))),
+                Connections(
+                    Conn("txn", "transactionBody", "loop"),
+                    Conn("loop", "loopBody", "insert")));
+            RunTransaction(commit, services, "TestDb").Outputs["committed"].Should().Be(true);
+            CountUsers(services, "TestDb").Should().Be(2);
+
+            var rollback = Workflow(
+                Node("loop", "builtin.loop.foreach", Props(("collection", new[] { 1, 2 }))),
+                Node("insert", "builtin.database.execute", Props(
+                    ("connectionId", "TestDb"),
+                    ("command", "INSERT INTO users (name) VALUES ('in-loop')"))),
+                Node("fail", "builtin.database.execute", Props(
+                    ("connectionId", "TestDb"),
+                    ("command", "INSERT INTO missing_table (id) VALUES (1)"))),
+                Connections(
+                    Conn("txn", "transactionBody", "loop"),
+                    Conn("loop", "loopBody", "insert"),
+                    Conn("insert", "success", "fail")));
+            RunTransaction(rollback, services, "TestDb").Outputs["rolledBack"].Should().Be(true);
+            CountUsers(services, "TestDb").Should().Be(2, "the second body's inserts rolled back");
+        }
+        finally
+        {
+            DeleteDb(dbPath);
+        }
+    }
+
     private TransactionCompleted RunTransaction(WorkflowDefinition definition, IServiceProvider services, string connectionId)
     {
         var actor = Sys.ActorOf(Akka.Actor.Props.Create(() => new TransactionHarnessActor(TestActor, definition, services, connectionId)));
@@ -355,6 +527,22 @@ public sealed class DatabaseTransactionStructuralEngineTests : TestKit
         => BuildServices(connections, Array.Empty<IWorkflowModule>());
 
     private static IServiceProvider BuildServices((string Id, string Path)[] connections, params IWorkflowModule[] extraModules)
+        => BuildServices(connections, extraModules, hideAmbient: false);
+
+    private static IServiceProvider BuildServices((string Id, string Path)[] connections, bool hideAmbient)
+        => BuildServices(connections, Array.Empty<IWorkflowModule>(), hideAmbient);
+
+    private static IServiceProvider BuildServices((string Id, string Path)[] connections, IWorkflowModule module, bool hideAmbient)
+        => BuildServices(connections, new[] { module }, hideAmbient);
+
+    private static IServiceProvider BuildServices((string Id, string Path)[] connections, IWorkflowModule module, IWorkflowModule other, bool hideAmbient)
+        => BuildServices(connections, new[] { module, other }, hideAmbient);
+
+    /// <summary>
+    /// <paramref name="hideAmbient"/> swaps in a registry that never finds a connection, as if the body
+    /// node ran where the transaction's connection isn't (the transaction itself still opens normally).
+    /// </summary>
+    private static IServiceProvider BuildServices((string Id, string Path)[] connections, IWorkflowModule[] extraModules, bool hideAmbient)
     {
         var registry = new InMemoryModuleRegistry(skipValidation: true);
         foreach (var module in extraModules)
@@ -376,8 +564,26 @@ public sealed class DatabaseTransactionStructuralEngineTests : TestKit
                 options.Connections[id] = new DbConnectionDescriptor(id, "sqlite", $"Data Source={path};Pooling=False");
             }
         });
+        if (hideAmbient)
+        {
+            services.AddSingleton<IAmbientDbTransactions, HiddenAmbientTransactions>();
+        }
+
         services.AddDatabaseModules();
         return services.BuildServiceProvider();
+    }
+
+    private sealed class HiddenAmbientTransactions : IAmbientDbTransactions
+    {
+        public object? TryGet(Guid executionId, string connectionId) => null;
+
+        public void Register(Guid executionId, string connectionId, object connection)
+        {
+        }
+
+        public void Remove(Guid executionId, string connectionId)
+        {
+        }
     }
 
     private static WorkflowDefinition Workflow(params object[] parts)

@@ -143,6 +143,13 @@ public record ModuleExecutionContext
     /// Gets the node instance ID within the workflow. 🆔.
     /// </summary>
     public required string NodeId { get; init; }
+
+    /// <summary>
+    /// Gets the named connections whose ambient transaction this node runs inside (null = it runs in no
+    /// transaction body). Set by the engine, not visible to the workflow. A database node that asks for
+    /// one of these and finds no ambient connection must fail rather than open its own. 💼.
+    /// </summary>
+    public IReadOnlyCollection<string>? TransactionConnectionIds { get; init; }
 }
 
 /// <summary>

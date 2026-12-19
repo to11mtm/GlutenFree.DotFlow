@@ -57,6 +57,8 @@ public class NodeExecutor : ReceiveActor
     /// </summary>
     private readonly CancellationToken _parentToken;
 
+    private readonly IReadOnlyList<string>? _transactionConnectionIds;
+
     private HashMap<string, object?> _workflowVariables;
 
     // §10.1 — ancestors' outputs for {{nodeId.port}} binding (null = direct predecessors only).
@@ -83,7 +85,8 @@ public class NodeExecutor : ReceiveActor
         Dictionary<string, object?> inputs,
         Guid executionId,
         IServiceProvider serviceProvider,
-        CancellationToken parentToken = default)
+        CancellationToken parentToken = default,
+        IReadOnlyList<string>? transactionConnectionIds = null)
     {
         _log = Context.GetLogger();
         _nodeId = nodeId;
@@ -92,6 +95,7 @@ public class NodeExecutor : ReceiveActor
         _executionId = executionId;
         _serviceProvider = serviceProvider;
         _parentToken = parentToken;
+        _transactionConnectionIds = transactionConnectionIds;
         _lifecycleHooks = serviceProvider.GetService(typeof(IActorLifecycleHooks)) as IActorLifecycleHooks
             ?? NullActorLifecycleHooks.Instance;
 
@@ -133,6 +137,7 @@ public class NodeExecutor : ReceiveActor
     /// <param name="executionId">The execution ID.</param>
     /// <param name="serviceProvider">Service provider.</param>
     /// <param name="parentToken">Parent CTS token — when cancelled the module observes it cooperatively~ 🔗🛑</param>
+    /// <param name="transactionConnectionIds">Connections whose ambient transaction this node runs inside (null = none).</param>
     /// <returns>Props for actor creation.</returns>
     public static Props Props(
         string nodeId,
@@ -140,10 +145,11 @@ public class NodeExecutor : ReceiveActor
         Dictionary<string, object?> inputs,
         Guid executionId,
         IServiceProvider serviceProvider,
-        CancellationToken parentToken)
+        CancellationToken parentToken,
+        IReadOnlyList<string>? transactionConnectionIds = null)
     {
         return Akka.Actor.Props.Create(
-            () => new NodeExecutor(nodeId, nodeDefinition, inputs, executionId, serviceProvider, parentToken));
+            () => new NodeExecutor(nodeId, nodeDefinition, inputs, executionId, serviceProvider, parentToken, transactionConnectionIds));
     }
 
     /// <summary>
@@ -636,6 +642,7 @@ public class NodeExecutor : ReceiveActor
             Services = _serviceProvider,
             ExecutionId = _executionId,
             NodeId = _nodeId,
+            TransactionConnectionIds = _transactionConnectionIds,
         };
     }
 

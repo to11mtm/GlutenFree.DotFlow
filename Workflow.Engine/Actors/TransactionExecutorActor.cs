@@ -405,7 +405,7 @@ public sealed class TransactionExecutorActor : ReceiveActor
                 subGraphId: $"{SubGraphBody}:{_transactionNodeId}",
                 parentToken: _linkedCts.Token,
                 variables: _variables.Current,
-                scopePath: ScopeStep.Append(_scopePath, new ScopeStep(_transactionNodeId, ScopeStep.Transaction)), outerOutputs: _outerOutputs),
+                scopePath: ScopeStep.Append(_scopePath, new ScopeStep(_transactionNodeId, ScopeStep.Transaction, ConnectionId: _ambientRegistered ? _request.ConnectionId : null)), outerOutputs: _outerOutputs),
             actorName);
 
         Context.Watch(child);

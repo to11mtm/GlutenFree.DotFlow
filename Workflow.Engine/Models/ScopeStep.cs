@@ -23,12 +23,17 @@ using System.Text.Json.Serialization;
 /// <param name="Iteration">Loop only: the 1-based iteration.</param>
 /// <param name="BranchIndex">Parallel only: the branch index.</param>
 /// <param name="Branch">Try/catch only: <c>try</c>, <c>catch</c> or <c>finally</c>.</param>
+/// <param name="ConnectionId">
+/// Transaction only: the named connection whose ambient transaction this body runs inside (null when it
+/// has none). Never serialized: it travels to body nodes so they can refuse to run outside it.
+/// </param>
 public sealed record ScopeStep(
     string NodeId,
     string Kind,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? Iteration = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? BranchIndex = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Branch = null)
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Branch = null,
+    [property: JsonIgnore] string? ConnectionId = null)
 {
     /// <summary>Kind of a loop iteration step.</summary>
     public const string Loop = "loop";
@@ -47,6 +52,18 @@ public sealed record ScopeStep(
 
     /// <summary>The path of a top-level construct's bodies' parent: empty.</summary>
     public static readonly IReadOnlyList<ScopeStep> EmptyPath = System.Array.Empty<ScopeStep>();
+
+    /// <summary>The connection ids of the transaction bodies in <paramref name="path"/> that hold an ambient transaction (null = none).</summary>
+    public static IReadOnlyList<string>? TransactionConnectionIds(IReadOnlyList<ScopeStep>? path)
+    {
+        if (path is null || path.Count == 0)
+        {
+            return null;
+        }
+
+        var ids = path.Where(s => s.Kind == Transaction && s.ConnectionId is not null).Select(s => s.ConnectionId!).ToArray();
+        return ids.Length == 0 ? null : ids;
+    }
 
     /// <summary>Returns <paramref name="parentPath"/> with <paramref name="step"/> appended (a new list).</summary>
     public static IReadOnlyList<ScopeStep> Append(IReadOnlyList<ScopeStep>? parentPath, ScopeStep step)

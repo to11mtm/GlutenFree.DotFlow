@@ -6,6 +6,7 @@ namespace Workflow.Modules.Database.Internal;
 
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using LinqToDB.Data;
@@ -146,6 +147,31 @@ public static class DbModuleSupport
         }
 
         var ambient = context.Services.GetService(typeof(IAmbientDbTransactions)) as IAmbientDbTransactions;
-        return ambient?.TryGet(context.ExecutionId, connectionId) as DataConnection;
+        var connection = ambient?.TryGet(context.ExecutionId, connectionId) as DataConnection;
+        if (connection is null)
+        {
+            ThrowIfInsideTransactionOn(context, connectionId);
+        }
+
+        return connection;
+    }
+
+    /// <summary>
+    /// Fails loudly when this node runs in a transaction body on <paramref name="connectionId"/> but the
+    /// transaction's connection is not available here: opening its own connection would do the work
+    /// outside the transaction, where a rollback would not undo it~ 💼
+    /// </summary>
+    /// <param name="context">The module execution context.</param>
+    /// <param name="connectionId">The node's named connection id.</param>
+    public static void ThrowIfInsideTransactionOn(ModuleExecutionContext context, string connectionId)
+    {
+        var inside = context.TransactionConnectionIds;
+        if (inside is not null && inside.Any(id => string.Equals(id, connectionId, StringComparison.OrdinalIgnoreCase)))
+        {
+            throw new InvalidOperationException(
+                $"Refused to run node '{context.NodeId}': it is inside a transaction on connection '{connectionId}', "
+                + "but that transaction's connection is not available here, so the work would have run outside the transaction "
+                + "(an execution and its transaction bodies must run on a single node)~ 💔");
+        }
     }
 }

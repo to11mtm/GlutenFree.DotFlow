@@ -15,6 +15,7 @@ using LinqToDB.Data;
 using Workflow.Core.Models;
 using Workflow.Modules.Abstractions;
 using Workflow.Modules.Database.Abstractions;
+using Workflow.Modules.Database.Internal;
 using Workflow.Modules.Database.Linq.Abstractions;
 using Workflow.Modules.Database.Linq.Execution;
 
@@ -245,11 +246,13 @@ public sealed class LinqQueryModule : IWorkflowModule
     {
         if (context.Services.GetService(typeof(IAmbientDbTransactions)) is not IAmbientDbTransactions ambient)
         {
+            DbModuleSupport.ThrowIfInsideTransactionOn(context, connectionId);
             return options;
         }
 
         if (ambient.TryGet(context.ExecutionId, connectionId) is not DataConnection open)
         {
+            DbModuleSupport.ThrowIfInsideTransactionOn(context, connectionId);
             return options;
         }
 
