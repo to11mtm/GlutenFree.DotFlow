@@ -303,7 +303,8 @@ Tests aren't drawn:
 `Persistence:Provider` selects `sqlite`, `postgres`, `nats` or `composite`. A composite provider
 assigns a backend to each of Workflows, ExecutionHistory, Variables and Blobs separately. When the
 chosen provider has no webhook repository or connection registry, the API uses in-memory versions
-instead.
+instead. The Linq Studio table catalog is stored by SQLite and PostgreSQL (also as
+part of a composite, for PostgreSQL), and is in memory otherwise.
 
 | Backend | Workflows | Execution history | Variables | Blobs | Webhooks | DB connections | Notes |
 | --- | :-: | :-: | :-: | :-: | :-: | :-: | --- |

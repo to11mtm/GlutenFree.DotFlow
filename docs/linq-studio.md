@@ -73,6 +73,10 @@ The catalog is per-connection and powers the generated POCOs:
 - `GET/PUT/DELETE /api/database/catalog/{connectionId}[/{table}]` — list, define, remove.
 - `POST /api/database/catalog/{connectionId}/import` — introspect the live connection.
 
+With the Postgres or SQLite persistence provider, the catalog is stored in that database, so it
+survives restarts, and with Postgres every node of a cluster shares it. With any other provider it's
+in-process: import again after a restart.
+
 Manually defined tables need a name and at least one column (type + nullability); imported
 tables come straight from the provider's schema.
 
@@ -111,7 +115,8 @@ in both directions; a full Oracle TNS descriptor is left untouched rather than d
 > `USER_TABLES`/`USER_TAB_COLUMNS` plus PK constraints and 12c+ identity columns.
 
 Saving `POST`s to `/api/database/connections/`, selects the new connection, and loads its
-(empty) catalog so you can import or define tables right away. 🗑 forgets a saved connection.
+(empty) catalog so you can import or define tables right away. 🗑 forgets a saved connection
+and deletes its table definitions, including those you defined by hand.
 
 ### Where connections are stored 💾
 
