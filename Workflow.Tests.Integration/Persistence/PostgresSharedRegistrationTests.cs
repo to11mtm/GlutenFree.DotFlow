@@ -12,6 +12,7 @@ using LanguageExt;
 using LanguageExt.UnsafeValueAccess;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Data.Sqlite;
 using Npgsql;
 using Testcontainers.PostgreSql;
 using Workflow.Api.Database;
@@ -22,8 +23,8 @@ using Workflow.Persistence.Postgres;
 using Xunit;
 
 /// <summary>
-/// Webhook registrations and named database connections are shared by every node on one Postgres
-/// database. A "node" is a separate provider instance, or a separate API host.
+/// Webhook registrations, named database connections and the Linq Studio table catalog are shared by every
+/// node on one Postgres database. A "node" is a separate provider instance, or a separate API host.
 /// </summary>
 [Trait("Category", "Integration")]
 public sealed class PostgresSharedRegistrationTests : IClassFixture<PostgresSharedRegistrationTests.Database>
@@ -111,6 +112,38 @@ public sealed class PostgresSharedRegistrationTests : IClassFixture<PostgresShar
     }
 
     [Fact]
+    public async Task Tables_catalogued_updated_and_removed_on_one_provider_are_seen_by_the_other()
+    {
+        var (a, b) = (Catalog(), Catalog());
+        var id = NewId("Cat");
+        var original = new WorkflowTableMetadata(
+            id,
+            "Orders",
+            "sales",
+            [new("id", "integer", false, true, true), new("total", "numeric", true)]);
+        var plugin = new WorkflowTableMetadata(id, "_audit", ClrTypeName: "Plugin.Audit", AssemblyName: "Plugin");
+
+        await a.UpsertAsync(original);
+        await a.UpsertAsync(plugin);
+        await a.UpsertAsync(original with { ConnectionId = id + "-other" });
+
+        (await b.ListAsync(id)).Should().BeEquivalentTo([original, plugin], o => o.WithStrictOrdering());
+        (await b.ListAsync(id.ToUpperInvariant())).Should().HaveCount(2, "ids are case-insensitive");
+
+        var changed = new WorkflowTableMetadata(id.ToLowerInvariant(), "ORDERS", null, [new("id", "bigint", false)]);
+        await b.UpsertAsync(changed);
+        (await a.ListAsync(id)).Should().BeEquivalentTo([changed, plugin], o => o.WithStrictOrdering(), "another casing is the same table");
+
+        (await a.RemoveAsync(id.ToUpperInvariant(), "orders")).Should().BeTrue();
+        (await b.ListAsync(id)).Should().BeEquivalentTo([plugin]);
+        (await b.RemoveAsync(id, "Orders")).Should().BeFalse();
+
+        (await b.RemoveConnectionAsync(id.ToUpperInvariant())).Should().Be(1);
+        (await a.ListAsync(id)).Should().BeEmpty();
+        (await a.ListAsync(id + "-other")).Should().ContainSingle("another connection keeps its tables");
+    }
+
+    [Fact]
     public async Task Nodes_that_write_the_same_id_at_once_leave_one_row_and_no_error()
     {
         var id = NewId("Race");
@@ -123,6 +156,10 @@ public sealed class PostgresSharedRegistrationTests : IClassFixture<PostgresShar
         await Task.WhenAll(Enumerable.Range(0, 16).Select(i => Task.Run(() =>
             Connections().UpsertAsync(new DbConnectionDescriptor(i % 2 == 0 ? id : id.ToUpperInvariant(), "postgres", Secret)))));
         (await Connections().ListAsync()).Count(d => string.Equals(d.Id, id, StringComparison.OrdinalIgnoreCase)).Should().Be(1);
+
+        await Task.WhenAll(Enumerable.Range(0, 16).Select(i => Task.Run(() =>
+            Catalog().UpsertAsync(new WorkflowTableMetadata(i % 2 == 0 ? id : id.ToUpperInvariant(), i % 3 == 0 ? "Orders" : "ORDERS")))));
+        (await Catalog().ListAsync(id)).Should().ContainSingle();
     }
 
     [Fact]
@@ -177,6 +214,56 @@ public sealed class PostgresSharedRegistrationTests : IClassFixture<PostgresShar
         (await a.DeleteAsync($"/api/database/connections/{id}")).EnsureSuccessStatusCode();
         (await GetConnectionAsync(b, id)).Should().BeNull();
         Directory.GetFiles(folder.Path).Should().BeEmpty("Postgres wins over the per-node file");
+    }
+
+    [Theory]
+    [InlineData("postgres")]
+    [InlineData("composite")]
+    public async Task Two_api_hosts_share_the_table_catalog_until_the_connection_is_deleted(string provider)
+    {
+        using var folder = new TempFolder();
+        var source = $"Data Source={Path.Combine(folder.Path, "shop.db")};Pooling=False";
+        await using (var conn = new SqliteConnection(source))
+        {
+            await conn.OpenAsync();
+            await using var cmd = new SqliteCommand(
+                "CREATE TABLE Orders (id INTEGER PRIMARY KEY, total NUMERIC NOT NULL); CREATE TABLE Users (id INTEGER PRIMARY KEY);", conn);
+            await cmd.ExecuteNonQueryAsync();
+        }
+
+        using var hostA = Host(provider);
+        using var hostB = Host(provider);
+        using var a = hostA.CreateClient();
+        using var b = hostB.CreateClient();
+        b.DefaultRequestHeaders.Add("X-Trusted-Author", "true");
+        var id = NewId("api-cat");
+        var connection = new DbConnectionRequest(id, "sqlite", source);
+
+        // Imported on A: B lists the tables, and validates, previews and compiles against them.
+        (await a.PostAsJsonAsync("/api/database/connections", connection)).EnsureSuccessStatusCode();
+        (await a.PostAsync($"/api/database/catalog/{id}/import", null)).EnsureSuccessStatusCode();
+        (await CatalogAsync(b, id)).Select(t => t.TableName).Should().Equal("Orders", "Users");
+        var query = new
+        {
+            definitionId = "def", nodeId = "node", connectionId = id, tableNames = new[] { "Orders" },
+            userCode = "return db.Orders.Where(o => o.total > 0).ToList();",
+        };
+        (await PostAsync<ValidateResponse>(b, "validate", query)).Success.Should().BeTrue();
+        (await PostAsync<PreviewResponse>(b, "preview", query)).Success.Should().BeTrue();
+        (await PostAsync<CompileResponse>(b, "compile", query)).CompiledAssemblyKey.Should().NotBeEmpty();
+
+        // Edited on B, removed on A.
+        (await b.PutAsJsonAsync(
+            $"/api/database/catalog/{id}/Orders",
+            new CatalogTableUpsertRequest(null, [new("id", "integer", false), new("note", "text", true)], null, null))).EnsureSuccessStatusCode();
+        (await CatalogAsync(a, id)).Single(t => t.TableName == "Orders").Columns!.Select(c => c.Name).Should().Equal("id", "note");
+        (await a.DeleteAsync($"/api/database/catalog/{id}/Users")).EnsureSuccessStatusCode();
+        (await CatalogAsync(b, id)).Select(t => t.TableName).Should().Equal("Orders");
+
+        // The connection is deleted on B: a new one with the same id doesn't inherit its tables.
+        (await b.DeleteAsync($"/api/database/connections/{id}")).EnsureSuccessStatusCode();
+        (await a.PostAsJsonAsync("/api/database/connections", connection)).EnsureSuccessStatusCode();
+        (await CatalogAsync(a, id)).Should().BeEmpty();
     }
 
     [Fact]
@@ -256,6 +343,18 @@ public sealed class PostgresSharedRegistrationTests : IClassFixture<PostgresShar
         response.EnsureSuccessStatusCode();
         return await response.Content.ReadFromJsonAsync<DbConnectionResponse>();
     }
+
+    private static async Task<CatalogTableDto[]> CatalogAsync(HttpClient client, string id)
+        => (await client.GetFromJsonAsync<CatalogTableDto[]>($"/api/database/catalog/{id}"))!;
+
+    private static async Task<T> PostAsync<T>(HttpClient client, string action, object query)
+    {
+        var response = await client.PostAsJsonAsync($"/api/database/linq/{action}", query);
+        response.IsSuccessStatusCode.Should().BeTrue(await response.Content.ReadAsStringAsync());
+        return (await response.Content.ReadFromJsonAsync<T>())!;
+    }
+
+    private IWorkflowTableCatalog Catalog() => new PostgresPersistenceProvider(_database.ConnectionString).CreateTableCatalog();
 
     private IWebhookRegistrationRepository Webhooks() => new PostgresPersistenceProvider(_database.ConnectionString).Webhooks!;
 
