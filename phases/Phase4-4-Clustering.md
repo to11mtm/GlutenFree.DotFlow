@@ -6,6 +6,19 @@ Made with 💖 by Ami-Chan! UwU ✨
 
 ---
 
+> **Status (2026-12-18): implemented** on `feature/phase-4.4-clustering`. How it works and where it differs from
+> this plan: [plan 10](../docs/architecture/plans/10-clustering.md). Running it: [clustering guide](../docs/clustering.md).
+>
+> Differences and what is left:
+> - Resume uses its own checkpoint, not the snapshots (they lack node outputs and edge decisions).
+> - **F7 is wrong:** only the node that receives a webhook dispatches it, so nothing had to move behind a singleton.
+> - The cluster singleton is the recovery coordinator. Its fallback against two copies is the compare-and-swap on the
+>   ownership row, not a lease.
+> - `IDistributedLock` exists and is tested, but nothing uses it yet; the scheduler (4.5) is its first user.
+> - Not done: refusing a node whose modules differ (Q8, documented as a requirement), `serialize-messages = on` for the
+>   test suite, Kubernetes discovery (4.7), performance measured with clustering on.
+> - Unchecked boxes below are either in that list, replaced by the points above, or not proven by a test.
+
 ## Overview
 
 Phase 4.4 takes DotFlow from a single process to **N nodes with automatic failover**: Akka.NET
@@ -154,62 +167,62 @@ exists today (`WebhookDispatcher`), and on N nodes every node would dispatch —
 ### 4.4.0 — ActorSystem configuration & serialization 🔌
 
 **Tasks:**
-- [ ] Introduce HOCON config; pass it to `ActorSystem.Create` (F2, D1)
-- [ ] Wire `MsgPack2Setup.GetSerializationHocon()` — the helper that already exists and is unused
-- [ ] Add `Akka.Remote` + reference `Akka.Cluster.Sharding` in `Workflow.Engine.csproj`
-- [ ] `Cluster:Enabled` flag — off by default, single-node path unchanged (D1)
-- [ ] Audit every `IWorkflowMessage` for serialisability; annotate or reshape (F3)
-- [ ] Decide and implement the `object?` payload strategy (Q3), with a loud boundary failure
+- [x] Introduce HOCON config; pass it to `ActorSystem.Create` (F2, D1)
+- [x] Wire `MsgPack2Setup.GetSerializationHocon()` — the helper that already exists and is unused
+- [x] Add `Akka.Remote` + reference `Akka.Cluster.Sharding` in `Workflow.Engine.csproj`
+- [x] `Cluster:Enabled` flag — off by default, single-node path unchanged (D1)
+- [x] Audit every `IWorkflowMessage` for serialisability; annotate or reshape (F3)
+- [x] Decide and implement the `object?` payload strategy (Q3), with a loud boundary failure
 - [ ] Turn on `akka.actor.serialize-messages = on` in test config — the switch that makes
       single-node tests catch serialization bugs *before* a cluster does
 
 **Tests:**
-- [ ] Every message type round-trips through the configured serializer
-- [ ] A `WorkflowDefinition` with LanguageExt collections round-trips
+- [x] Every message type round-trips through the configured serializer
+- [x] A `WorkflowDefinition` with LanguageExt collections round-trips
 - [ ] Each builtin module's outputs round-trip (the F3 survey, as an executable spec)
 - [ ] Existing single-node suite passes with `serialize-messages = on`
 
 ### 4.4.1 — Snapshot recovery 💾
 
 **Tasks:**
-- [ ] Implement the restore path: load snapshot on entity start and rebuild executor state (F4, D5)
-- [ ] Version the snapshot payload so a schema change doesn't resurrect garbage
+- [x] Implement the restore path: load snapshot on entity start and rebuild executor state (F4, D5)
+- [x] Version the snapshot payload so a schema change doesn't resurrect garbage
 - [ ] Reconstruct node-actor tracking for nodes that were in flight
-- [ ] Terminal-state handling: mark Failed with a clear reason when no usable snapshot exists
-- [ ] Snapshot on a cadence during long executions, not only at terminal states
+- [x] Terminal-state handling: mark Failed with a clear reason when no usable snapshot exists
+- [x] Snapshot on a cadence during long executions, not only at terminal states
 
 **Tests:**
-- [ ] Kill an executor mid-run; a fresh one rebuilds the same context from the snapshot
-- [ ] An unusable/older-version snapshot fails the execution cleanly rather than half-restoring
-- [ ] Snapshot → restore → resume produces the same final outputs as an uninterrupted run
+- [x] Kill an executor mid-run; a fresh one rebuilds the same context from the snapshot
+- [x] An unusable/older-version snapshot fails the execution cleanly rather than half-restoring
+- [x] Snapshot → restore → resume produces the same final outputs as an uninterrupted run
 
 ### 4.4.2 — Transaction locality guard 🔒
 
 **Tasks:**
-- [ ] Make `AmbientDbTransactions.TryGet` returning `null` inside a transaction body **throw** (D10, F5)
-- [ ] Add an assertion that a body node's ambient lookup is on the same process that registered it
-- [ ] Document the locality constraint in `docs/database-modules.md`
+- [x] Make `AmbientDbTransactions.TryGet` returning `null` inside a transaction body **throw** (D10, F5)
+- [x] Add an assertion that a body node's ambient lookup is on the same process that registered it
+- [x] Document the locality constraint in `docs/database-modules.md`
 
 **Tests:**
-- [ ] A body node that can't find its ambient scope fails loudly (the F5 regression guard)
-- [ ] Committed/rolled-back transactions still behave identically on a single node
+- [x] A body node that can't find its ambient scope fails loudly (the F5 regression guard)
+- [x] Committed/rolled-back transactions still behave identically on a single node
 
 ### 4.4.3 — Cluster sharding for executions 🧩
 
 **Tasks:**
-- [ ] Shard region for execution entities; `executionId` as entity id (D2)
-- [ ] Message extractor + shard resolver (consistent hashing, ~10× shards to nodes)
-- [ ] `WorkflowSupervisor` routes through the shard region proxy instead of `Context.ActorOf` (F6)
-- [ ] `GetWorkflowStatus` / `CancelExecution` route by entity id, not local child lookup
-- [ ] Passivation only in terminal states (D4)
-- [ ] `remember-entities` off — D5's rehydrate path is the recovery mechanism, and remembering
+- [x] Shard region for execution entities; `executionId` as entity id (D2)
+- [x] Message extractor + shard resolver (consistent hashing, ~10× shards to nodes)
+- [x] `WorkflowSupervisor` routes through the shard region proxy instead of `Context.ActorOf` (F6)
+- [x] `GetWorkflowStatus` / `CancelExecution` route by entity id, not local child lookup
+- [x] Passivation only in terminal states (D4)
+- [x] `remember-entities` off — D5's rehydrate path is the recovery mechanism, and remembering
       entities would restart executions we've decided to fail
-- [ ] Cluster roles defined but unused (Q6)
+- [x] Cluster roles defined but unused (Q6)
 
 **Tests:**
-- [ ] Multi-node spec: entities distribute across 3 nodes
-- [ ] Status/cancel reach an entity hosted on another node
-- [ ] An entity is not passivated while its execution is running
+- [x] Multi-node spec: entities distribute across 3 nodes
+- [x] Status/cancel reach an entity hosted on another node
+- [x] An entity is not passivated while its execution is running
 - [ ] Rebalance moves an entity and it rehydrates (depends on 4.4.1)
 
 ### 4.4.4 — Cluster singleton 👑
@@ -221,47 +234,47 @@ exists today (`WebhookDispatcher`), and on N nodes every node would dispatch —
 
 **Tests:**
 - [ ] Exactly one singleton instance across the cluster
-- [ ] Singleton migrates on node loss
+- [x] Singleton migrates on node loss
 - [ ] No double-dispatch of a webhook with 3 nodes running
 
 ### 4.4.5 — Distributed locking 🔐
 
 **Tasks:**
 - [ ] Audit what genuinely needs mutual exclusion (Q5); produce the list before implementing
-- [ ] `IDistributedLock` + DB-backed lease implementation (D7) with TTL and fencing tokens
-- [ ] In-process no-op implementation for single-node
+- [x] `IDistributedLock` + DB-backed lease implementation (D7) with TTL and fencing tokens
+- [x] In-process no-op implementation for single-node
 - [ ] Apply at the audited call sites only
 
 **Tests:**
-- [ ] Concurrent acquire across processes — exactly one winner
-- [ ] Lease expiry releases a lock held by a dead node
+- [x] Concurrent acquire across processes — exactly one winner
+- [x] Lease expiry releases a lock held by a dead node
 - [ ] Fencing token prevents a stale holder from acting after expiry
 
 ### 4.4.6 — Graceful shutdown 🌙
 
 **Tasks:**
 - [ ] `CoordinatedShutdown` phases per D8 (leave → stop accepting → drain → snapshot → hand off)
-- [ ] Configurable drain window; force-snapshot on expiry
+- [x] Configurable drain window; force-snapshot on expiry
 - [ ] Readiness flips to not-ready at the *start* of shutdown (D9)
-- [ ] Document `preStop` / `terminationGracePeriodSeconds` for 4.7
+- [x] Document `preStop` / `terminationGracePeriodSeconds` for 4.7
 
 **Tests:**
-- [ ] In-flight executions complete during the drain window
+- [x] In-flight executions complete during the drain window
 - [ ] Executions exceeding the window are snapshotted, not dropped
-- [ ] No new executions are accepted after shutdown begins
+- [x] No new executions are accepted after shutdown begins
 
 ### 4.4.7 — Health-based routing 🚦
 
 **Tasks:**
-- [ ] Cluster membership feeds the 4.2.4 readiness check (D9)
-- [ ] Unreachable-member handling and SBR configuration (D6, Q7)
-- [ ] Startup warning when the cluster is smaller than the HA minimum
-- [ ] Cluster status in `/api/v1/status` (members, roles, leader, unreachable)
+- [x] Cluster membership feeds the 4.2.4 readiness check (D9)
+- [x] Unreachable-member handling and SBR configuration (D6, Q7)
+- [x] Startup warning when the cluster is smaller than the HA minimum
+- [x] Cluster status in `/api/v1/status` (members, roles, leader, unreachable)
 
 **Tests:**
 - [ ] A `Leaving` node reports not-ready
 - [ ] A partition resolves via keep-majority with the minority downed
-- [ ] Status endpoint reflects real membership
+- [x] Status endpoint reflects real membership
 
 ---
 
@@ -276,9 +289,9 @@ exists today (`WebhookDispatcher`), and on N nodes every node would dispatch —
 
 ## Success criteria
 
-- [ ] 3 nodes form a cluster; executions spread across all three
-- [ ] Killing a node triggers the documented failover behaviour (Q2) with no duplicate side effects
-- [ ] A transaction body never runs partially outside its transaction — enforced by a test, not a convention
+- [x] 3 nodes form a cluster; executions spread across all three
+- [x] Killing a node triggers the documented failover behaviour (Q2) with no duplicate side effects
+- [x] A transaction body never runs partially outside its transaction — enforced by a test, not a convention
 - [ ] Split-brain resolves to one surviving majority; the minority stops processing
 - [ ] Rolling restart completes with zero dropped executions
 - [ ] `Cluster:Enabled=false` behaves exactly as today (full existing suite green)

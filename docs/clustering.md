@@ -59,6 +59,7 @@ Clustering is **off by default**. With it off, DotFlow behaves as a single node.
 | `PublicHostname` | The address other nodes use, when it differs from `Hostname` (containers, NAT). |
 | `SeedNodes` | Addresses a node contacts to join. Use the same list, in the same order, on every node. |
 | `MinimumMembers` | How many nodes must be present before the cluster takes work. |
+| `DrainTimeoutSeconds` | How long a stopping node waits for its runs. Default 30. |
 | `Roles` | `worker` executes runs, `api` serves requests. Leave it empty for both. |
 
 As environment variables: `Cluster__Enabled=true`, `Cluster__SeedNodes__0=...`.
@@ -95,6 +96,27 @@ as long as its node is up.
 
 A loop, parallel block or transaction that was in progress starts again from its beginning. A paused run continues as
 running.
+
+A run that is resumed three times without finishing a step is marked Failed, so a run that crashes its node can't take
+down one node after another.
+
+---
+
+## Stopping or updating a node
+
+A node that is asked to stop:
+
+1. takes no new runs; they start on the other nodes;
+2. waits for its own runs to finish, up to `Cluster:DrainTimeoutSeconds` (default 30);
+3. leaves the cluster. Runs that still aren't finished are marked Failed or resumed by another node within seconds.
+
+For a rolling update, stop one node at a time and wait until it is back and ready before the next.
+
+- **Give the process enough time:** the termination grace period (`terminationGracePeriodSeconds` in Kubernetes,
+  `TimeoutStopSec` in systemd) must be at least the drain timeout **plus 30 seconds**. A node that is killed earlier is
+  treated as a dead node.
+- **Long runs:** set the drain timeout above your longest normal run, or turn on resume for those workflows.
+- Requests that wait for a run (`/execute/sync`) keep the process alive until they are answered or the time is up.
 
 ---
 

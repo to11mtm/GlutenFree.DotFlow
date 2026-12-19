@@ -32,7 +32,7 @@ On resume: rebuild that state, don't create a second history record, then start 
 - the checkpoint is missing, unreadable, or another format version;
 - a loop, parallel, try/catch, transaction, error-handler path or streaming region was in flight. Their inner progress isn't checkpointed, so resuming would repeat all of it.
 
-A run that kills its process (an out-of-memory node, say) must not take down node after node. The checkpoint counts `ResumesWithoutProgress`: 0 for a run that wasn't resumed or has completed a node since, otherwise the checkpoint it resumed from plus one. The executor sets it when it builds a checkpoint; the first checkpoint after a resume is taken before any node starts, so a node that crashes the process is counted. Recovery fails the run once the stored value reaches `RecoveryPlanner.MaxResumesWithoutProgress` (3). It is part of format version 1: nothing was released with the old layout, and a missing value reads as 0.
+A run that kills its process (an out-of-memory node, say) must not take down node after node. The checkpoint counts `ResumesWithoutProgress`: 0 for a run that wasn't resumed or has completed a node since, otherwise the checkpoint it resumed from plus one. The executor sets it when it builds a checkpoint; the first checkpoint after a resume is taken before any node starts, so a node that crashes the process is counted. Recovery fails the run once the stored value reaches `RecoveryPlanner.MaxResumesWithoutProgress` (3). It is part of format version 1: nothing was released with the old layout, and a missing value reads as 0. A run handed over by a planned stop (its row says `released`) starts that count again, so rolling restarts can't fail a run with a long step.
 
 Non-resumable runs write no checkpoints and have no extra latency per node.
 
@@ -62,10 +62,10 @@ A node that is downed stops its host process, so the orchestrator restarts it.
 
 ## Graceful shutdown (plan 4.4.6)
 
-Configured by `Cluster:DrainTimeoutSeconds` (default 30, must be 0 or more; 0 skips the wait). On host stop, in `ClusterHostedService.StopAsync`, before CoordinatedShutdown:
+Configured by `Cluster:DrainTimeoutSeconds` (default 30, must be 0 or more; 0 skips the wait). It starts as soon as the host begins to stop (`ApplicationStopping`), not when `ClusterHostedService.StopAsync` gets its turn: the web server stops first and waits for open requests, so an "execute and wait" could use up the time the drain needs. Before CoordinatedShutdown:
 
 1. The node is marked **draining** (`NodeDrain`). It then starts no run: an entity asked to place one sends it back to the region with a **new** execution id and the original requester (so it lands on another shard, and the caller gets the new id), and counts a hop in `PlaceExecution.Hops`. After 10 hops (a cluster that is all draining, or one node) the requester gets a `Status.Failure` saying the cluster is shutting down, instead of a loop. A `RecoverExecution` is ignored (the next scan asks again). Status and cancel keep working.
-2. It waits until no run executing on the node is unfinished, or the timeout passes. Entities count themselves in when they accept a run and out when it reaches a terminal state, so a run that has ended and only waits out its grace period or its row removal does not hold the drain up. The wait is a `TaskCompletionSource`, not polling.
+2. It waits until no run executing on the node is unfinished, or the timeout passes. Entities count themselves in when they accept a run and out when its end is **in history** (the executor announces the end first, saves it, then sends `ExecutionEndRecorded`; leaving in between would make recovery fail or repeat a finished run). A run that has ended and only waits out its grace period or its row removal doesn't hold the drain up. The wait is a `TaskCompletionSource`, not polling.
 3. CoordinatedShutdown runs as before. A run still unfinished has its entity stop and release its row, and another node's recovery fails it (the default) or resumes it (`ResumeOnFailover`, from the last checkpoint, without repeating completed steps).
 
 A node that was downed or removed (or is leaving already) skips the drain: its runs are being recovered elsewhere. The drain also ends if the node is removed while it waits.
