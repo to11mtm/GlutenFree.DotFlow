@@ -219,37 +219,59 @@ public sealed class StreamRegionRunner
     /// 🧯 Stage 7.8 — passes a stage's items through, tagging anything the stage throws with its node
     /// id. An error that already names a stage (it came from upstream) passes through unchanged.
     /// </summary>
-    private static async IAsyncEnumerable<StreamItem> Attribute(
-        string nodeId,
-        IAsyncEnumerable<StreamItem> items,
-        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
+    private static IAsyncEnumerable<StreamItem> Attribute(string nodeId, IAsyncEnumerable<StreamItem> items)
+        => new StageItems(nodeId, items);
+
+    /// <summary>
+    /// What Akka reads a stage's items from. Deliberately not an async iterator method: when a region
+    /// stops, Akka disposes the enumerator without waiting for a read that is still pending. On a
+    /// compiler-generated iterator that either does nothing (the module is then never cleaned up) or
+    /// races the read's completion and throws on a pool thread, which ends the process. Here the
+    /// dispose waits for the pending read first~ 🧹.
+    /// </summary>
+    private sealed class StageItems(string nodeId, IAsyncEnumerable<StreamItem> items) : IAsyncEnumerable<StreamItem>
     {
-        var enumerator = items.GetAsyncEnumerator(cancellationToken);
-        try
+        public IAsyncEnumerator<StreamItem> GetAsyncEnumerator(CancellationToken cancellationToken = default)
+            => new Enumerator(nodeId, items.GetAsyncEnumerator(cancellationToken));
+
+        private sealed class Enumerator(string nodeId, IAsyncEnumerator<StreamItem> inner) : IAsyncEnumerator<StreamItem>
         {
-            while (true)
+            private Task<bool> read = Task.FromResult(false);
+
+            public StreamItem Current { get; private set; } = null!;
+
+            public ValueTask<bool> MoveNextAsync()
             {
-                bool hasNext;
+                // Akka starts reads and the dispose from one actor, so only a pending read can overlap.
+                this.read = this.ReadAsync();
+                return new ValueTask<bool>(this.read);
+            }
+
+            public async ValueTask DisposeAsync()
+            {
+                // The read was already told to stop (Akka cancels its token first); its error, if any,
+                // went to whoever awaited it.
+                await ((Task)this.read).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+                await inner.DisposeAsync().ConfigureAwait(false);
+            }
+
+            private async Task<bool> ReadAsync()
+            {
                 try
                 {
-                    hasNext = await enumerator.MoveNextAsync().ConfigureAwait(false);
+                    if (!await inner.MoveNextAsync().ConfigureAwait(false))
+                    {
+                        return false;
+                    }
+
+                    this.Current = inner.Current;
+                    return true;
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException && StreamStageFailure.NodeOf(ex) is null)
                 {
                     throw StreamStageFailure.Rethrow(StreamStageFailure.Tag(ex, nodeId));
                 }
-
-                if (!hasNext)
-                {
-                    yield break;
-                }
-
-                yield return enumerator.Current;
             }
-        }
-        finally
-        {
-            await enumerator.DisposeAsync().ConfigureAwait(false);
         }
     }
 

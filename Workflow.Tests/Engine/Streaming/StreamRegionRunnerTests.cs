@@ -145,6 +145,76 @@ public class StreamRegionRunnerTests : IDisposable
         await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("*item 3*");
     }
 
+    /// <summary>
+    /// A region can stop while its source is still waiting for its next item. The source must then be
+    /// told to stop and cleaned up (its <c>finally</c> runs), and never disposed during a pending
+    /// read: that is illegal for an async enumerator.
+    /// </summary>
+    /// <param name="stop">What ends the region.</param>
+    /// <param name="noticeAfterMs">How long the pending read goes on after it was told to stop.</param>
+    [Theory]
+    [InlineData("sink has enough", 0)]
+    [InlineData("later stage fails", 0)]
+    [InlineData("cancelled", 0)]
+    [InlineData("sink has enough", 300)]
+    [InlineData("later stage fails", 300)]
+    [InlineData("cancelled", 300)]
+    public async Task Region_StoppedWhileTheSourceWaits_CleansTheSourceUp(string stop, int noticeAfterMs)
+    {
+        using var cts = new CancellationTokenSource();
+        var source = new WaitingSource(itemsBeforeWaiting: 2, noticeAfterMs);
+        var stages = new List<StreamStage> { new("src", source, Context("src")) };
+        if (stop == "later stage fails")
+        {
+            stages.Add(new StreamStage("boom", new ThrowingTransform(failAt: 1, after: source.Waiting), Context("boom")));
+        }
+
+        stages.Add(new StreamStage(
+            "sink",
+            new SlowTerminal(consumeCount: stop == "sink has enough" ? 2 : int.MaxValue, after: source.Waiting),
+            Context("sink")));
+
+        var run = new StreamRegionRunner(this.materializer).RunAsync(new StreamRegionPlan(stages), cts.Token);
+        await source.Waiting.WaitAsync(TimeSpan.FromSeconds(10));
+        if (stop == "cancelled")
+        {
+            await cts.CancelAsync();
+        }
+
+        var act = async () => await run.WaitAsync(TimeSpan.FromSeconds(10));
+        switch (stop)
+        {
+            case "sink has enough": (await act()).TerminalResult!.Outputs["count"].Should().Be(2L); break;
+            case "later stage fails": await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("*item 1*"); break;
+            default: await act.Should().ThrowAsync<OperationCanceledException>(); break;
+        }
+
+        var cleanedUp = await Task.WhenAny(source.CleanedUp, Task.Delay(TimeSpan.FromSeconds(3))) == source.CleanedUp;
+        source.DisposedWhileReading.Should().BeFalse(because: "an enumerator may not be disposed during a pending read");
+        cleanedUp.Should().BeTrue(because: "the module's finally must run when its region ends");
+    }
+
+    /// <summary>
+    /// The pending read may still deliver an item after the region stopped (the module was past its
+    /// cancellation check). The source must be cleaned up all the same.
+    /// </summary>
+    [Fact]
+    public async Task Region_StoppedWhileTheSourceWaits_AndALastItemArrives_CleansTheSourceUp()
+    {
+        var source = new WaitingSource(itemsBeforeWaiting: 2, noticeAfterMs: 100, lastItemWhenStopped: true);
+        var plan = new StreamRegionPlan(
+        [
+            new StreamStage("src", source, Context("src")),
+            new StreamStage("sink", new SlowTerminal(consumeCount: 2, after: source.Waiting), Context("sink")),
+        ]);
+
+        await new StreamRegionRunner(this.materializer).RunAsync(plan).WaitAsync(TimeSpan.FromSeconds(10));
+
+        var cleanedUp = await Task.WhenAny(source.CleanedUp, Task.Delay(TimeSpan.FromSeconds(3))) == source.CleanedUp;
+        cleanedUp.Should().BeTrue(because: "the module's finally must run when its region ends");
+        source.DisposedWhileReading.Should().BeFalse();
+    }
+
     [Fact]
     public async Task Region_WithoutTerminalStage_StillDrains()
     {
@@ -306,6 +376,96 @@ public class StreamRegionRunnerTests : IDisposable
         }
     }
 
+    /// <summary>
+    /// Yields a few items, then waits for more that never come (until cancelled). Reports when it is
+    /// waiting, when its <c>finally</c> ran, and whether it was disposed during a pending read.
+    /// </summary>
+    private sealed class WaitingSource(int itemsBeforeWaiting, int noticeAfterMs, bool lastItemWhenStopped = false) : FakeStage
+    {
+        private readonly TaskCompletionSource waiting = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource cleanedUp = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private int disposedWhileReading;
+
+        public Task Waiting => this.waiting.Task;
+
+        public Task CleanedUp => this.cleanedUp.Task;
+
+        public bool DisposedWhileReading => Volatile.Read(ref this.disposedWhileReading) == 1;
+
+        public override IAsyncEnumerable<StreamItem> ExecuteStreamAsync(
+            ModuleExecutionContext context,
+            IAsyncEnumerable<StreamItem> input,
+            CancellationToken cancellationToken = default)
+            => new Watched(this, this.Items(cancellationToken));
+
+        private async IAsyncEnumerable<StreamItem> Items([EnumeratorCancellation] CancellationToken cancellationToken)
+        {
+            try
+            {
+                for (var i = 0; i < itemsBeforeWaiting; i++)
+                {
+                    yield return StreamItem.FromJson(Json(i), i);
+                }
+
+                this.waiting.TrySetResult();
+                try
+                {
+                    await Task.Delay(Timeout.Infinite, cancellationToken);
+                }
+                catch (OperationCanceledException)
+                {
+                    await Task.Delay(noticeAfterMs, CancellationToken.None); // e.g. a driver call finishing~
+                    if (!lastItemWhenStopped)
+                    {
+                        throw;
+                    }
+                }
+
+                yield return StreamItem.FromJson(Json(itemsBeforeWaiting), itemsBeforeWaiting);
+            }
+            finally
+            {
+                this.cleanedUp.TrySetResult();
+            }
+        }
+
+        private sealed class Watched(WaitingSource owner, IAsyncEnumerable<StreamItem> items) : IAsyncEnumerable<StreamItem>
+        {
+            public IAsyncEnumerator<StreamItem> GetAsyncEnumerator(CancellationToken cancellationToken = default)
+                => new Enumerator(owner, items.GetAsyncEnumerator(cancellationToken));
+        }
+
+        private sealed class Enumerator(WaitingSource owner, IAsyncEnumerator<StreamItem> inner) : IAsyncEnumerator<StreamItem>
+        {
+            private int reading;
+
+            public StreamItem Current => inner.Current;
+
+            public async ValueTask<bool> MoveNextAsync()
+            {
+                Interlocked.Exchange(ref this.reading, 1);
+                try
+                {
+                    return await inner.MoveNextAsync();
+                }
+                finally
+                {
+                    Interlocked.Exchange(ref this.reading, 0);
+                }
+            }
+
+            public ValueTask DisposeAsync()
+            {
+                if (Volatile.Read(ref this.reading) == 1)
+                {
+                    Interlocked.Exchange(ref owner.disposedWhileReading, 1);
+                }
+
+                return inner.DisposeAsync();
+            }
+        }
+    }
+
     private sealed class DoublingTransform : FakeStage
     {
         public override async IAsyncEnumerable<StreamItem> ExecuteStreamAsync(
@@ -324,8 +484,13 @@ public class StreamRegionRunnerTests : IDisposable
     private sealed class ThrowingTransform : FakeStage
     {
         private readonly int failAt;
+        private readonly Task after;
 
-        public ThrowingTransform(int failAt) => this.failAt = failAt;
+        public ThrowingTransform(int failAt, Task? after = null)
+        {
+            this.failAt = failAt;
+            this.after = after ?? Task.CompletedTask;
+        }
 
         public override async IAsyncEnumerable<StreamItem> ExecuteStreamAsync(
             ModuleExecutionContext context,
@@ -336,6 +501,7 @@ public class StreamRegionRunnerTests : IDisposable
             {
                 if (item.Index == this.failAt)
                 {
+                    await this.after;
                     throw new InvalidOperationException($"stage blew up on item {this.failAt}");
                 }
 
@@ -374,8 +540,13 @@ public class StreamRegionRunnerTests : IDisposable
     private sealed class SlowTerminal : FakeStage, IStreamTerminalModule
     {
         private readonly int consumeCount;
+        private readonly Task after;
 
-        public SlowTerminal(int consumeCount) => this.consumeCount = consumeCount;
+        public SlowTerminal(int consumeCount, Task? after = null)
+        {
+            this.consumeCount = consumeCount;
+            this.after = after ?? Task.CompletedTask;
+        }
 
         public override IAsyncEnumerable<StreamItem> ExecuteStreamAsync(
             ModuleExecutionContext context,
@@ -394,6 +565,7 @@ public class StreamRegionRunnerTests : IDisposable
                 await Task.Delay(2, cancellationToken).ConfigureAwait(false);
                 if (++seen >= this.consumeCount)
                 {
+                    await this.after.ConfigureAwait(false);
                     break;
                 }
             }
