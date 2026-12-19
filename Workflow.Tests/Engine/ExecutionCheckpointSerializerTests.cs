@@ -541,6 +541,34 @@ public sealed class ExecutionCheckpointSerializerTests
         BinaryPrimitives.ReadInt32BigEndian(bytes).Should().Be(ExecutionCheckpoint.CurrentVersion);
     }
 
+    // The same checkpoint written before ResumesWithoutProgress existed (nothing was released with that layout).
+    private const string GoldenBeforeResumeCount =
+        "AAAAAZPHCmLSAAAD7dIAAAKQxQLh8wPeABWrRXhlY3V0aW9uSWTZJDIBABAtCAALBQAEAQDwAqhTZXF1ZW5jZQOqRGVmaW5pPQCz" +
+        "xQHIeyJpZCI6IjMBABAtCAALBQAEAQDwCyIsIm5hbWUiOiJHb2xkZW4iLCJkZXNjcmlwTADyCCI6InBpbm5lZCBmb3JtYXQiLCJ2" +
+        "ZXJzGgAwMS4yPgBzb2RlcyI6W3QAsGEiLCJtb2R1bGVJgwCwYnVpbHRpbi5sb2csAAJqAMBBIiwicHJvcGVydGk8AIB7Im1lc3Nh" +
+        "Z4YA4GhpIn19XSwiY29ubmVjhAACXQCSc291cmNlTm9kWAAAZwACEwBSUG9ydE5YACBvdaEAZXRhcmdldCoAFWITAAcqABBp6ACw" +
+        "cHJpb3JpdHkiOjByAHJ2YXJpYWJskQBEdiI6exkBEHZCAIF5cGUiOjEsImUBYmFsVmFsdREA8SdzZWVkIjowLCJpc1NlY3JldCI6" +
+        "ZmFsc2V9fSwiY3JlYXRlZEF0IjoiMjAyNi0wMS0wMVQwMDoDABErBgD0BCIsInJlc3VtZU9uRmFpbG92ZXJDAPEEqUlucHV0S2V5" +
+        "c5KhaaRsaXN0qxIAAX4A8AtzkoWjVGFno2kzMqRUZXh0oTGlQnl0ZXPApDEAgcClSXRlbXPAJAAgpXQ8AAEmAE+jc3RyKAAAEZEo" +
+        "AAAdAAEmAC+heCQAAIHArFN0YXJ0TxoC0XOCqENhbGxlcklkpmc6AiOxVkEBsVdyaXRlTW9kZQCpMQAAAQEl2SEAAcIyVDAzOjA0" +
+        "OjA1LjABAHQrMDE6MDCsQAAAvwBkkqF2oWSuEgAK8AAiNjSkAB8ypAABAcgAUaRkYXRlJQAWqncADy4AAbCuQ29tcGxldGVkTscC" +
+        "QJGhYauEAQMPAHOQrFNraXBwDgCRkaFjq091dHB1XAIALAASqg8AALAA8AeRlKRyb3dzpmNvdW50c6VlcnJvcqVijwESrCUAAsMA" +
+        "cJGUhaNUYWfFAU7wHaV0bGlzdKRUZXh0pnJvZGljdKVCeXRlc8CkS2V5c8ClSXRlbXORhaNUYWekHgABKgAYwCQAkpKiaWSkbmFt" +
+        "ZSwAEZIsAEGjaTY0KwAooTEsAANQABLAJAAyc3RyJAAfbiQABiWldHUASKNpMzIoADKRoWFyAAKeAAAfAAJOAA9yAAdSpXdmZXJ0" +
+        "AAnDAAOXABuWlwAYRW8AAyQADLsAH20kABAfYSQABlGkbnVsbLYAD5AAAQNsADFkdG8jAPII2SEyMDI2LTAxLTAyVDAzOjA0OjA1" +
+        "LjABAG8rMDA6MDBpACogpWL5AQFrAAOOAEjEAgECCALwBMCtSW5hY3RpdmVFZGdlc5EBrkEOAPMDYXRlZE5vZGVzkaFiqlJldHJ5" +
+        "DgAhYasOANdDb3VudHORAaxTdGFyLADwBbJOb3RSZXN1bWFibGVSZWFzb27A";
+
+    [Fact]
+    public void APayloadWrittenBeforeTheResumeCountExisted_ReadsAsZero()
+    {
+        var restored = ExecutionCheckpointSerializer.Deserialize(Convert.FromBase64String(GoldenBeforeResumeCount));
+
+        restored.ResumesWithoutProgress.Should().Be(0);
+        restored.ExecutionId.Should().Be(GoldenCheckpoint().ExecutionId);
+        restored.Sequence.Should().Be(GoldenCheckpoint().Sequence);
+    }
+
     [Fact(Skip = "Run by hand to print a new golden payload after a deliberate format change.")]
     public void GoldenPayload_Regenerate() =>
         throw new InvalidOperationException(Convert.ToBase64String(ExecutionCheckpointSerializer.Serialize(GoldenCheckpoint())));
