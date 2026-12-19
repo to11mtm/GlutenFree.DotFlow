@@ -514,7 +514,7 @@ public class SubGraphExecutor : ReceiveActor
 
         var actorName = $"sgnode-{nodeId.Replace(".", "-")}";
         var nodeActor = Context.ActorOf(
-            NodeExecutor.Props(nodeId, nodeDef, nodeInputs, _parentExecutionId, _serviceProvider, _linkedCts.Token),
+            NodeExecutor.Props(nodeId, nodeDef, nodeInputs, _parentExecutionId, _serviceProvider, _linkedCts.Token, ScopeStep.TransactionConnectionIds(_scopePath)),
             actorName);
 
         Context.Watch(nodeActor);
@@ -591,7 +591,8 @@ public class SubGraphExecutor : ReceiveActor
                 _variables.CurrentAsHashMap(),
                 _parentExecutionId,
                 _serviceProvider,
-                _linkedCts.Token),
+                _linkedCts.Token,
+                ScopeStep.TransactionConnectionIds(_scopePath)),
             $"sg-stream-region-{region.Index}-{Guid.NewGuid():N}");
 
         Context.Watch(actor);

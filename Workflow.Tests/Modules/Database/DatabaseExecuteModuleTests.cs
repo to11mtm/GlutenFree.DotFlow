@@ -137,6 +137,35 @@ public sealed class DatabaseExecuteModuleTests : IDisposable
         result.IsValid.Should().BeFalse();
     }
 
+    [Fact]
+    public async Task InsideTransactionBody_AmbientConnectionMissing_FailsAndWritesNothing()
+    {
+        this.Seed();
+
+        var result = await this.Run("INSERT INTO users (id, name) VALUES (9, 'outside')", transactionConnectionIds: new[] { "testdb" });
+
+        result.Success.Should().BeFalse();
+        result.ErrorMessage.Should().Contain("TestDb").And.Contain("outside the transaction");
+        this.CountUsers().Should().Be(3);
+    }
+
+    [Fact]
+    public async Task InsideTransactionBody_OnAnotherConnection_RunsNormally()
+    {
+        this.Seed();
+
+        var result = await this.Run("INSERT INTO users (id, name) VALUES (9, 'other')", transactionConnectionIds: new[] { "SomeOtherDb" });
+
+        result.Success.Should().BeTrue();
+        this.CountUsers().Should().Be(4);
+    }
+
+    private int CountUsers()
+    {
+        using DataConnection db = this.BuildFactory().CreateAsync("sqlite", this.SqliteConnectionString).AsTask().GetAwaiter().GetResult();
+        return db.Execute<int>("SELECT COUNT(*) FROM users");
+    }
+
     #region Helpers 🛠️
 
     private string SqliteConnectionString => $"Data Source={this.dbPath};Pooling=False";
@@ -161,7 +190,8 @@ public sealed class DatabaseExecuteModuleTests : IDisposable
     private Task<ModuleResult> Run(
         string command,
         Dictionary<string, object?>? parameters = null,
-        bool expectsLastInsertId = false)
+        bool expectsLastInsertId = false,
+        string[]? transactionConnectionIds = null)
     {
         var props = new Dictionary<string, object?>
         {
@@ -183,6 +213,7 @@ public sealed class DatabaseExecuteModuleTests : IDisposable
             Services = new FactoryServiceProvider(this.BuildFactory()),
             ExecutionId = Guid.NewGuid(),
             NodeId = "db-exec-node",
+            TransactionConnectionIds = transactionConnectionIds,
         };
 
         return this.module.ExecuteAsync(ctx, CancellationToken.None);

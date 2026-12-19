@@ -247,6 +247,7 @@ Unsupported types throw `SqlParameterBindingException(paramName, reason)`. This 
 
 - The transaction module opens one `IDbTransactionScope`; the scope **owns and disposes** the connection and **auto-rolls-back** on dispose if not committed.
 - **SQLite isolation clamping:** `Microsoft.Data.Sqlite` only accepts `Serializable` and `ReadUncommitted`. Requested levels are clamped for SQLite (`ReadCommitted`/`RepeatableRead`/`Snapshot` → `Serializable`) with a debug log. Postgres passes levels through (`Snapshot` → `Serializable`).
+- **Single node:** an execution, including its transaction bodies, runs on one node: the open transaction's connection lives in that process (`IAmbientDbTransactions`). A database node inside a transaction body that asks for the transaction's `connectionId` and finds no ambient connection is **refused** with an error naming the connection (it would otherwise open its own and run outside the transaction), and the body rolls back. Nodes on a different `connectionId`, and nodes outside the body, are unaffected.
 
 ---
 
