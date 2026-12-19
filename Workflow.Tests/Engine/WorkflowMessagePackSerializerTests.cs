@@ -125,6 +125,36 @@ public sealed class WorkflowMessagePackSerializerTests : IDisposable
         { "dict-ignore-case", new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase) { ["Key"] = 1 } },
         { "string-dict", new Dictionary<string, string> { ["a"] = "b" } },
         { "string-dict-ignore-case", new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { ["Content-Type"] = "x" } },
+        { "dateonly", new DateOnly(2026, 1, 2) },
+        { "timeonly", new TimeOnly(3, 4, 5, 6) },
+        { "uri-absolute", new Uri("http://x/a b?q=1#f") },
+        { "uri-relative", new Uri("a/b?q=1", UriKind.Relative) },
+        { "json-object-node", System.Text.Json.Nodes.JsonNode.Parse("{\"a\":[1,2.50,{\"b\":null}]}") },
+        { "json-array-node", System.Text.Json.Nodes.JsonNode.Parse("[1,\"x\",null,{\"k\":true}]") },
+        { "workflow-error", new WorkflowError("ValidationError", "bad", "n1", new Dictionary<string, object?> { ["code"] = 7, ["tags"] = new List<object?> { "a" } }, new DateTimeOffset(2026, 1, 2, 3, 4, 5, TimeSpan.Zero), "at x") },
+        { "workflow-error-minimal", new WorkflowError("IOException", "m", null, null, new DateTimeOffset(2026, 1, 2, 3, 4, 5, TimeSpan.FromHours(1))) },
+        { "string-array", new[] { "a", null!, "c" } },
+        { "int-array", new[] { 1, 2, 3 } },
+        { "long-array", new[] { 1L, long.MaxValue } },
+        { "double-array", new[] { 0.5, double.NaN } },
+        { "bool-array", new[] { true, false } },
+        { "guid-array", new[] { Guid.NewGuid(), Guid.Empty } },
+        { "empty-int-array", System.Array.Empty<int>() },
+        { "string-list", new List<string> { "a", null!, "b" } },
+        { "int-list", new List<int> { 1, 2 } },
+        { "double-list", new List<double> { 1.5 } },
+        { "decimal-list", new List<decimal> { 1.50m } },
+        { "datetime-list", new List<DateTime> { new(2026, 1, 2, 3, 4, 5, DateTimeKind.Utc) } },
+        { "dateonly-list", new List<DateOnly> { new(2026, 1, 2) } },
+        { "dict-list", new List<Dictionary<string, object?>> { new() { ["a"] = 1 }, new(StringComparer.Ordinal) { ["b"] = null } } },
+        { "readonly-dict-list", new List<IReadOnlyDictionary<string, object?>> { new Dictionary<string, object?>(StringComparer.Ordinal) { ["id"] = 1L, ["name"] = "x", ["blob"] = new byte[] { 1 } } } },
+        { "readonly-dict-array", new IReadOnlyDictionary<string, object?>[] { new Dictionary<string, object?> { ["id"] = 1L } } },
+        { "empty-readonly-dict-array", System.Array.Empty<IReadOnlyDictionary<string, object?>>() },
+        { "dict-array", new[] { new Dictionary<string, object?> { ["a"] = "b" } } },
+        { "int-dict", new Dictionary<string, int>(StringComparer.Ordinal) { ["a"] = 1, ["b"] = 2 } },
+        { "int-dict-ignore-case", new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase) { ["A"] = 1 } },
+        { "double-dict", new Dictionary<string, double> { ["pi"] = 3.14 } },
+        { "dict-of-dicts", new Dictionary<string, Dictionary<string, object?>> { ["x"] = new() { ["y"] = 1 } } },
     };
 
     [Theory]
@@ -271,12 +301,25 @@ public sealed class WorkflowMessagePackSerializerTests : IDisposable
 
     public static TheoryData<string, object> UnsupportedValues() => new()
     {
-        { "Uri", new Uri("http://x/") },
-        { "DateOnly", new DateOnly(2026, 1, 1) },
-        { "int[]", new[] { 1, 2 } },
         { "HashSet", new System.Collections.Generic.HashSet<string> { "a" } },
         { "custom", new Sentinel() },
         { "dict-int-keys", new Dictionary<int, object?> { [1] = 1 } },
+        { "stream", new MemoryStream() },
+        { "exception", new InvalidOperationException("boom") },
+        { "delegate", new Func<int>(() => 1) },
+        { "task", Task.CompletedTask },
+        { "enum", DayOfWeek.Monday },
+        { "hashmap", HashMap(("a", 1)) },
+        { "arr", Arr.create(1, 2) },
+        { "nullable-list", new List<int?> { 1 } },
+        { "custom-list", new List<Sentinel> { new() } },
+        { "custom-array", new[] { new Sentinel() } },
+        { "jagged-array", new[] { new[] { 1 } } },
+        { "keyvalue-pair", new KeyValuePair<string, object?>("a", 1) },
+        { "json-value", System.Text.Json.Nodes.JsonValue.Create("s")! },
+        { "enumerable", Enumerable.Range(1, 2).Select(i => i) },
+        { "custom-dict-value", new Dictionary<string, Sentinel> { ["a"] = new() } },
+        { "readonly-dict-impl", new System.Collections.ObjectModel.ReadOnlyDictionary<string, object?>(new Dictionary<string, object?>()) },
     };
 
     [Theory]
@@ -444,7 +487,7 @@ public sealed class WorkflowMessagePackSerializerTests : IDisposable
         return inner;
     }
 
-    private static string CanonicalJson(WorkflowDefinition definition) =>
+    internal static string CanonicalJson(WorkflowDefinition definition) =>
         JsonSerializer.Serialize(definition, JsonSerializerOptionsExtensions.CreateWorkflowJsonOptions());
 
     private static WorkflowDefinition SimpleDefinition() => new(
@@ -452,7 +495,7 @@ public sealed class WorkflowMessagePackSerializerTests : IDisposable
 
     private static JsonElement Json(string text) => JsonDocument.Parse(text).RootElement.Clone();
 
-    private static WorkflowDefinition RichDefinition()
+    internal static WorkflowDefinition RichDefinition()
     {
         var nodes = new[]
         {
@@ -502,7 +545,7 @@ public sealed class WorkflowMessagePackSerializerTests : IDisposable
             new[] { "a", "b" }.ToArr());
     }
 
-    private static void AssertSame(object? expected, object? actual, string path)
+    internal static void AssertSame(object? expected, object? actual, string path)
     {
         if (expected is null)
         {
@@ -540,6 +583,31 @@ public sealed class WorkflowMessagePackSerializerTests : IDisposable
                     AssertSame(v, got[k], $"{path}.{k}");
                 }
 
+                break;
+            case System.Collections.IDictionary idict when expected is not Dictionary<string, string>:
+                var gotDict = (System.Collections.IDictionary)actual;
+                gotDict.Count.Should().Be(idict.Count, path);
+                foreach (System.Collections.DictionaryEntry entry in idict)
+                {
+                    AssertSame(entry.Value, gotDict[entry.Key], $"{path}['{entry.Key}']");
+                }
+
+                var comparerOf = (object o) => o.GetType().GetProperty("Comparer")!.GetValue(o)!;
+                ((StringComparer)(comparerOf(actual) as StringComparer ?? StringComparer.Ordinal)).Equals("A", "a")
+                    .Should().Be(((StringComparer)(comparerOf(expected) as StringComparer ?? StringComparer.Ordinal)).Equals("A", "a"), path);
+                break;
+            case System.Text.Json.Nodes.JsonNode node:
+                ((System.Text.Json.Nodes.JsonNode)actual).ToJsonString().Should().Be(node.ToJsonString(), path);
+                break;
+            case WorkflowError error:
+                var gotError = (WorkflowError)actual;
+                gotError.ErrorType.Should().Be(error.ErrorType, path);
+                gotError.Message.Should().Be(error.Message, path);
+                gotError.NodeId.Should().Be(error.NodeId, path);
+                gotError.OccurredAt.Should().Be(error.OccurredAt, path);
+                gotError.OccurredAt.Offset.Should().Be(error.OccurredAt.Offset, path);
+                gotError.StackTrace.Should().Be(error.StackTrace, path);
+                AssertSame(error.Data, gotError.Data, $"{path}.Data");
                 break;
             case Dictionary<string, string> sdict:
                 var sgot = (Dictionary<string, string>)actual;
