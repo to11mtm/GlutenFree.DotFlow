@@ -257,6 +257,12 @@ public sealed class TestNode
 
     public string Owner => ExecutionOwner.For(this.System.AsCluster().SelfUniqueAddress);
 
+    /// <summary>Gets or sets a gate the fake executor waits on, after its terminal state is written, before it stops.</summary>
+    public TaskCompletionSource? StopGate { get; set; }
+
+    /// <summary>Gets or sets modules the node's registry knows besides the stub (set before <see cref="StartSharding"/>).</summary>
+    public IReadOnlyList<IWorkflowModule> ExtraModules { get; set; } = Array.Empty<IWorkflowModule>();
+
     /// <summary>Gets or sets a replacement for the executor factory (default: the fake executor).</summary>
     public ExecutorPropsFactory? ExecutorOverride { get; set; }
 
@@ -264,6 +270,11 @@ public sealed class TestNode
     {
         var registry = new InMemoryModuleRegistry(skipValidation: true);
         registry.RegisterModule(new StubModule("test.module"));
+        foreach (var module in this.ExtraModules)
+        {
+            registry.RegisterModule(module);
+        }
+
         var di = new ServiceCollection();
         di.AddSingleton<WorkflowValidator>();
         di.AddSingleton<IModuleRegistry>(registry);
@@ -291,6 +302,7 @@ public sealed class TestNode
             Protector = this.Services.Protector,
             Codec = this.Services.Codec,
             Options = this.Services.Options,
+            Drain = this.Services.Drain,
         };
         this.Supervisor = this.System.ActorOf(WorkflowSupervisor.Props(this.Services.ServiceProvider), "workflow-supervisor");
     }
@@ -510,7 +522,20 @@ public sealed class FakeExecutor : ReceiveActor
         this.Receive<CancelExecution>(_ => this.Finish(ExecutionState.Cancelled));
         this.Receive<Complete>(_ => this.Finish(ExecutionState.Completed));
         this.Receive<Fail>(m => this.Finish(ExecutionState.Failed, m.Error));
-        this.Receive<Written>(_ => Context.Stop(this.Self));
+        this.Receive<Written>(_ =>
+        {
+            // A real executor outlives its terminal event by a grace period: the gate stands in for it.
+            var self = this.Self;
+            if (this.node.StopGate is { } gate)
+            {
+                gate.Task.ContinueWith(_ => self.Tell(new Stop()), TaskScheduler.Default);
+            }
+            else
+            {
+                Context.Stop(self);
+            }
+        });
+        this.Receive<Stop>(_ => Context.Stop(this.Self));
         this.Receive<Started>(_ =>
         {
             var old = this.state;
@@ -528,6 +553,8 @@ public sealed class FakeExecutor : ReceiveActor
     public sealed record Fail(string Error);
 
     private sealed record Written;
+
+    private sealed record Stop;
 
     private void OnStart()
     {

@@ -20,6 +20,15 @@ public static class ClusterHocon
     /// <summary>How long the membership must be stable before the resolver acts on a partition.</summary>
     public const string SplitBrainStableAfter = "20s";
 
+    /// <summary>How long a shard waits for its entities to stop during a handoff before they are stopped forcibly.</summary>
+    public const string HandoffTimeout = "15s";
+
+    /// <summary>
+    /// How long CoordinatedShutdown waits for the shard regions to hand off (Akka's default is 10s, less than a
+    /// handoff may take): longer than <see cref="HandoffTimeout"/>, so a slow handoff is forced, not abandoned.
+    /// </summary>
+    public const string ShardHandoffPhaseTimeout = "20s";
+
     /// <summary>Builds the full configuration for <paramref name="options"/>.</summary>
     /// <param name="options">The cluster options; validate them first.</param>
     /// <returns>The cluster configuration with the serialization configuration as fallback.</returns>
@@ -74,12 +83,17 @@ public static class ClusterHocon
         sb.AppendLine("      remember-entities = off");
         sb.AppendLine("      passivate-idle-entity-after = off");
         sb.AppendLine("      distributed-data.durable.keys = []");
+
+        // Entities stop in moments (they release their rows and stop their executor); a shard that takes longer
+        // than this to hand off is forced. The shutdown phase that waits for the handoff must outlast it.
+        sb.AppendLine("      handoff-timeout = " + HandoffTimeout);
         sb.AppendLine("    }");
         sb.AppendLine("  }");
 
         // The ASP.NET host owns the process lifetime: shutting the actor system down must not
         // call Environment.Exit underneath it.
         sb.AppendLine("  coordinated-shutdown.exit-clr = off");
+        sb.AppendLine("  coordinated-shutdown.phases.cluster-sharding-shutdown-region.timeout = " + ShardHandoffPhaseTimeout);
         sb.AppendLine("}");
         return sb.ToString();
     }

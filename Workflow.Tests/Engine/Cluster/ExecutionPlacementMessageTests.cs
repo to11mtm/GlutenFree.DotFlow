@@ -64,6 +64,17 @@ public sealed class ExecutionPlacementMessageTests : IDisposable
         this.system.Serialization.FindSerializerFor(original).Should().BeOfType<WorkflowMessagePackSerializer>();
     }
 
+    [Theory]
+    [InlineData(0)]
+    [InlineData(7)]
+    public void PlaceExecution_KeepsItsHopCount_AcrossTheWire(int hops)
+    {
+        var definition = ClusterHarness.Definition();
+        var original = new PlaceExecution(Guid.NewGuid(), new CreateWorkflowInstance(definition.Id, definition, HashMap<string, object?>.Empty), hops);
+
+        ((PlaceExecution)this.RoundTrip(original)).Hops.Should().Be(hops);
+    }
+
     [Fact]
     public void PlaceExecution_WithAnInputThatCannotBeSent_IsRefusedByEnsureSendable_NamingTheInput()
     {

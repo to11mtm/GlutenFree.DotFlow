@@ -42,6 +42,7 @@ public sealed class ExecutionEntity : ReceiveActor, IWithUnboundedStash
     private Guid executionId;
     private bool ownsRow;
     private bool terminal;
+    private bool counted;
     private TerminalInfo? terminalInfo;
     private IActorRef? executor;
 
@@ -69,6 +70,7 @@ public sealed class ExecutionEntity : ReceiveActor, IWithUnboundedStash
     protected override void PostStop()
     {
         this.stopping.Cancel();
+        this.Leave();
 
         // This node still has the row (the run is unfinished, or its end was not recorded yet): hand it to
         // recovery, which finishes the history of a run that ended and fails or resumes one that did not.
@@ -143,6 +145,13 @@ public sealed class ExecutionEntity : ReceiveActor, IWithUnboundedStash
 
     private void OnPlace(PlaceExecution place)
     {
+        if (!this.services.Drain.TryEnter())
+        {
+            this.Redirect(place);
+            return;
+        }
+
+        this.counted = true;
         this.executionId = place.ExecutionId;
         var requester = this.Sender;
         var self = this.Self;
@@ -189,6 +198,35 @@ public sealed class ExecutionEntity : ReceiveActor, IWithUnboundedStash
                 return new CreateResult(place, requester, CreateOutcome.StoreFailed, ex);
             }
         }).PipeTo(self);
+    }
+
+    // This node is draining and starts no run: pass it on to the region with a new id, so it lands on another
+    // shard, with the original requester. Each hop may land back here; after MaxHops (a cluster that is all
+    // draining, or just this node) the run is refused rather than looped.
+    private void Redirect(PlaceExecution place)
+    {
+        if (place.Hops >= PlaceExecution.MaxHops)
+        {
+            this.Sender.Tell(new Status.Failure(new InvalidOperationException("The cluster is shutting down; the workflow could not be started.")));
+        }
+        else
+        {
+            this.services.Drain.CountRedirect();
+            var region = ClusterSharding.Get(Context.System).ShardRegion(ExecutionShards.TypeName);
+            region.Tell(place with { ExecutionId = Guid.NewGuid(), Hops = place.Hops + 1 }, this.Sender);
+        }
+
+        this.Passivate();
+    }
+
+    // The run no longer counts as executing here (it ended, or this entity is going away).
+    private void Leave()
+    {
+        if (this.counted)
+        {
+            this.counted = false;
+            this.services.Drain.Leave();
+        }
     }
 
     private void Creating()
@@ -312,6 +350,7 @@ public sealed class ExecutionEntity : ReceiveActor, IWithUnboundedStash
     private void MarkTerminal(ExecutionState state, DateTimeOffset at, string? error)
     {
         this.terminal = true;
+        this.Leave();
         this.terminalInfo = new TerminalInfo(state, this.terminalInfo?.At ?? at, error ?? this.terminalInfo?.Error);
     }
 
@@ -319,6 +358,7 @@ public sealed class ExecutionEntity : ReceiveActor, IWithUnboundedStash
 
     private void BecomeFinishing()
     {
+        this.Leave();
         this.Become(() =>
         {
             this.Receive<GetWorkflowStatus>(m => this.NotFound(m, passivate: false));
@@ -461,6 +501,14 @@ public sealed class ExecutionEntity : ReceiveActor, IWithUnboundedStash
 
     private void OnRecover(RecoverExecution recover)
     {
+        if (!this.services.Drain.TryEnter())
+        {
+            // Draining: this node takes no run, not even a recovered one. The next scan asks again.
+            this.Passivate();
+            return;
+        }
+
+        this.counted = true;
         this.executionId = recover.ExecutionId;
         var svc = this.services;
         var ownerString = this.owner;

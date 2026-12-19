@@ -112,6 +112,9 @@ public sealed class ExecutionPlacementServices
     /// <summary>Gets the checkpoint serializer.</summary>
     public required ExecutionCheckpointCodec Codec { get; init; }
 
+    /// <summary>Gets or sets this node's drain state (shared by its entities and the host's shutdown).</summary>
+    public NodeDrain Drain { get; set; } = new();
+
     /// <summary>Gets or sets the logger factory (null = no logging from the sink).</summary>
     public ILoggerFactory? LoggerFactory { get; set; }
 

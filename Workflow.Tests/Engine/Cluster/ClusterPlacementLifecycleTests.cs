@@ -34,6 +34,18 @@ public sealed class ClusterShardingSettingsTests
     }
 
     [Fact]
+    public void TheShardHandoff_IsGivenLongerThanItsEntitiesNeed_ToStop()
+    {
+        var config = ClusterHocon.Build(Options());
+
+        var handoff = config.GetTimeSpan("akka.cluster.sharding.handoff-timeout");
+        var phase = config.GetTimeSpan("akka.coordinated-shutdown.phases.cluster-sharding-shutdown-region.timeout");
+
+        phase.Should().BeGreaterThan(handoff, because: "the phase that waits for the handoff must not give up before the handoff is forced");
+        handoff.Should().BeGreaterThan(TimeSpan.FromSeconds(10), because: "Akka's default shutdown phase (10s) is what this setting replaces");
+    }
+
+    [Fact]
     public void TheShardCount_IsFixed()
     {
         ExecutionShards.NumberOfShards.Should().Be(100);
