@@ -34,6 +34,28 @@ public partial class WorkflowExecutor
 
     private bool _ownershipLost;
     private bool _flushQueued;
+    private (int Completed, int Skipped, int Failed, int Constructs, int Handlers) _settled;
+
+    /// <summary>
+    /// Asks for a checkpoint whenever a message settled something, even if nothing can start yet (a
+    /// branch waiting at a join): otherwise a crash would repeat it. Covers every handler in one place.
+    /// </summary>
+    /// <inheritdoc/>
+    protected override bool AroundReceive(Receive receive, object message)
+    {
+        var handled = base.AroundReceive(receive, message);
+        if (_gate is not null)
+        {
+            var settled = (_completedNodes.Count, _skippedNodes.Count, _failedNodes.Count, _constructs.RunningCount, _errorHandlers.RunningCount);
+            if (settled != _settled)
+            {
+                _settled = settled;
+                RequestCheckpointSave();
+            }
+        }
+
+        return handled;
+    }
 
     /// <summary>Whether a node waits for a checkpoint (or has one and waits for the pause to end).</summary>
     private bool IsPendingStart(string nodeId) => _gate?.IsPending(nodeId) == true;

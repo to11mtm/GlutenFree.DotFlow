@@ -267,6 +267,37 @@ public sealed class ExecutorCheckpointTests : TestKit
     }
 
     [Fact]
+    public void ANodeThatFinishesWithNothingToStart_IsRecordedWhileOthersStillRun()
+    {
+        var g = new Builder();
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var quick = g.Step("quick");
+        var slow = g.Step("slow", run: async (_, _, ct) =>
+        {
+            await release.Task.WaitAsync(ct).ConfigureAwait(false);
+            return ModuleResult.Ok(new Dictionary<string, object?> { ["output"] = "slow-done" });
+        });
+        g.Step("join");
+        g.Edge("quick", "output", "join", "x").Edge("slow", "output", "join", "y");
+        var (definition, services, id) = (g.Build(), g.Services(), Guid.NewGuid());
+        var sink = new RecordingSink();
+
+        // The node "dies" while slow runs: quick finished, but the join can't start yet~
+        var (executor, probe) = Launch(definition, services, id, sink);
+        AwaitAssert(() => sink.Saved.Should().Contain(cp => cp.CompletedNodes.Contains("quick")), Timeout);
+        slow.Calls.Should().Be(1);
+        probe.Watch(executor);
+        Sys.Stop(executor);
+        probe.FishForMessage(m => m is Terminated, Timeout);
+        release.TrySetResult();
+
+        RunToEnd(definition, services, id, new RecordingSink(), sink.Saved[^1]).Should().BeOfType<WorkflowCompleted>();
+
+        quick.Calls.Should().Be(1, because: "it had completed before the crash");
+        slow.Calls.Should().Be(2, because: "it was in flight");
+    }
+
+    [Fact]
     public void ACheckpointWithNothingLeftToRun_CompletesTheRun()
     {
         var g = Linear(out _, out _, out _);
