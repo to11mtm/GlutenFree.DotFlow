@@ -165,6 +165,7 @@ phases/                  the phased build roadmap (design breakdowns + status)
 - [Error Handling](error-handling.md) — Fail / Continue / Retry / error handler, with diagrams and the alternatives we could switch to
 - [Secrets](secrets.md) — how secret variables, connection strings and spill are protected at rest, and where the encryption keys live
 - [Module signing](module-signing.md) — signed module packages, trusted publishers, the `dotflow-module` pack/sign tool, and the alternatives
+- [Clustering](clustering.md) — running on several nodes: what you need, configuration, what happens when a node dies
 - [Outbound HTTP](outbound-http.md) — which addresses HTTP Request and script HTTP may call (SSRF protection), the setup screen, and the alternatives
 - [Conditional Edges](conditional-edges.md) — conditions on connections, `value`, and Priority if / else-if / else chains (plus the alternatives)
 - [Import & Export](import-export.md) — saving workflows to files and loading them back
