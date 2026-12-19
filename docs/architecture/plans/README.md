@@ -20,6 +20,9 @@ built yet.
 | [07 — Module package signing](07-module-package-signing.md) | signed module packages, trusted publishers (Stage 7.4) | Medium |
 | [08 — Secrets at rest](08-secrets-at-rest.md) | encrypted write-only secret variables, Data Protection key storage | Medium |
 | [09 — Run-after edges](09-run-after-edges.md) | sequencing into modules without feeding data (found fixing the stale samples) | Medium |
+| [11 — Business processes: options](11-business-process-options.md) | covering both approvals in automations and long processes: a wait in DotFlow, one shared task service, a process solution | Proposal |
+| [12 — Business process solution](12-process-engine-solution.md) | the process solution: task service, architecture, audit, non-developer use, milestones | Proposal |
+| [13 — Run groundwork](13-run-groundwork.md) | definition revisions, audit log, run record first, outputs, idempotent start, completion notices | Design |
 
 ## Coverage
 
