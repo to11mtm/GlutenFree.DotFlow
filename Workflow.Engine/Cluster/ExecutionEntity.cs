@@ -31,6 +31,9 @@ using Workflow.Persistence.Models;
 /// </remarks>
 public sealed class ExecutionEntity : ReceiveActor, IWithUnboundedStash
 {
+    /// <summary>The history error of a run whose executor stopped without finishing on a healthy node.</summary>
+    internal const string ExecutorStoppedReason = "The workflow executor stopped unexpectedly, so the run was failed.";
+
     private readonly ExecutionPlacementServices services;
     private readonly string owner;
     private readonly ILoggingAdapter log = Context.GetLogger();
@@ -59,7 +62,7 @@ public sealed class ExecutionEntity : ReceiveActor, IWithUnboundedStash
     public static Props Props(ExecutionPlacementServices services) => Akka.Actor.Props.Create(() => new ExecutionEntity(services));
 
     /// <inheritdoc/>
-    protected override SupervisorStrategy SupervisorStrategy() => ExecutorSupervision.Create(this.log, Context);
+    protected override SupervisorStrategy SupervisorStrategy() => ExecutorSupervision.CreateStopping(this.log, Context);
 
     /// <inheritdoc/>
     protected override void PostStop()
@@ -263,7 +266,14 @@ public sealed class ExecutionEntity : ReceiveActor, IWithUnboundedStash
         {
             this.executor = null;
             this.BecomeFinishing();
-            this.RemoveRow(ended: this.terminal);
+            if (this.terminal)
+            {
+                this.RemoveRow(ended: true);
+            }
+            else
+            {
+                this.ConfirmOwnership();
+            }
         });
 
         // Anything else from the executor (progress, pause notices, ...) is of no interest here.
@@ -280,6 +290,7 @@ public sealed class ExecutionEntity : ReceiveActor, IWithUnboundedStash
             this.Receive<CancelExecution>(this.NotFound);
             this.Receive<PlaceExecution>(m => this.Sender.Tell(new Status.Failure(new InvalidOperationException($"Execution {m.ExecutionId} already exists"))));
             this.Receive<FailureWritten>(this.OnFailureWritten);
+            this.Receive<OwnershipChecked>(this.OnOwnershipChecked);
             this.Receive<RowSettled>(_ =>
             {
                 this.ownsRow = false;
@@ -288,6 +299,67 @@ public sealed class ExecutionEntity : ReceiveActor, IWithUnboundedStash
             this.ReceiveAny(_ => { });
         });
         this.Stash.UnstashAll();
+    }
+
+    /// <summary>
+    /// The executor stopped with no terminal state while this node is healthy (it crashed; node failure never
+    /// reaches here). Resuming would repeat the crash, so confirm we still own the row and fail the run.
+    /// </summary>
+    private void ConfirmOwnership()
+    {
+        var svc = this.services;
+        var id = this.executionId;
+        var ownerString = this.owner;
+        var token = this.stopping.Token;
+
+        Task.Run(async () =>
+        {
+            for (var attempt = 0; ; attempt++)
+            {
+                try
+                {
+                    // Atomic: true only if the row still names us.
+                    if (!await svc.Ownership.TryClaimAsync(id, ownerString, ownerString, token).ConfigureAwait(false))
+                    {
+                        return new OwnershipChecked(null);
+                    }
+
+                    var row = await svc.Ownership.GetAsync(id, token).ConfigureAwait(false);
+                    var history = await svc.History.GetExecutionAsync(id, token).ConfigureAwait(false);
+                    return new OwnershipChecked(new Claimed(true, row, history, null));
+                }
+                catch (OperationCanceledException) when (token.IsCancellationRequested)
+                {
+                    return new OwnershipChecked(null);
+                }
+                catch (Exception)
+                {
+                    try
+                    {
+                        await Task.Delay(svc.Options.Backoff(attempt), token).ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        return new OwnershipChecked(null);
+                    }
+                }
+            }
+        }).PipeTo(this.Self);
+    }
+
+    private void OnOwnershipChecked(OwnershipChecked checkedOwnership)
+    {
+        if (checkedOwnership.Claimed is null)
+        {
+            // Ownership is gone (or we are stopping): the new owner decides. Write nothing.
+            this.log.Warning("Execution {0} stopped without a result and this node no longer owns it; leaving it", this.executionId);
+            this.ownsRow = false;
+            this.Passivate();
+            return;
+        }
+
+        this.log.Error("Execution {0}: the workflow executor stopped unexpectedly; failing the run", this.executionId);
+        this.FailRun(checkedOwnership.Claimed, ExecutorStoppedReason, retry: true);
     }
 
     /// <summary>Removes the row (the run is over, or never started), or releases it when the run is unfinished.</summary>
@@ -427,7 +499,7 @@ public sealed class ExecutionEntity : ReceiveActor, IWithUnboundedStash
     }
 
     /// <summary>Marks the run Failed in history, tells live viewers, then removes the row. If history can't be written the row is released to be retried.</summary>
-    private void FailRun(Claimed claimed, string reason)
+    private void FailRun(Claimed claimed, string reason, bool retry = false)
     {
         var svc = this.services;
         var id = this.executionId;
@@ -435,25 +507,43 @@ public sealed class ExecutionEntity : ReceiveActor, IWithUnboundedStash
         var workflowId = claimed.Row?.WorkflowId ?? Guid.Empty;
         var startedAt = claimed.History?.StartedAt;
         var hasRecord = claimed.History is not null;
+        var token = this.stopping.Token;
         this.BecomeFinishing();
 
         Task.Run(async () =>
         {
             var now = DateTimeOffset.UtcNow;
-            try
+            for (var attempt = 0; ; attempt++)
             {
-                if (!hasRecord)
+                try
                 {
-                    await svc.History.CreateExecutionAsync(new ExecutionRecord(id, workflowId, ExecutionState.Running, now)).ConfigureAwait(false);
-                }
+                    if (!hasRecord)
+                    {
+                        await svc.History.CreateExecutionAsync(new ExecutionRecord(id, workflowId, ExecutionState.Running, now)).ConfigureAwait(false);
+                        hasRecord = true;
+                    }
 
-                await svc.History.UpdateExecutionStatusAsync(id, ExecutionState.Failed, now, reason).ConfigureAwait(false);
-                return new FailureWritten(true, now, startedAt, workflowId, reason, null);
-            }
-            catch (Exception ex)
-            {
-                await ReleaseAsync(svc, id, ownerString).ConfigureAwait(false);
-                return new FailureWritten(false, now, startedAt, workflowId, reason, ex);
+                    await svc.History.UpdateExecutionStatusAsync(id, ExecutionState.Failed, now, reason).ConfigureAwait(false);
+                    return new FailureWritten(true, now, startedAt, workflowId, reason, null);
+                }
+                catch (Exception ex)
+                {
+                    if (!retry)
+                    {
+                        await ReleaseAsync(svc, id, ownerString).ConfigureAwait(false);
+                        return new FailureWritten(false, now, startedAt, workflowId, reason, ex);
+                    }
+
+                    // We still hold the row and the run is over: keep trying until the entity stops (PostStop releases).
+                    try
+                    {
+                        await Task.Delay(svc.Options.Backoff(attempt), token).ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        return new FailureWritten(false, now, startedAt, workflowId, reason, ex);
+                    }
+                }
             }
         }).PipeTo(this.Self);
     }
@@ -497,6 +587,8 @@ public sealed class ExecutionEntity : ReceiveActor, IWithUnboundedStash
     private sealed record FailureWritten(bool Ok, DateTimeOffset Now, DateTimeOffset? StartedAt, Guid WorkflowId, string Reason, Exception? Error);
 
     private sealed record RowSettled(Exception? Error);
+
+    private sealed record OwnershipChecked(Claimed? Claimed);
 
     private sealed class ExecutorStopped
     {

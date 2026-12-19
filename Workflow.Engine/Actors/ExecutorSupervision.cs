@@ -26,18 +26,7 @@ public static class ExecutorSupervision
             withinTimeRange: TimeSpan.FromMinutes(1),
             localOnlyDecider: ex =>
             {
-                // Helper to publish a supervision event to the EventStream for observability~ 📡
-                void PublishSupervisionEvent(string directive)
-                {
-                    var supervisionEvent = new SupervisionEvent(
-                        ActorPath: context.Sender.Path.ToString(),
-                        ExceptionType: ex.GetType().Name,
-                        ExceptionMessage: ex.Message,
-                        Directive: directive,
-                        Timestamp: DateTimeOffset.UtcNow,
-                        ExecutionId: LanguageExt.Option<Guid>.None);
-                    context.System.EventStream.Publish(supervisionEvent);
-                }
+                void PublishSupervisionEvent(string directive) => Publish(context, ex, directive);
 
                 switch (ex)
                 {
@@ -70,5 +59,39 @@ public static class ExecutorSupervision
                         return Directive.Escalate;
                 }
             });
+    }
+
+    /// <summary>
+    /// Creates the strategy of the clustered execution entity: every failure STOPS the executor. A restart would
+    /// lose its state and hang the run, and escalating would restart the entity. The entity decides what a
+    /// stopped, unfinished run becomes. A <see cref="SupervisionEvent"/> is still published.
+    /// </summary>
+    /// <param name="log">The supervising actor's log.</param>
+    /// <param name="context">The supervising actor's context (its <c>Sender</c> is the failed child).</param>
+    /// <returns>The strategy.</returns>
+    public static SupervisorStrategy CreateStopping(ILoggingAdapter log, IActorContext context)
+    {
+        return new OneForOneStrategy(
+            maxNrOfRetries: 0,
+            withinTimeRange: TimeSpan.FromMinutes(1),
+            localOnlyDecider: ex =>
+            {
+                log.Error(ex, "❌ Failure in workflow executor: {ErrorType}. Stopping actor.", ex.GetType().Name);
+                Publish(context, ex, "Stop");
+                return Directive.Stop;
+            });
+    }
+
+    // Publishes a supervision event to the EventStream for observability~ 📡
+    private static void Publish(IActorContext context, Exception ex, string directive)
+    {
+        var supervisionEvent = new SupervisionEvent(
+            ActorPath: context.Sender.Path.ToString(),
+            ExceptionType: ex.GetType().Name,
+            ExceptionMessage: ex.Message,
+            Directive: directive,
+            Timestamp: DateTimeOffset.UtcNow,
+            ExecutionId: LanguageExt.Option<Guid>.None);
+        context.System.EventStream.Publish(supervisionEvent);
     }
 }

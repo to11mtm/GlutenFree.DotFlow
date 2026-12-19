@@ -76,6 +76,22 @@ public sealed class ExecutionPlacementOptions
 
     /// <summary>Gets or sets the wait between those attempts.</summary>
     public TimeSpan RemoveRetryDelay { get; set; } = TimeSpan.FromSeconds(1);
+
+    /// <summary>Gets or sets the first wait when a store call is retried; it doubles up to <see cref="RetryMaxDelay"/>.</summary>
+    public TimeSpan RetryDelay { get; set; } = TimeSpan.FromSeconds(1);
+
+    /// <summary>Gets or sets the longest wait between retries.</summary>
+    public TimeSpan RetryMaxDelay { get; set; } = TimeSpan.FromSeconds(30);
+
+    /// <summary>Gets the wait before retry number <paramref name="attempt"/> (0-based): growing, capped.</summary>
+    /// <param name="attempt">The attempt that just failed.</param>
+    /// <returns>The delay.</returns>
+    public TimeSpan Backoff(int attempt)
+    {
+        var factor = Math.Pow(2, Math.Min(attempt, 20));
+        var ticks = Math.Min(this.RetryDelay.Ticks * factor, this.RetryMaxDelay.Ticks);
+        return TimeSpan.FromTicks((long)ticks);
+    }
 }
 
 /// <summary>Everything the execution entity and the recovery coordinator need.</summary>

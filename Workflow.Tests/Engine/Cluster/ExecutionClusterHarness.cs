@@ -136,6 +136,8 @@ public sealed class ClusterHarness : IAsyncDisposable
             DownRemovalMargin = TimeSpan.FromSeconds(2),
             ScanInterval = TimeSpan.FromSeconds(1),
             RemoveRetryDelay = TimeSpan.FromMilliseconds(100),
+            RetryDelay = TimeSpan.FromMilliseconds(100),
+            RetryMaxDelay = TimeSpan.FromMilliseconds(400),
         };
         this.Nodes.Add(node);
 
@@ -317,6 +319,9 @@ public sealed class GuardedOwnershipStore : IExecutionOwnershipStore
 
     public Func<Guid, Exception?>? FailCreate { get; set; }
 
+    /// <summary>Gets or sets how many "is it still mine" claims (owner to the same owner) throw before they work.</summary>
+    public int FailSelfClaims { get; set; }
+
     private void Guard()
     {
         if (this.node.Killed)
@@ -345,6 +350,12 @@ public sealed class GuardedOwnershipStore : IExecutionOwnershipStore
     public Task<bool> TryClaimAsync(Guid executionId, string expectedOwner, string newOwner, CancellationToken ct = default)
     {
         this.Guard();
+        if (expectedOwner == newOwner && this.FailSelfClaims > 0)
+        {
+            this.FailSelfClaims--;
+            throw new InvalidOperationException("the store is down");
+        }
+
         return this.inner.TryClaimAsync(executionId, expectedOwner, newOwner, ct);
     }
 
@@ -521,7 +532,7 @@ public sealed class FakeExecutor : ReceiveActor
         }).PipeTo(this.Self);
     }
 
-    private static ExecutionCheckpoint Checkpoint(Guid id, WorkflowDefinition definition, IReadOnlyDictionary<string, object?> inputs, DateTimeOffset started) => new()
+    public static ExecutionCheckpoint Checkpoint(Guid id, WorkflowDefinition definition, IReadOnlyDictionary<string, object?> inputs, DateTimeOffset started) => new()
     {
         ExecutionId = id,
         Sequence = 1,

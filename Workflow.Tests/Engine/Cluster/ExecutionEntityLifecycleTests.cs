@@ -1,0 +1,151 @@
+﻿// <copyright file="ExecutionEntityLifecycleTests.cs" company="GlutenFree">
+// Copyright (c) GlutenFree. All rights reserved.
+// </copyright>
+
+namespace Workflow.Tests.Engine.Cluster;
+
+using System.Collections.Concurrent;
+using Akka.Actor;
+using FluentAssertions;
+using Workflow.Core.Models;
+using Workflow.Engine.Cluster;
+using Workflow.Engine.Messages;
+using Workflow.Persistence.Models;
+using Xunit;
+
+/// <summary>Phase 4.4 — what the execution entity does when its executor stops, on a node that is healthy.</summary>
+[Collection(ClusterCollection.Name)]
+public sealed class ExecutionEntityLifecycleTests : IAsyncLifetime
+{
+    private ClusterHarness harness = null!;
+
+    public async Task InitializeAsync() => this.harness = await ClusterHarness.CreateAsync();
+
+    public async Task DisposeAsync() => await this.harness.DisposeAsync();
+
+    [Fact]
+    public async Task AnExecutorThatThrowsEveryTime_OnAHealthyNode_RunsItsStepOnce_AndEndsFailed()
+    {
+        var n1 = await this.harness.AddNodeAsync("n1");
+        n1.ExecutorOverride = start => Props.Create(() => new ThrowingExecutor(start, n1, this.harness));
+        var heard = this.Listen(n1);
+
+        // Resumable, with a checkpoint saved before the crash: the case that used to be resumed on every scan.
+        var created = await this.harness.StartRunAsync(n1, ClusterHarness.Definition(resumable: true));
+        var id = created.ExecutionId;
+
+        await ClusterHarness.Eventually(async () => (await this.harness.History.GetExecutionAsync(id))?.State == ExecutionState.Failed, 30);
+        await ClusterHarness.Eventually(async () => await this.harness.Ownership.GetAsync(id) is null, 30);
+        var record = (await this.harness.History.GetExecutionAsync(id))!;
+        record.Error.Should().Contain("executor stopped unexpectedly").And.NotContain(RecoveryPlanner.ReasonPrefix);
+        record.CompletedAt.Should().NotBeNull();
+        await ClusterHarness.Eventually(() => heard.OfType<WorkflowFailed>().Any(f => f.ExecutionId == id));
+
+        // Several scans (1s each) later: still one start, still one terminal write.
+        await Task.Delay(TimeSpan.FromSeconds(4));
+        this.harness.Starts.Count(s => s.ExecutionId == id).Should().Be(1);
+        n1.History.StatusWrites.Count(w => w.Id == id).Should().Be(1);
+    }
+
+    [Fact]
+    public async Task AnExecutorThatStopsAfterOwnershipWasLost_WritesNothing_AndPublishesNoTerminalEvent()
+    {
+        var n1 = await this.harness.AddNodeAsync("n1");
+        var n2 = await this.harness.AddNodeAsync("n2");
+        var stopped = new ManualResetEventSlim();
+
+        // The new owner is a live member, or recovery would (rightly) take the row from a dead one.
+        n1.ExecutorOverride = start => Props.Create(() => new LoseOwnershipExecutor(start, n1, this.harness, stopped, n2.Owner));
+        n2.ExecutorOverride = start => Props.Create(() => new LoseOwnershipExecutor(start, n2, this.harness, stopped, n1.Owner));
+        var heard = this.Listen(n1);
+
+        var created = await this.harness.StartRunAsync(n1, ClusterHarness.Definition(resumable: true));
+        var id = created.ExecutionId;
+
+        await ClusterHarness.Eventually(() => stopped.IsSet, 30);
+        await ClusterHarness.StaysFalse(
+            () => n1.History.StatusWrites.Any(w => w.Id == id) || heard.OfType<WorkflowFailed>().Any(f => f.ExecutionId == id),
+            TimeSpan.FromSeconds(3),
+            "a run someone else owns is not failed by the node that lost it");
+        var row = (await this.harness.Ownership.GetAsync(id))!;
+        row.Owner.Should().NotBe(this.harness.Executors[id].Node.Owner);
+        (await this.harness.History.GetExecutionAsync(id))!.State.Should().Be(ExecutionState.Running);
+    }
+
+    [Fact]
+    public async Task IfTheOwnershipCheckThrows_ItIsRetried_AndTheRunStillFailsOnce()
+    {
+        var n1 = await this.harness.AddNodeAsync("n1");
+        n1.ExecutorOverride = start => Props.Create(() => new ThrowingExecutor(start, n1, this.harness));
+        n1.Ownership.FailSelfClaims = 3;
+
+        var created = await this.harness.StartRunAsync(n1, ClusterHarness.Definition());
+        var id = created.ExecutionId;
+
+        await ClusterHarness.Eventually(async () => (await this.harness.History.GetExecutionAsync(id))?.State == ExecutionState.Failed, 30);
+        n1.Ownership.FailSelfClaims.Should().Be(0, because: "the check was retried through every failure");
+        await ClusterHarness.Eventually(async () => await this.harness.Ownership.GetAsync(id) is null, 30);
+        n1.History.StatusWrites.Count(w => w.Id == id).Should().Be(1);
+        this.harness.Starts.Count(s => s.ExecutionId == id).Should().Be(1);
+    }
+
+    private ConcurrentQueue<object> Listen(TestNode node)
+    {
+        var heard = new ConcurrentQueue<object>();
+        var collector = node.System.ActorOf(Props.Create(() => new Collector(heard)));
+        node.System.EventStream.Subscribe(collector, typeof(WorkflowFailed));
+        node.System.EventStream.Subscribe(collector, typeof(ExecutionStateChanged));
+        return heard;
+    }
+
+    private sealed class Collector : ReceiveActor
+    {
+        public Collector(ConcurrentQueue<object> sink) => this.ReceiveAny(sink.Enqueue);
+    }
+
+    /// <summary>Records its start, saves its history and checkpoint like a real run, then crashes the same way every time.</summary>
+    private sealed class ThrowingExecutor : ReceiveActor
+    {
+        public ThrowingExecutor(ExecutorStart start, TestNode node, ClusterHarness harness)
+        {
+            this.Receive<StartExecution>(_ =>
+            {
+                harness.Starts.Enqueue(new ExecutorStarted(node.Name, start.ExecutionId, start.ResumeFrom?.Sequence));
+                harness.Executors[start.ExecutionId] = (node, this.Self);
+                if (start.ResumeFrom is null)
+                {
+                    node.History.CreateExecutionAsync(new ExecutionRecord(start.ExecutionId, start.Definition.Id, ExecutionState.Running, DateTimeOffset.UtcNow)).GetAwaiter().GetResult();
+                    start.CheckpointSink?.SaveAsync(FakeExecutor.Checkpoint(start.ExecutionId, start.Definition, start.Inputs, DateTimeOffset.UtcNow)).GetAwaiter().GetResult();
+                }
+
+                // Not an InvalidOperationException: the shared strategy would stop that one anyway.
+                throw new NotSupportedException("deterministic crash");
+            });
+        }
+    }
+
+    /// <summary>Hands its row to another owner, then stops without a result, as an executor does that lost ownership.</summary>
+    private sealed class LoseOwnershipExecutor : ReceiveActor
+    {
+        private readonly ManualResetEventSlim stopped;
+
+        public LoseOwnershipExecutor(ExecutorStart start, TestNode node, ClusterHarness harness, ManualResetEventSlim stopped, string newOwner)
+        {
+            this.stopped = stopped;
+            this.Receive<StartExecution>(_ =>
+            {
+                harness.Starts.Enqueue(new ExecutorStarted(node.Name, start.ExecutionId, null));
+                harness.Executors[start.ExecutionId] = (node, this.Self);
+                node.History.CreateExecutionAsync(new ExecutionRecord(start.ExecutionId, start.Definition.Id, ExecutionState.Running, DateTimeOffset.UtcNow)).GetAwaiter().GetResult();
+                harness.Ownership.TryClaimAsync(start.ExecutionId, node.Owner, newOwner).GetAwaiter().GetResult();
+                Context.Stop(this.Self);
+            });
+        }
+
+        protected override void PostStop()
+        {
+            this.stopped.Set();
+            base.PostStop();
+        }
+    }
+}
