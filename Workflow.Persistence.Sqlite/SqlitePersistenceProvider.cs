@@ -47,6 +47,7 @@ public sealed class SqlitePersistenceProvider : IPersistenceProvider
         Variables = new SqliteVariableStore(_factory);
         Blobs = new SqliteBlobStore(_factory);
         Webhooks = new SqliteWebhookRegistrationRepository(_factory);
+        Locks = new SqliteDistributedLock(connectionString);
     }
 
     /// <inheritdoc/>
@@ -70,6 +71,9 @@ public sealed class SqlitePersistenceProvider : IPersistenceProvider
     /// <inheritdoc/>
     /// <remarks>Phase 2.3.9 — backed by <see cref="SqliteWebhookRegistrationRepository"/>~ ✨.</remarks>
     public IWebhookRegistrationRepository? Webhooks { get; }
+
+    /// <inheritdoc/>
+    public IDistributedLock? Locks { get; }
 
     /// <summary>Gets the connection string used by this provider~ .</summary>
     public string ConnectionString { get; }

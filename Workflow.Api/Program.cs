@@ -1,4 +1,4 @@
-using Akka.Actor;
+﻿using Akka.Actor;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 using Workflow.Api.Auth;
@@ -303,6 +303,9 @@ if (persistenceProvider is not null)
         builder.Services.AddSingleton<IBlobStore>(sp => sp.GetRequiredService<IPersistenceProvider>().Blobs!);
     }
 
+    // Phase 4.4.5 — the provider's database lock, else a process-local one
+    builder.Services.AddSingleton<IDistributedLock>(persistenceProvider.Locks ?? new InProcessDistributedLock());
+
     //  Phase 2.3.9 — If the persistence provider supports webhook persistence, use it~
     // CopilotNote: Swap out the InMemory default registered above with the provider's repo.
     // This keeps the DI registration order clean and avoids requiring providers to register themselves~
@@ -325,6 +328,7 @@ if (persistenceProvider is not null)
 // 🗃️ Phase 2.4.b.5 — Fallback blob store for the compiled-assembly cache when no persistence
 // provider supplies one (dev/tests). A persistence-backed IBlobStore (registered above) wins via TryAdd~
 builder.Services.TryAddSingleton<IBlobStore, InMemoryBlobStore>();
+builder.Services.TryAddSingleton<IDistributedLock>(_ => new InProcessDistributedLock());
 
 // 🌟 Phase 2.6.b — Typed transform-script family (opt-in Roslyn; uses the IBlobStore above for the
 // compiled-assembly cache). Host-wired, NOT in AddWorkflowModules() (Roslyn quarantine, D4)~
