@@ -128,6 +128,19 @@ public sealed class DispatchCore
     // documented join-skip race in 01-execution-lifecycle §12, item 6)~
     private readonly System.Collections.Generic.HashSet<string> _activated = new(StringComparer.Ordinal);
 
+    /// <summary>Gets the nodes some finished predecessor already fired an edge into (checkpointed).</summary>
+    public IReadOnlyCollection<string> ActivatedNodes => _activated;
+
+    /// <summary>Restores <see cref="ActivatedNodes"/> from a checkpoint.</summary>
+    /// <param name="nodeIds">The nodes that were activated.</param>
+    public void RestoreActivated(IEnumerable<string> nodeIds)
+    {
+        foreach (var nodeId in nodeIds)
+        {
+            _activated.Add(nodeId);
+        }
+    }
+
     /// <summary>
     /// Checks which successor nodes are ready to execute after <paramref name="completedNodeId"/>
     /// finished, and either fires or skips them based on <paramref name="activePorts"/>~ 🎯✨.

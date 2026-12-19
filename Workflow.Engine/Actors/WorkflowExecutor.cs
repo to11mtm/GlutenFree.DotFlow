@@ -44,7 +44,7 @@ using Workflow.Persistence.Models;
 /// on terminal states via <see cref="IExecutionStateStore"/>. UwU~ ✨.
 /// </para>
 /// </remarks>
-public class WorkflowExecutor : ReceiveActor
+public partial class WorkflowExecutor : ReceiveActor
 {
     private readonly ILoggingAdapter _log;
     private readonly Guid _executionId;
@@ -216,20 +216,35 @@ public class WorkflowExecutor : ReceiveActor
     /// <param name="definition">The workflow definition to execute.</param>
     /// <param name="inputs">Initial input values for the workflow.</param>
     /// <param name="serviceProvider">Service provider for dependency injection.</param>
+    /// <param name="startOptions">Optional start options (caller identity, variable write mode).</param>
+    /// <param name="checkpointSink">
+    /// Where checkpoints go. With one, no node starts until a checkpoint covering it is saved; without
+    /// one nothing is checkpointed and behaviour is unchanged.
+    /// </param>
+    /// <param name="resumeFrom">A checkpoint to continue from instead of starting the workflow afresh.</param>
     public WorkflowExecutor(
         Guid executionId,
         WorkflowDefinition definition,
         Dictionary<string, object?> inputs,
         IServiceProvider serviceProvider,
-        ExecutionStartOptions? startOptions = null)
+        ExecutionStartOptions? startOptions = null,
+        IExecutionCheckpointSink? checkpointSink = null,
+        ExecutionCheckpoint? resumeFrom = null)
     {
         _log = Context.GetLogger();
         _executionId = executionId;
         _definition = definition;
-        _workflowInputs = inputs;
+        _checkpointSink = checkpointSink;
+        _resumeFrom = resumeFrom;
+        _gate = checkpointSink is null ? null : new CheckpointGate();
+
+        // A resumed run's history record already exists; later status and node writes must still work~
+        _executionRecordReady = resumeFrom is not null;
+        _startOptions = resumeFrom?.StartOptions ?? startOptions;
+        _workflowInputs = resumeFrom is null ? inputs : new Dictionary<string, object?>(resumeFrom.Inputs);
         _serviceProvider = serviceProvider;
-        _triggeredBy = string.IsNullOrWhiteSpace(startOptions?.CallerId) ? "system" : startOptions!.CallerId!;
-        _variableWriteMode = startOptions?.VariableWriteMode ?? VariableWriteMode.Execution;
+        _triggeredBy = string.IsNullOrWhiteSpace(_startOptions?.CallerId) ? "system" : _startOptions!.CallerId!;
+        _variableWriteMode = _startOptions?.VariableWriteMode ?? VariableWriteMode.Execution;
 
         // Try to resolve the state store from DI (optional)
         _stateStore = serviceProvider.GetService(typeof(IExecutionStateStore)) as IExecutionStateStore;
@@ -243,7 +258,7 @@ public class WorkflowExecutor : ReceiveActor
         // 🌱 V2 — seed from the workflow's declared variables, not just the run inputs. Without
         // this, declaring a variable had no runtime effect whatsoever. When a variable store is
         // registered, V3 re-resolves this at start with the stored layers underneath.
-        _seededVariables = InitialVariables.Resolve(definition, inputs);
+        _seededVariables = InitialVariables.Resolve(definition, _workflowInputs);
 
         // 🔒 §10.6 — what to hide before anything leaves the engine (history, logs, live events)~
         ExecutionSecrets.Set(executionId, SecretRedactor.For(definition, ToPairs(_seededVariables.Variables)));
@@ -357,6 +372,9 @@ public class WorkflowExecutor : ReceiveActor
         });
         Receive<TerminalStopTimedOut>(_ => StopSelf("persistence acks timed out"));
         Receive<VariablesHydrated>(HandleVariablesHydrated);
+        Receive<CheckpointFlush>(HandleCheckpointFlush);
+        Receive<CheckpointSaved>(HandleCheckpointSaved);
+        Receive<ResumeSecretsLoaded>(HandleResumeSecretsLoaded);
 
         // Phase 2.2.0b: Scope messages for loop and error boundary infrastructure~ 🔁🛡️
         Receive<PushLoopScope>(HandlePushLoopScope);
@@ -402,10 +420,12 @@ public class WorkflowExecutor : ReceiveActor
         WorkflowDefinition definition,
         Dictionary<string, object?> inputs,
         IServiceProvider serviceProvider,
-        ExecutionStartOptions? startOptions = null)
+        ExecutionStartOptions? startOptions = null,
+        IExecutionCheckpointSink? checkpointSink = null,
+        ExecutionCheckpoint? resumeFrom = null)
     {
         return Akka.Actor.Props.Create(
-            () => new WorkflowExecutor(executionId, definition, inputs, serviceProvider, startOptions));
+            () => new WorkflowExecutor(executionId, definition, inputs, serviceProvider, startOptions, checkpointSink, resumeFrom));
     }
 
     /// <summary>
@@ -524,7 +544,7 @@ public class WorkflowExecutor : ReceiveActor
             definition: _definition,
             nodeSuccessors: _nodeSuccessors,
             nodePredecessors: _nodePredecessors,
-            isRunning: nodeId => _runningNodes.Contains(nodeId),
+            isRunning: nodeId => _runningNodes.Contains(nodeId) || IsPendingStart(nodeId),
             isCompleted: nodeId => _completedNodes.Contains(nodeId),
             isFailed: nodeId => _failedNodes.Contains(nodeId),
             isSkipped: nodeId => _skippedNodes.Contains(nodeId),
@@ -665,6 +685,12 @@ public class WorkflowExecutor : ReceiveActor
             var errorMsg = "Workflow port validation failed: " + string.Join("; ", _portValidationErrors);
             _log.Error("❌ {Error}", errorMsg);
             FailWorkflow(new InvalidOperationException(errorMsg));
+            return;
+        }
+
+        if (_resumeFrom is not null)
+        {
+            StartResumed(_resumeFrom);
             return;
         }
 
@@ -823,6 +849,7 @@ public class WorkflowExecutor : ReceiveActor
         if (_isPaused)
         {
             _log.Debug("⏸️ Execution paused — deferring node {NodeId}", nodeId);
+            _gate?.Defer(nodeId);
             return;
         }
 
@@ -852,7 +879,18 @@ public class WorkflowExecutor : ReceiveActor
                 return;
             }
 
+            if (GateNodeStart(nodeId))
+            {
+                return;
+            }
+
             ExecuteStreamRegionNode(region, nodeId);
+            return;
+        }
+
+        // With a checkpoint sink the node waits here until a checkpoint that lists it is saved~
+        if (GateNodeStart(nodeId))
+        {
             return;
         }
 
@@ -1117,6 +1155,20 @@ public class WorkflowExecutor : ReceiveActor
         }
 
         _nodeInputs.Remove(nodeId);
+
+        // A construct is about to start: with a checkpoint sink, a checkpoint that says so is saved first~
+        if (DeferConstructStart(message, firedEdges))
+        {
+            return;
+        }
+
+        AfterNodeCompleted(message, firedEdges);
+    }
+
+    /// <summary>What follows a node's completion: its construct starts, or the run completes, or its successors run~.</summary>
+    private void AfterNodeCompleted(NodeExecutionCompleted message, IReadOnlyList<ConnectionDefinition>? firedEdges)
+    {
+        var nodeId = message.NodeId;
 
         // Database transaction structural nodes may have no body connections; detect them before
         // workflow completion so the transaction actor can emit committed/no-op outputs~ 💼
@@ -1411,6 +1463,9 @@ public class WorkflowExecutor : ReceiveActor
             message: retryMessage,
             sender: Self);
         _pendingRetryCancellations[nodeId] = cancellable;
+
+        // The attempt count should survive a crash in the delay~
+        RequestCheckpointSave();
 
         // Publish NodeRetrying event for observability~ 📡
         var retryingEvent = new NodeRetrying(nodeId, _executionId, retry.Attempt, retry.MaxAttempts, retry.Error);
@@ -2162,6 +2217,9 @@ public class WorkflowExecutor : ReceiveActor
                 }
             }
         }
+
+        // Nodes whose checkpoint was saved while paused start now~
+        ReleaseClearedNodes();
     }
 
     #endregion
@@ -2296,7 +2354,7 @@ public class WorkflowExecutor : ReceiveActor
     /// </summary>
     private void SaveSnapshotAsync()
     {
-        if (_stateStore == null && _executionHistoryRepository == null)
+        if (_ownershipLost || (_stateStore == null && _executionHistoryRepository == null))
         {
             return;
         }
@@ -2360,6 +2418,11 @@ public class WorkflowExecutor : ReceiveActor
     /// </summary>
     private void HandleTerminated(Terminated message)
     {
+        if (_ownershipLost)
+        {
+            return;
+        }
+
         // §12.7: a handler path stopped without reporting~
         if (_errorHandlers.TryFinish(message.ActorRef, out var handledNodeId))
         {
@@ -2404,6 +2467,7 @@ public class WorkflowExecutor : ReceiveActor
         // AND no loop actors are still running iterations~ 🔁
         // A node in retry backoff sits in _failedNodes, so also wait for pending retries~ 🔄
         return _runningNodes.Count == 0 &&
+               _gate?.HasPending != true &&
                _pendingRetryCancellations.Count == 0 &&
                _constructs.RunningCount == 0 &&
                _errorHandlers.RunningCount == 0 &&
@@ -2613,6 +2677,11 @@ public class WorkflowExecutor : ReceiveActor
     /// <returns><c>true</c> when the message should be ignored.</returns>
     private bool DropIfTerminal(string handler)
     {
+        if (_ownershipLost)
+        {
+            return true;
+        }
+
         if (_context.State is not (ExecutionState.Completed or ExecutionState.Failed or ExecutionState.Cancelled))
         {
             return false;
