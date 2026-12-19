@@ -30,6 +30,7 @@ public sealed class ActorWorkflowExecutionService : IWorkflowExecutionService
     private readonly IWorkflowRepository workflows;
     private readonly IExecutionHistoryRepository history;
     private readonly IWorkflowMetrics metrics;
+    private readonly bool clustered;
     private readonly ILogger<ActorWorkflowExecutionService> logger;
 
     /// <summary>Initializes a new instance of the <see cref="ActorWorkflowExecutionService"/> class~ 🚀.</summary>
@@ -38,17 +39,20 @@ public sealed class ActorWorkflowExecutionService : IWorkflowExecutionService
     /// <param name="history">The execution history repository.</param>
     /// <param name="metrics">The execution metrics seam.</param>
     /// <param name="logger">The logger.</param>
+    /// <param name="cluster">The cluster options; with clustering enabled the executing node counts the run, not this one.</param>
     public ActorWorkflowExecutionService(
         WorkflowSupervisorActorRef supervisor,
         IWorkflowRepository workflows,
         IExecutionHistoryRepository history,
         IWorkflowMetrics metrics,
-        ILogger<ActorWorkflowExecutionService> logger)
+        ILogger<ActorWorkflowExecutionService> logger,
+        Workflow.Engine.Cluster.ClusterOptions? cluster = null)
     {
         this.supervisor = supervisor;
         this.workflows = workflows;
         this.history = history;
         this.metrics = metrics;
+        this.clustered = cluster is { Enabled: true };
         this.logger = logger;
     }
 
@@ -190,7 +194,12 @@ public sealed class ActorWorkflowExecutionService : IWorkflowExecutionService
     {
         // Terminal outcomes are recorded for every run by ExecutionMetricsRecorder (§9.3), not here —
         // recording them on the wait path too would double-count sync runs~
-        this.metrics.RecordStarted();
+        // With clustering the run may execute on another node, which counts it (ExecutionMetricsRecorder)~
+        if (!this.clustered)
+        {
+            this.metrics.RecordStarted();
+        }
+
         return new StartResult(true, executionId, Array.Empty<string>());
     }
 

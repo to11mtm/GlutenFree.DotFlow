@@ -42,6 +42,7 @@ public sealed class ActorWorkflowLauncher : IWorkflowLauncher
     private readonly IWorkflowRepository _workflowRepo;
     private readonly ILogger<ActorWorkflowLauncher> _logger;
     private readonly Workflow.Api.Observability.IWorkflowMetrics? _metrics;
+    private readonly bool _clustered;
 
     /// <summary>
     /// Initialises the launcher~ .
@@ -53,12 +54,15 @@ public sealed class ActorWorkflowLauncher : IWorkflowLauncher
     /// §9.3: execution metrics — a launched run counts as started here; its terminal outcome is
     /// recorded by <see cref="Workflow.Api.Observability.ExecutionMetricsRecorder"/>.
     /// </param>
+    /// <param name="cluster">The cluster options; with clustering enabled the executing node counts the run, not this one.</param>
     public ActorWorkflowLauncher(
         WorkflowSupervisorActorRef supervisorRef,
         IWorkflowRepository workflowRepo,
         ILogger<ActorWorkflowLauncher> logger,
-        Workflow.Api.Observability.IWorkflowMetrics? metrics = null)
+        Workflow.Api.Observability.IWorkflowMetrics? metrics = null,
+        Workflow.Engine.Cluster.ClusterOptions? cluster = null)
     {
+        _clustered = cluster is { Enabled: true };
         _supervisorRef = supervisorRef ?? throw new ArgumentNullException(nameof(supervisorRef));
         _workflowRepo = workflowRepo ?? throw new ArgumentNullException(nameof(workflowRepo));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
@@ -160,7 +164,11 @@ public sealed class ActorWorkflowLauncher : IWorkflowLauncher
                 _logger.LogInformation(
                     " Workflow {DefinitionId} launched as execution {ExecutionId} via webhook '{WebhookId}'~",
                     registration.WorkflowDefinitionId, created.ExecutionId, registration.WebhookId);
-                _metrics?.RecordStarted();
+                if (!_clustered)
+                {
+                    _metrics?.RecordStarted();
+                }
+
                 return created.ExecutionId;
 
             case WorkflowInstanceCreationFailed failed:
