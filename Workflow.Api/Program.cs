@@ -332,17 +332,19 @@ if (persistenceProvider is not null)
     {
         builder.Services.AddSingleton<IDbConnectionRegistry>(sp =>
             sqliteProvider.CreateDbConnectionRegistry(sp.GetRequiredService<IConnectionStringProtector>()));
+        builder.Services.AddSingleton(sqliteProvider.CreateTableCatalog());
     }
 
-    // Phase 4.4 — with Postgres the connections live in the shared database, also when Postgres is only a part
-    // of a composite provider. This wins over Workflow:Database:ConnectionStore: that file exists on one node
-    // only, and a run can execute on any of them.
+    // Phase 4.4 — with Postgres the connections and the table catalog live in the shared database, also when
+    // Postgres is only a part of a composite provider. This wins over Workflow:Database:ConnectionStore: that
+    // file exists on one node only, and a run can execute on any of them.
     var postgresProvider = persistenceProvider as PostgresPersistenceProvider
         ?? (persistenceProvider as CompositePersistenceProvider)?.SubProviders.OfType<PostgresPersistenceProvider>().FirstOrDefault();
     if (postgresProvider is not null)
     {
         builder.Services.AddSingleton<IDbConnectionRegistry>(sp =>
             postgresProvider.CreateDbConnectionRegistry(sp.GetRequiredService<IConnectionStringProtector>()));
+        builder.Services.AddSingleton(postgresProvider.CreateTableCatalog());
     }
 }
 

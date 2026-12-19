@@ -30,7 +30,7 @@
                 @onclick="() => connModalOpen = true">➕ Connection</button>
         <button class="df-btn df-btn--small df-btn--danger" data-testid="lq-conn-delete"
                 disabled="@(string.IsNullOrEmpty(connectionId) || busy)"
-                title="Forget this saved connection" @onclick="DeleteConnection">🗑</button>
+                title="Forget this saved connection and its table definitions" @onclick="DeleteConnection">🗑</button>
         <span class="df-topbar__spacer"></span>
         <button class="df-btn" data-testid="lq-validate" disabled="@busy" @onclick="Validate">✅ Validate</button>
         <button class="df-btn" data-testid="lq-preview" disabled="@busy" @onclick="Preview">👀 Preview</button>

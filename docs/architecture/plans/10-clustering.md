@@ -81,10 +81,18 @@ Postgres migration 7 adds `webhook_registrations` and `db_connections`. Both rep
 - Configured connections are written to the table at each start and replace a stored one that differs, so a password changed in the configuration takes effect. One removed from the configuration stays until it is deleted through the API: a node with an outdated configuration must not remove it for the others.
 - The first encryption key is created under the distributed lock (`DataProtectionKeys.EnsureKeysAsync`), before the connections are seeded. Otherwise nodes that start together would overwrite each other's key, or fail to start.
 
+## Table catalog
+
+The table definitions that Linq Studio imports or edits are in `table_catalog` (Postgres migration 8, `PostgresWorkflowTableCatalog`), one row per connection and table. The rules are those of the connections: every call reads the database, both parts of the key are case-insensitive through one unique index on `lower()`, and an upsert is a single statement. The composite provider uses its Postgres part. SQLite has the same table (migration 9), mainly so that definitions survive a restart.
+
+- **Deleting a connection deletes its table definitions** (`RemoveConnectionAsync`, for every store). They describe the database behind the connection; kept, they would show up under a later connection with the same name. The two deletes aren't one transaction, and an import still running on another node can add rows after them: such leftovers show up only if the name is used again.
+- There is no foreign key to `db_connections`: the API accepts table definitions for a connection that isn't saved.
+- An import adds and updates tables but, as before, doesn't remove those that no longer exist in the database.
+
 ## A node that wakes up late
 
 A frozen or cut-off process can continue after its runs were recovered. Before it writes a run's status or its variable updates, the executor (and the entity) asks the store whether the row still names this node (`TryClaim(self -> self)`); if not, nothing is written. The check and the write are two steps, so a freeze exactly between them isn't covered. Node history rows aren't checked: they record what really ran. A resumable run can't start another node (its checkpoint is refused); another run can, until the process notices its removal and stops.
 
 ## Not covered here
 
-Per-node state that doesn't follow the cluster: in-memory blob store, the Linq Studio table catalog (`InMemoryWorkflowTableCatalog`), installed modules, metrics, rate limits.
+Per-node state that doesn't follow the cluster: in-memory blob store, installed modules, metrics, rate limits.
