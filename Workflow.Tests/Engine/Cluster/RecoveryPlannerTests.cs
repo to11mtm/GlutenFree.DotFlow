@@ -49,6 +49,27 @@ public sealed class RecoveryPlannerTests
         plan.Should().BeOfType<RecoveryPlan.Resume>().Which.Checkpoint.Should().BeSameAs(checkpoint);
     }
 
+    [Theory]
+    [InlineData(2, true)]
+    [InlineData(3, false)]
+    [InlineData(7, false)]
+    public void ARunResumedThreeTimesWithoutProgress_IsFailedInsteadOfResumedAgain(int resumes, bool resumed)
+    {
+        var checkpoint = Checkpoint() with { ResumesWithoutProgress = resumes };
+
+        var plan = this.Decide(Row(resumable: true, checkpoint: this.Stored(checkpoint)), History(ExecutionState.Running));
+
+        if (resumed)
+        {
+            plan.Should().BeOfType<RecoveryPlan.Resume>();
+        }
+        else
+        {
+            plan.Should().BeOfType<RecoveryPlan.Fail>().Which.Reason
+                .Should().StartWith(RecoveryPlanner.ReasonPrefix).And.Contain($"resumed {resumes} times in a row without completing a node");
+        }
+    }
+
     [Fact]
     public void AResumableRunWithNoRecordYet_IsResumedToo()
     {

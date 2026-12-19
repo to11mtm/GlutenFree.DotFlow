@@ -30,6 +30,9 @@ public static class RecoveryPlanner
     /// <summary>The start of every failure reason.</summary>
     public const string ReasonPrefix = "The node running this execution stopped";
 
+    /// <summary>A run whose checkpoint says it was resumed this many times in a row without completing a node is failed, not resumed.</summary>
+    public const int MaxResumesWithoutProgress = 3;
+
     /// <summary>Decides.</summary>
     /// <param name="executionId">The execution.</param>
     /// <param name="row">The ownership row after the claim (with its checkpoint), or <c>null</c>.</param>
@@ -87,6 +90,11 @@ public static class RecoveryPlanner
         if (checkpoint.NotResumableReason is { Length: > 0 } why)
         {
             return Fail($", and it could not be resumed: {why}");
+        }
+
+        if (checkpoint.ResumesWithoutProgress >= MaxResumesWithoutProgress)
+        {
+            return Fail($", and it was resumed {checkpoint.ResumesWithoutProgress} times in a row without completing a node, so it is not resumed again");
         }
 
         return new RecoveryPlan.Resume(checkpoint);

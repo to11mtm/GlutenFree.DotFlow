@@ -48,7 +48,7 @@ public sealed class ExecutionCheckpointSerializerTests
     // changed: bump ExecutionCheckpoint.CurrentVersion, then write a reader for the old version or accept
     // that old checkpoints are not resumed, and regenerate this constant (see GoldenPayload_Regenerate).
     private const string GoldenBase64 =
-        "AAAAAZPHCmLSAAAD7dIAAAKQxQLh8wPeABWrRXhlY3V0aW9uSWTZJDIBABAtCAALBQAEAQDwAqhTZXF1ZW5jZQOqRGVmaW5pPQCz" +
+        "AAAAAZPHCmLSAAAD7dIAAAKoxQLh8wPeABarRXhlY3V0aW9uSWTZJDIBABAtCAALBQAEAQDwAqhTZXF1ZW5jZQOqRGVmaW5pPQCz" +
         "xQHIeyJpZCI6IjMBABAtCAALBQAEAQDwCyIsIm5hbWUiOiJHb2xkZW4iLCJkZXNjcmlwTADyCCI6InBpbm5lZCBmb3JtYXQiLCJ2" +
         "ZXJzGgAwMS4yPgBzb2RlcyI6W3QAsGEiLCJtb2R1bGVJgwCwYnVpbHRpbi5sb2csAAJqAMBBIiwicHJvcGVydGk8AIB7Im1lc3Nh" +
         "Z4YA4GhpIn19XSwiY29ubmVjhAACXQCSc291cmNlTm9kWAAAZwACEwBSUG9ydE5YACBvdaEAZXRhcmdldCoAFWITAAcqABBp6ACw" +
@@ -58,11 +58,11 @@ public sealed class ExecutionCheckpointSerializerTests
         "AAAdAAEmAC+heCQAAIHArFN0YXJ0TxoC0XOCqENhbGxlcklkpmc6AiOxVkEBsVdyaXRlTW9kZQCpMQAAAQEl2SEAAcIyVDAzOjA0" +
         "OjA1LjABAHQrMDE6MDCsQAAAvwBkkqF2oWSuEgAK8AAiNjSkAB8ypAABAcgAUaRkYXRlJQAWqncADy4AAbCuQ29tcGxldGVkTscC" +
         "QJGhYauEAQMPAHOQrFNraXBwDgCRkaFjq091dHB1XAIALAASqg8AALAA8AeRlKRyb3dzpmNvdW50c6VlcnJvcqVijwESrCUAAsMA" +
-        "cJGUhaNUYWfFAU7wHaV0bGlzdKRUZXh0pnJvZGljdKVCeXRlc8CkS2V5c8ClSXRlbXORhaNUYWekHgABKgAYwCQAkpKiaWSkbmFt" +
+        "cJGUhaNUYWfFAWXwHaV0bGlzdKRUZXh0pnJvZGljdKVCeXRlc8CkS2V5c8ClSXRlbXORhaNUYWekHgABKgAYwCQAkpKiaWSkbmFt" +
         "ZSwAEZIsAEGjaTY0KwAooTEsAANQABLAJAAyc3RyJAAfbiQABiWldHUASKNpMzIoADKRoWFyAAKeAAAfAAJOAA9yAAdSpXdmZXJ0" +
         "AAnDAAOXABuWlwAYRW8AAyQADLsAH20kABAfYSQABlGkbnVsbLYAD5AAAQNsADFkdG8jAPII2SEyMDI2LTAxLTAyVDAzOjA0OjA1" +
         "LjABAG8rMDA6MDBpACogpWL5AQFrAAOOAEjEAgECCALwBMCtSW5hY3RpdmVFZGdlc5EBrkEOAPMDYXRlZE5vZGVzkaFiqlJldHJ5" +
-        "DgAhYasOANdDb3VudHORAaxTdGFyLADwBbJOb3RSZXN1bWFibGVSZWFzb27A";
+        "DgAhYasOANdDb3VudHORAaxTdGFyLADxBrJOb3RSZXN1bWFibGVSZWFzb27AthEA8ANlc1dpdGhvdXRQcm9ncmVzcwI=";
 
     public static TheoryData<string, object?> SupportedValues() => WorkflowMessagePackSerializerTests.SupportedValues();
 
@@ -693,6 +693,7 @@ public sealed class ExecutionCheckpointSerializerTests
         RetryAttempts = new Dictionary<string, int> { ["a"] = 1 },
         StartedNodes = new[] { "b" },
         NotResumableReason = null,
+        ResumesWithoutProgress = 2,
     };
 
     private static void AssertSameCheckpoint(ExecutionCheckpoint expected, ExecutionCheckpoint actual)
@@ -713,6 +714,7 @@ public sealed class ExecutionCheckpointSerializerTests
         actual.StartedNodes.Should().Equal(expected.StartedNodes);
         actual.RetryAttempts.Should().Equal(expected.RetryAttempts);
         actual.NotResumableReason.Should().Be(expected.NotResumableReason);
+        actual.ResumesWithoutProgress.Should().Be(expected.ResumesWithoutProgress);
 
         AssertSameValues(expected.Inputs, actual.Inputs, "input");
         AssertSameValues(expected.Variables, actual.Variables, "variable");

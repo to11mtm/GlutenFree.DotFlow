@@ -36,6 +36,7 @@ namespace Workflow.Engine.Serialization;
 /// <param name="RetryCounts">The attempts, parallel to <paramref name="RetryNodes"/>.</param>
 /// <param name="StartedNodes">The nodes cleared to start but not settled.</param>
 /// <param name="NotResumableReason">Why the checkpoint can't be resumed, if so.</param>
+/// <param name="ResumesWithoutProgress">How many resumes in a row completed no node.</param>
 [MessagePackObject(keyAsPropertyName: true)]
 public sealed record ExecutionCheckpointWire(
     Guid ExecutionId,
@@ -58,7 +59,8 @@ public sealed record ExecutionCheckpointWire(
     string[] RetryNodes,
     int[] RetryCounts,
     string[] StartedNodes,
-    string? NotResumableReason);
+    string? NotResumableReason,
+    int ResumesWithoutProgress = 0);
 
 /// <summary>
 /// Thrown when checkpoint bytes can't be read: another format version, or corrupt or truncated data.
@@ -167,7 +169,8 @@ public static class ExecutionCheckpointSerializer
             checkpoint.RetryAttempts.Keys.ToArray(),
             checkpoint.RetryAttempts.Values.ToArray(),
             checkpoint.StartedNodes.ToArray(),
-            checkpoint.NotResumableReason);
+            checkpoint.NotResumableReason,
+            checkpoint.ResumesWithoutProgress);
 
         var body = MessagePackSerializer.Serialize(wire, MsgPack2Setup.WorkflowOptions);
         var result = new byte[VersionLength + body.Length];
@@ -253,6 +256,7 @@ public static class ExecutionCheckpointSerializer
             RetryAttempts = retries,
             StartedNodes = wire.StartedNodes,
             NotResumableReason = wire.NotResumableReason,
+            ResumesWithoutProgress = wire.ResumesWithoutProgress,
         };
     }
 
