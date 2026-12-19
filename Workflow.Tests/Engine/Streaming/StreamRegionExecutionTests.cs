@@ -255,7 +255,11 @@ public class StreamRegionExecutionTests : TestKit
         }
 
         live.Should().NotBeEmpty(because: "a region running ~1.2 s with a 25 ms interval reports while it runs");
-        live.Select(p => p.ItemCounts["src"]).Should().BeInAscendingOrder().And.OnlyContain(n => n < 8);
+
+        // The last live update may already show all 8: a tick can land after the last item is counted
+        // and before the region finishes. What matters is that counts were seen part-way through~
+        live.Select(p => p.ItemCounts["src"]).Should().BeInAscendingOrder().And.OnlyContain(n => n <= 8);
+        live.Should().Contain(p => p.ItemCounts["src"] > 0 && p.ItemCounts["src"] < 8, because: "progress is reported while items are still flowing");
         Enumerable.Zip(live, live.Skip(1)).Should().OnlyContain(
             pair => pair.Item1.ItemCounts["src"] != pair.Item2.ItemCounts["src"] || pair.Item1.ItemCounts["collect"] != pair.Item2.ItemCounts["collect"],
             because: "unchanged counts aren't re-sent");
