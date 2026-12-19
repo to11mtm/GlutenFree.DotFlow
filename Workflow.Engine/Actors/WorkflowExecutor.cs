@@ -106,6 +106,11 @@ public partial class WorkflowExecutor : ReceiveActor
     /// <summary>§12.2: persistence writes launched but not yet acknowledged (piped back to Self).</summary>
     private int _pendingPersistence;
 
+    private const string NoLongerOwned = "this node no longer owns the run, so nothing was written";
+
+    /// <summary>Whether this node still owns the run; <c>null</c> when clustering is off.</summary>
+    private readonly Func<Task<bool>>? _stillOwned;
+
     /// <summary>Whether the parent was told that this ended run's history writes are done.</summary>
     private bool _endRecorded;
 
@@ -233,12 +238,14 @@ public partial class WorkflowExecutor : ReceiveActor
         IServiceProvider serviceProvider,
         ExecutionStartOptions? startOptions = null,
         IExecutionCheckpointSink? checkpointSink = null,
-        ExecutionCheckpoint? resumeFrom = null)
+        ExecutionCheckpoint? resumeFrom = null,
+        Func<Task<bool>>? stillOwned = null)
     {
         _log = Context.GetLogger();
         _executionId = executionId;
         _definition = definition;
         _checkpointSink = checkpointSink;
+        _stillOwned = stillOwned;
         _resumeFrom = resumeFrom;
         _gate = checkpointSink is null ? null : new CheckpointGate();
 
@@ -426,10 +433,11 @@ public partial class WorkflowExecutor : ReceiveActor
         IServiceProvider serviceProvider,
         ExecutionStartOptions? startOptions = null,
         IExecutionCheckpointSink? checkpointSink = null,
-        ExecutionCheckpoint? resumeFrom = null)
+        ExecutionCheckpoint? resumeFrom = null,
+        Func<Task<bool>>? stillOwned = null)
     {
         return Akka.Actor.Props.Create(
-            () => new WorkflowExecutor(executionId, definition, inputs, serviceProvider, startOptions, checkpointSink, resumeFrom));
+            () => new WorkflowExecutor(executionId, definition, inputs, serviceProvider, startOptions, checkpointSink, resumeFrom, stillOwned));
     }
 
     /// <summary>
@@ -2375,6 +2383,17 @@ public partial class WorkflowExecutor : ReceiveActor
             async () =>
             {
                 var errors = new List<string>();
+                try
+                {
+                    if (!await StillOwnedAsync().ConfigureAwait(false))
+                    {
+                        return new PersistenceSnapshotSaved(false, NoLongerOwned);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    return new PersistenceSnapshotSaved(false, $"ownership check failed: {ex.Message}");
+                }
 
                 if (_executionHistoryRepository != null
                     && _executionRecordReady
@@ -2745,7 +2764,10 @@ public partial class WorkflowExecutor : ReceiveActor
         if (_stopWhenDrained && !_endRecorded && _pendingPersistence <= 0)
         {
             _endRecorded = true;
-            Context.Parent.Tell(new ExecutionEndRecorded(_executionId));
+            if (_stillOwned is not null)
+            {
+                Context.Parent.Tell(new ExecutionEndRecorded(_executionId));
+            }
         }
 
         if (_stopWhenDrained && _graceElapsed && _pendingPersistence <= 0)
@@ -3100,6 +3122,10 @@ public partial class WorkflowExecutor : ReceiveActor
             Services: _serviceProvider);
     }
 
+    // A node that was frozen or cut off can wake up after another node took its run over. Whatever it still writes
+    // about the run must not overwrite what the new owner wrote, so ask first. Always true without clustering.
+    private async Task<bool> StillOwnedAsync() => _stillOwned is null || await _stillOwned().ConfigureAwait(false);
+
     private void QueueCreateExecutionRecord(DateTimeOffset startedAt)
     {
         _pendingPersistence++;
@@ -3181,6 +3207,11 @@ public partial class WorkflowExecutor : ReceiveActor
             {
                 try
                 {
+                    if (!await StillOwnedAsync().ConfigureAwait(false))
+                    {
+                        return new PersistenceVariableUpdatesSaved(nodeId, false, NoLongerOwned);
+                    }
+
                     foreach (var (name, value) in updatesCopy)
                     {
                         if (_variableWriteMode is VariableWriteMode.Execution or VariableWriteMode.Dual)
@@ -3220,6 +3251,11 @@ public partial class WorkflowExecutor : ReceiveActor
             {
                 try
                 {
+                    if (!await StillOwnedAsync().ConfigureAwait(false))
+                    {
+                        return new PersistenceExecutionStatusUpdated(state, false, NoLongerOwned);
+                    }
+
                     await _executionHistoryRepository.UpdateExecutionStatusAsync(
                         _executionId,
                         state,

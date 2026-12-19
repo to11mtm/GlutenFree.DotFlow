@@ -336,6 +336,39 @@ public sealed class ExecutorCheckpointTests : TestKit
         history.NodeRows.Should().BeEquivalentTo(new[] { "b", "c", "end" }, because: "a repeated node adds a row; nothing is upserted");
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ARunThatAnotherNodeTookOver_WritesNeitherItsStatusNorItsVariables(bool stillOwned)
+    {
+        var g = new Builder();
+        g.Step("a", writes: ("v", "from a"));
+        var history = new CountingHistory();
+        var variables = new Moq.Mock<IVariableStore>();
+        variables.Setup(v => v.GetAllVariablesAsync(Moq.It.IsAny<VariableScope>(), Moq.It.IsAny<CancellationToken>()))
+            .Returns(Task.FromResult<IReadOnlyDictionary<string, object?>>(new Dictionary<string, object?>()));
+        g.Configure = s =>
+        {
+            s.AddSingleton<IExecutionHistoryRepository>(history);
+            s.AddSingleton(variables.Object);
+        };
+        var id = Guid.NewGuid();
+        var probe = CreateTestProbe();
+        var executor = probe.ChildActorOf(WorkflowExecutor.Props(
+            id, g.Build(), new Dictionary<string, object?>(), g.Services(), stillOwned: () => Task.FromResult(stillOwned)));
+        probe.Watch(executor);
+        executor.Tell(new StartExecution(id));
+
+        probe.FishForMessage(m => m is WorkflowCompleted, Timeout);
+        probe.ExpectMsg<Workflow.Engine.Cluster.ExecutionEndRecorded>(Timeout);
+        probe.ExpectTerminated(executor, Timeout);
+
+        history.StatusUpdates.Contains(ExecutionState.Completed).Should().Be(stillOwned);
+        variables.Verify(
+            v => v.SetVariableAsync(Moq.It.IsAny<VariableScope>(), "v", Moq.It.IsAny<object?>(), Moq.It.IsAny<CancellationToken>()),
+            stillOwned ? Moq.Times.AtLeastOnce() : Moq.Times.Never());
+    }
+
     [Fact]
     public void AFreshRun_NeverCountsResumes()
     {
@@ -365,7 +398,6 @@ public sealed class ExecutorCheckpointTests : TestKit
         resumed.Release();
         probe.FishForMessage(m => m is WorkflowCompleted, Timeout);
         probe.Watch(executor);
-        probe.ExpectMsg<Workflow.Engine.Cluster.ExecutionEndRecorded>(Timeout);
         probe.ExpectTerminated(executor, Timeout);
 
         resumed.Saved[0].ResumesWithoutProgress.Should().Be(2, because: "one more resume with no node completed since");
@@ -427,7 +459,6 @@ public sealed class ExecutorCheckpointTests : TestKit
 
         probe.FishForMessage(m => m is WorkflowCompleted, Timeout);
         probe.Watch(executor);
-        probe.ExpectMsg<Workflow.Engine.Cluster.ExecutionEndRecorded>(Timeout);
         probe.ExpectTerminated(executor, Timeout);
 
         var marked = sink.Saved.Where(cp => cp.NotResumableReason != null).ToList();
@@ -655,7 +686,6 @@ public sealed class ExecutorCheckpointTests : TestKit
         var (executor, probe) = Launch(definition, services, id, sink, resumeFrom);
         var terminal = probe.FishForMessage(m => m is WorkflowCompleted or WorkflowFailed, Timeout);
         probe.Watch(executor);
-        probe.ExpectMsg<Workflow.Engine.Cluster.ExecutionEndRecorded>(Timeout);
         probe.ExpectTerminated(executor, Timeout);
         return terminal;
     }

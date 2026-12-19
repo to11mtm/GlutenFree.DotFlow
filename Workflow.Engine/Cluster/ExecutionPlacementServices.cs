@@ -21,6 +21,7 @@ using Workflow.Persistence.Abstractions;
 /// <param name="StartOptions">The start options.</param>
 /// <param name="CheckpointSink">Where a resumable run saves checkpoints; <c>null</c> for others.</param>
 /// <param name="ResumeFrom">The checkpoint to continue from; <c>null</c> for a new run.</param>
+/// <param name="StillOwned">Asks the store whether this node still owns the run; the executor asks before it writes.</param>
 public sealed record ExecutorStart(
     Guid ExecutionId,
     WorkflowDefinition Definition,
@@ -28,7 +29,8 @@ public sealed record ExecutorStart(
     IServiceProvider ServiceProvider,
     ExecutionStartOptions? StartOptions,
     IExecutionCheckpointSink? CheckpointSink,
-    ExecutionCheckpoint? ResumeFrom);
+    ExecutionCheckpoint? ResumeFrom,
+    Func<Task<bool>>? StillOwned = null);
 
 /// <summary>Builds the <see cref="Props"/> of the <c>WorkflowExecutor</c> for a start. The one place that calls <c>WorkflowExecutor.Props</c>.</summary>
 /// <param name="start">What to start it with.</param>
@@ -51,7 +53,8 @@ public static class ExecutorPropsFactories
             start.ServiceProvider,
             start.StartOptions,
             start.CheckpointSink,
-            start.ResumeFrom);
+            start.ResumeFrom,
+            start.StillOwned);
     }
 }
 

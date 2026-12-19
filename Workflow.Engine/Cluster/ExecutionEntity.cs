@@ -118,7 +118,7 @@ public sealed class ExecutionEntity : ReceiveActor, IWithUnboundedStash
     {
         try
         {
-            await SettleHistoryAsync(services, id, info, CancellationToken.None).ConfigureAwait(false);
+            await SettleHistoryAsync(services, id, owner, info, CancellationToken.None).ConfigureAwait(false);
         }
         catch (Exception)
         {
@@ -128,10 +128,15 @@ public sealed class ExecutionEntity : ReceiveActor, IWithUnboundedStash
         await ReleaseAsync(services, id, owner).ConfigureAwait(false);
     }
 
+    // Atomic: true only if the row still names us.
+    private static Task<bool> StillOwnedAsync(ExecutionPlacementServices services, Guid id, string owner, CancellationToken token)
+        => services.Ownership.TryClaimAsync(id, owner, owner, token);
+
     // Makes sure history says how the run ended. A terminal status is final: only a run still shown as unfinished gets one.
-    private static async Task SettleHistoryAsync(ExecutionPlacementServices services, Guid id, TerminalInfo? info, CancellationToken token)
+    // Nor does a node that lost the run write anything: the new owner may still be running it.
+    private static async Task SettleHistoryAsync(ExecutionPlacementServices services, Guid id, string owner, TerminalInfo? info, CancellationToken token)
     {
-        if (info is null)
+        if (info is null || !await StillOwnedAsync(services, id, owner, token).ConfigureAwait(false))
         {
             return;
         }
@@ -328,6 +333,9 @@ public sealed class ExecutionEntity : ReceiveActor, IWithUnboundedStash
         ExecutionStartOptions? startOptions,
         Models.ExecutionCheckpoint? resumeFrom)
     {
+        var svc = this.services;
+        var id = this.executionId;
+        var ownerString = this.owner;
         var sink = definition.ResumeOnFailover ? this.services.CreateSink(this.owner) : null;
         var props = this.services.ExecutorProps(new ExecutorStart(
             this.executionId,
@@ -336,7 +344,8 @@ public sealed class ExecutionEntity : ReceiveActor, IWithUnboundedStash
             this.services.ServiceProvider,
             startOptions,
             sink,
-            resumeFrom));
+            resumeFrom,
+            () => StillOwnedAsync(svc, id, ownerString, CancellationToken.None)));
         this.executor = Context.ActorOf(props, $"executor-{this.executionId:N}");
         Context.Watch(this.executor);
         this.Become(this.Running);
@@ -521,7 +530,7 @@ public sealed class ExecutionEntity : ReceiveActor, IWithUnboundedStash
             {
                 try
                 {
-                    await SettleHistoryAsync(svc, id, info, token).ConfigureAwait(false);
+                    await SettleHistoryAsync(svc, id, ownerString, info, token).ConfigureAwait(false);
                     await svc.Ownership.TryRemoveAsync(id, ownerString, token).ConfigureAwait(false);
                     return new RowSettled(null);
                 }
@@ -546,6 +555,7 @@ public sealed class ExecutionEntity : ReceiveActor, IWithUnboundedStash
         this.endState = EndState.Settling;
         var svc = this.services;
         var id = this.executionId;
+        var ownerString = this.owner;
         var info = this.terminalInfo;
         var token = this.stopping.Token;
         Task.Run(async () =>
@@ -554,7 +564,7 @@ public sealed class ExecutionEntity : ReceiveActor, IWithUnboundedStash
             {
                 try
                 {
-                    await SettleHistoryAsync(svc, id, info, token).ConfigureAwait(false);
+                    await SettleHistoryAsync(svc, id, ownerString, info, token).ConfigureAwait(false);
                     return EndSettled.Instance;
                 }
                 catch (Exception)
@@ -717,6 +727,11 @@ public sealed class ExecutionEntity : ReceiveActor, IWithUnboundedStash
                     {
                         await svc.History.CreateExecutionAsync(new ExecutionRecord(id, workflowId, ExecutionState.Running, now)).ConfigureAwait(false);
                         hasRecord = true;
+                    }
+
+                    if (!await StillOwnedAsync(svc, id, ownerString, token).ConfigureAwait(false))
+                    {
+                        return new FailureWritten(false, now, startedAt, workflowId, reason, new InvalidOperationException("another node took the run over"));
                     }
 
                     await svc.History.UpdateExecutionStatusAsync(id, ExecutionState.Failed, now, reason).ConfigureAwait(false);

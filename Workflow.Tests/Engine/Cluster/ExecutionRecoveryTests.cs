@@ -65,6 +65,25 @@ public sealed class ExecutionRecoveryTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task ANodeThatLostTheRun_DoesNotOverwriteWhatTheNewOwnerWrote()
+    {
+        // A node that was frozen wakes up after its run was taken over, and its executor ends the run in its own way.
+        var n1 = await this.harness.AddNodeAsync("n1");
+        var id = (await this.harness.StartRunAsync(n1)).ExecutionId;
+        await ClusterHarness.Eventually(async () => (await this.harness.History.GetExecutionAsync(id))?.State == ExecutionState.Running, 30);
+        (await this.harness.Ownership.TryClaimAsync(id, n1.Owner, "other-host:1#1")).Should().BeTrue();
+        var actor = this.harness.Executors[id].Actor;
+
+        // The fake executor's own write fails, so whatever reaches history comes from the entity.
+        n1.History.FailUpdates = 1;
+        actor.Tell(new FakeExecutor.Fail("timed out while frozen"));
+
+        await ClusterHarness.Eventually(async () => (await this.harness.History.GetExecutionAsync(id))!.State == ExecutionState.Failed, 60, "recovery fails the new owner's run in the end");
+        (await this.harness.History.GetExecutionAsync(id))!.Error.Should().StartWith(RecoveryPlanner.ReasonPrefix, because: "the old node wrote nothing");
+        n1.History.StatusWrites.Should().NotContain(w => w.Error == "timed out while frozen");
+    }
+
+    [Fact]
     public async Task AnEntityStoppedWhileItsClaimIsUnderWay_HandsTheRunBack()
     {
         // The claim went through but nobody is left to hear it: the row would name a live node that doesn't run it.
