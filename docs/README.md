@@ -39,7 +39,7 @@ DotFlow lets you build **workflows** — directed graphs of **nodes** (each back
 
 ## Prerequisites
 
-- **.NET 8 SDK** (the whole solution targets `net8.0`).
+- **.NET 10 SDK** (the whole solution targets `net10.0`).
 - Optional, only for non-default persistence: **PostgreSQL**, a **NATS** server, or an **S3**-compatible
   store. The default configuration uses **in-memory SQLite** and needs nothing extra.
 

@@ -18,7 +18,7 @@ A DotFlow module is a .NET class library that implements `IWorkflowModule`. The 
 ## 1. Create Your Module Project
 
 ```bash
-dotnet new classlib -n MyCompany.DotFlow.MyModule -f net8.0
+dotnet new classlib -n MyCompany.DotFlow.MyModule -f net10.0
 cd MyCompany.DotFlow.MyModule
 dotnet add package GlutenFree.DotFlow.Modules  # (future NuGet package)
 ```
@@ -147,7 +147,7 @@ folder**.
 
 ```xml
 <PropertyGroup>
-  <TargetFramework>net8.0</TargetFramework>
+  <TargetFramework>net10.0</TargetFramework>
 
   <!-- REQUIRED for plugin scenarios: copies all dependency DLLs to output folder -->
   <!-- This ensures your deps are available next to your DLL when loaded at runtime -->
@@ -165,7 +165,7 @@ path. The `AssemblyDependencyResolver` then finds them automatically~ ✨
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <TargetFramework>net8.0</TargetFramework>
+    <TargetFramework>net10.0</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
 

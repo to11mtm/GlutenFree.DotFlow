@@ -1,6 +1,6 @@
 # GlutenFree.DotFlow — agent instructions
 
-.NET 8 Akka.NET workflow engine (API, Blazor UI, modules, scripting, persistence providers).
+.NET 10 Akka.NET workflow engine (API, Blazor UI, modules, scripting, persistence providers).
 
 ## Start of every session
 

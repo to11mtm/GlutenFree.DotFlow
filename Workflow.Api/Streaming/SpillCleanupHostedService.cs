@@ -121,7 +121,11 @@ public sealed class SpillCleanupHostedService : BackgroundService
     }
 
     /// <inheritdoc/>
-    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    /// <remarks>
+    /// Warns here, not in <see cref="ExecuteAsync"/>: since .NET 10 all of that runs in the
+    /// background, so a host that stops early would never say it.
+    /// </remarks>
+    public override Task StartAsync(CancellationToken cancellationToken)
     {
         if (this.history is null)
         {
@@ -135,6 +139,12 @@ public sealed class SpillCleanupHostedService : BackgroundService
                 this.options.AbandonedThreshold);
         }
 
+        return base.StartAsync(cancellationToken);
+    }
+
+    /// <inheritdoc/>
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
         // CopilotNote: sweep at startup as well as on the timer — a host that just came back from a
         // crash is exactly the host most likely to be holding abandoned scratch~ 🧹
         await this.SafeSweepAsync(stoppingToken).ConfigureAwait(false);

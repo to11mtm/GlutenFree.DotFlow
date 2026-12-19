@@ -19,7 +19,7 @@ using Workflow.Scripting.Roslyn.Security;
 /// <remarks>
 /// CopilotNote: (1) security-walk the user body standalone (<see cref="ForbiddenSyntaxWalker"/>) —
 /// unsafe/pointers/stackalloc are hard errors, (2) parse the caller's generated source, (3) compile
-/// against the deterministic .NET 8 BCL ref set (Basic.Reference.Assemblies) plus caller-supplied
+/// against the deterministic .NET 10 BCL ref set (Basic.Reference.Assemblies) plus caller-supplied
 /// references, (4) §9.2: find every sensitive API the user code BINDS to
 /// (<see cref="ScriptSecurityAnalyzer"/>) and refuse to emit unless a reviewer approved this exact
 /// code (<see cref="IScriptApprovalGate"/>, fail closed), (5) emit bytes or map diagnostics.
@@ -60,7 +60,7 @@ public sealed class RoslynScriptCompiler : IRoslynScriptCompiler
 
         // 3) Reference set: deterministic BCL + extras~ 📚
         var references = new List<MetadataReference>();
-        references.AddRange(Basic.Reference.Assemblies.Net80.References.All);
+        references.AddRange(Basic.Reference.Assemblies.Net100.References.All);
         if (request.ExtraReferences is not null)
         {
             references.AddRange(request.ExtraReferences);

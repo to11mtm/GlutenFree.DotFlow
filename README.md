@@ -1,6 +1,6 @@
 # GlutenFree.DotFlow 🌊
 
-A **workflow automation & orchestration engine** for .NET 8 — design workflows visually, run them on
+A **workflow automation & orchestration engine** for .NET 10 — design workflows visually, run them on
 a resilient actor-based engine, script the tricky bits in JavaScript / C# / Lua, and watch it all
 happen live.
 
@@ -20,7 +20,7 @@ happen live.
 
 ## Quick start
 
-Requires the **.NET 8 SDK**. The default config uses in-memory SQLite, so nothing else is needed.
+Requires the **.NET 10 SDK**. The default config uses in-memory SQLite, so nothing else is needed.
 
 ```bash
 dotnet build Workflow.sln

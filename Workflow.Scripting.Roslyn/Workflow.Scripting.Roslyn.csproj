@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
     <PropertyGroup>
-        <TargetFramework>net8.0</TargetFramework>
+        <TargetFramework>net10.0</TargetFramework>
         <ImplicitUsings>enable</ImplicitUsings>
         <Nullable>enable</Nullable>
         <!-- 🧬 SA0002: StyleCop (older Roslyn) vs. the newer Microsoft.CodeAnalysis runtime library —
@@ -19,7 +19,7 @@
         <!-- 🧠 Roslyn — publish-time C# compile pipeline (domain-agnostic scripting core)~ -->
         <PackageReference Include="Microsoft.CodeAnalysis.CSharp" />
         <!-- 📚 Portable reference assemblies — deterministic compiler reference set~ -->
-        <PackageReference Include="Basic.Reference.Assemblies" />
+        <PackageReference Include="Basic.Reference.Assemblies.Net100" />
         <PackageReference Include="Microsoft.Extensions.DependencyInjection" />
         <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" />
         <PackageReference Include="StyleCop.Analyzers">

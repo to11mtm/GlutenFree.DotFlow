@@ -124,6 +124,7 @@ public sealed class ActorWorkflowLauncher : IWorkflowLauncher
             response = await _supervisorRef.ActorRef
                 .Ask<IWorkflowMessage>(
                     new CreateWorkflowInstance(definition.Id, definition, inputMap),
+                    Timeout.InfiniteTimeSpan, // the linked token is the timeout (Akka 1.6 defaults to 5s)~
                     cancellationToken: linkedCts.Token)
                 .ConfigureAwait(false);
         }

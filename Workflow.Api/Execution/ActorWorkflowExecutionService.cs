@@ -77,6 +77,7 @@ public sealed class ActorWorkflowExecutionService : IWorkflowExecutionService
             var response = await this.supervisor.ActorRef
                 .Ask<IWorkflowMessage>(
                     new CreateWorkflowInstance(definition.Id, definition, inputMap, options),
+                    Timeout.InfiniteTimeSpan, // the linked token is the timeout (Akka 1.6 defaults to 5s)~
                     cancellationToken: linkedCts.Token)
                 .ConfigureAwait(false);
 
@@ -104,7 +105,7 @@ public sealed class ActorWorkflowExecutionService : IWorkflowExecutionService
             try
             {
                 var status = await this.supervisor.ActorRef
-                    .Ask<WorkflowStatusResponse>(new GetWorkflowStatus(executionId), cancellationToken: linkedCts.Token)
+                    .Ask<WorkflowStatusResponse>(new GetWorkflowStatus(executionId), Timeout.InfiniteTimeSpan, cancellationToken: linkedCts.Token)
                     .ConfigureAwait(false);
 
                 return FromLiveStatus(status);
