@@ -97,11 +97,13 @@ public sealed class ExecutionEntity : ReceiveActor, IWithUnboundedStash
     {
         this.Receive<PlaceExecution>(this.OnPlace);
         this.Receive<RecoverExecution>(this.OnRecover);
-        this.Receive<GetWorkflowStatus>(this.NotFound);
-        this.Receive<CancelExecution>(this.NotFound);
+        this.Receive<GetWorkflowStatus>(m => this.NotFound(m, passivate: true));
+        this.Receive<CancelExecution>(m => this.NotFound(m, passivate: true));
     }
 
-    private void NotFound(IWorkflowMessage message)
+    // Passivating is for an entity with nothing to do. One that is finishing has a FailRun or a row removal in
+    // flight, whose result it must still receive; whatever it finishes with passivates it.
+    private void NotFound(IWorkflowMessage message, bool passivate)
     {
         var id = message switch
         {
@@ -110,7 +112,10 @@ public sealed class ExecutionEntity : ReceiveActor, IWithUnboundedStash
             _ => this.executionId,
         };
         this.Sender.Tell(new Status.Failure(new InvalidOperationException($"Execution {id} not found")));
-        this.Passivate();
+        if (passivate)
+        {
+            this.Passivate();
+        }
     }
 
     private void Passivate() => Context.Parent.Tell(new Passivate(PoisonPill.Instance));
@@ -286,8 +291,8 @@ public sealed class ExecutionEntity : ReceiveActor, IWithUnboundedStash
     {
         this.Become(() =>
         {
-            this.Receive<GetWorkflowStatus>(this.NotFound);
-            this.Receive<CancelExecution>(this.NotFound);
+            this.Receive<GetWorkflowStatus>(m => this.NotFound(m, passivate: false));
+            this.Receive<CancelExecution>(m => this.NotFound(m, passivate: false));
             this.Receive<PlaceExecution>(m => this.Sender.Tell(new Status.Failure(new InvalidOperationException($"Execution {m.ExecutionId} already exists"))));
             this.Receive<FailureWritten>(this.OnFailureWritten);
             this.Receive<OwnershipChecked>(this.OnOwnershipChecked);

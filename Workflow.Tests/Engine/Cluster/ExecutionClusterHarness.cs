@@ -394,6 +394,14 @@ public sealed class GuardedHistory : IExecutionHistoryRepository
 
     public int FailUpdates { get; set; }
 
+    /// <summary>Gets or sets a gate every terminal-state write waits on (null = no waiting).</summary>
+    public TaskCompletionSource? UpdateGate { get; set; }
+
+    /// <summary>Gets how many writes reached the gate.</summary>
+    public int Gated => Volatile.Read(ref this.gated);
+
+    private int gated;
+
     private void Guard()
     {
         if (this.node.Killed)
@@ -408,9 +416,15 @@ public sealed class GuardedHistory : IExecutionHistoryRepository
         return this.inner.CreateExecutionAsync(record, ct);
     }
 
-    public Task UpdateExecutionStatusAsync(Guid executionId, ExecutionState state, DateTimeOffset? endTime = null, string? error = null, CancellationToken ct = default)
+    public async Task UpdateExecutionStatusAsync(Guid executionId, ExecutionState state, DateTimeOffset? endTime = null, string? error = null, CancellationToken ct = default)
     {
         this.Guard();
+        if (this.UpdateGate is { } gate)
+        {
+            Interlocked.Increment(ref this.gated);
+            await gate.Task.ConfigureAwait(false);
+        }
+
         if (this.FailUpdates > 0)
         {
             this.FailUpdates--;
@@ -418,7 +432,7 @@ public sealed class GuardedHistory : IExecutionHistoryRepository
         }
 
         this.StatusWrites.Enqueue((executionId, state, error));
-        return this.inner.UpdateExecutionStatusAsync(executionId, state, endTime, error, ct);
+        await this.inner.UpdateExecutionStatusAsync(executionId, state, endTime, error, ct).ConfigureAwait(false);
     }
 
     public Task<ExecutionRecord?> GetExecutionAsync(Guid executionId, CancellationToken ct = default)

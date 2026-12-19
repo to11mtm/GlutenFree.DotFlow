@@ -89,6 +89,36 @@ public sealed class ExecutionEntityLifecycleTests : IAsyncLifetime
         this.harness.Starts.Count(s => s.ExecutionId == id).Should().Be(1);
     }
 
+    [Fact]
+    public async Task StatusAndCancelQueries_WhileTheFailureIsBeingWritten_AnswerNotFound_WithoutEndingTheEntity()
+    {
+        var n1 = await this.harness.AddNodeAsync("n1");
+        n1.ExecutorOverride = start => Props.Create(() => new ThrowingExecutor(start, n1, this.harness));
+        var heard = this.Listen(n1);
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        n1.History.UpdateGate = gate;
+        var created = await this.harness.StartRunAsync(n1, ClusterHarness.Definition());
+        var id = created.ExecutionId;
+        await ClusterHarness.Eventually(() => n1.History.Gated > 0, 30, "the failure write is in flight");
+
+        for (var i = 0; i < 3; i++)
+        {
+            var status = await n1.Region.Ask<Status.Failure>(new GetWorkflowStatus(id), TimeSpan.FromSeconds(10));
+            status.Cause.Message.Should().Contain("not found");
+            var cancel = await n1.Region.Ask<Status.Failure>(new CancelExecution(id), TimeSpan.FromSeconds(10));
+            cancel.Cause.Message.Should().Contain("not found");
+        }
+
+        // A passivated entity would release the row and recovery (scanning every second) would start a second failure write.
+        await ClusterHarness.StaysFalse(() => n1.History.Gated > 1, TimeSpan.FromSeconds(3), "the failure is written once, by the entity that holds the run");
+        gate.SetResult();
+
+        await ClusterHarness.Eventually(() => heard.OfType<WorkflowFailed>().Any(f => f.ExecutionId == id), 30, "the entity survived to publish the failure");
+        await ClusterHarness.Eventually(async () => await this.harness.Ownership.GetAsync(id) is null, 30);
+        (await this.harness.History.GetExecutionAsync(id))!.State.Should().Be(ExecutionState.Failed);
+        n1.History.StatusWrites.Count(w => w.Id == id).Should().Be(1);
+    }
+
     private ConcurrentQueue<object> Listen(TestNode node)
     {
         var heard = new ConcurrentQueue<object>();
