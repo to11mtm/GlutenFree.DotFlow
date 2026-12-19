@@ -318,7 +318,10 @@ if (persistenceProvider is not null)
     // This keeps the DI registration order clean and avoids requiring providers to register themselves~
     if (persistenceProvider.Webhooks is not null)
     {
-        builder.Services.AddSingleton<IWebhookRegistrationRepository>(persistenceProvider.Webhooks);
+        // Signing secrets are stored encrypted, whichever provider it is~
+        builder.Services.AddSingleton<IWebhookRegistrationRepository>(sp => new SecretWebhookRegistrationRepository(
+            persistenceProvider.Webhooks,
+            sp.GetRequiredService<Microsoft.AspNetCore.DataProtection.IDataProtectionProvider>()));
     }
 
     // 📇 Phase 2.4.a.5 — When SQLite persistence is configured, override the in-memory

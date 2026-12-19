@@ -322,6 +322,8 @@ POST /api/webhooks
 | `github` | `X-Hub-Signature-256` | `sha256={hex}` | GitHub webhook format~ 🐙 |
 | `stripe` | `Stripe-Signature` | `t={unix},v1={hex}` | Includes replay-attack protection (5-min window)~ 💳 |
 
+The secret is stored encrypted and never returned: responses show `••••••`. An update that leaves `secretKey` out keeps the stored one. See [secrets](secrets.md#webhook-signing-secrets)~ 🔑
+
 Requests with invalid / missing signatures → `401 Unauthorized` (failure reason is logged internally, not echoed)~ 🛡️
 
 ### Triggered Workflow Inputs

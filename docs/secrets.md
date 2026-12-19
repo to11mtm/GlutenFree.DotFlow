@@ -4,6 +4,7 @@ DotFlow keeps a few kinds of secret:
 - **secret variables**: variables marked secret in a workflow, or stored as global / workflow
   variables;
 - **database connection strings**;
+- **webhook signing secrets**;
 - **spill files**, when spill encryption is on.
 
 This page covers how they're protected at rest. For how secret values are kept out of history,
@@ -102,7 +103,29 @@ Each stored variable has a **secret mode**:
 - Each variable's mode and its who/when trail are kept in the persistence store
   (`settings/secret-variables.json`). The variable tables themselves didn't change.
 
-### Later: secret providers
+---
+
+## Webhook signing secrets
+
+The secret that checks a webhook's signature (`secretKey`) is encrypted with the keys above
+(`dp:v1:` + ciphertext) before it reaches the database, in SQLite and Postgres alike.
+
+- **Write-only:** `/api/webhooks` responses show `••••••` in place of a secret. To change one, send a
+  new `secretKey` with `PUT /api/webhooks/{webhookId}`. Leaving it out, or sending the mask back,
+  keeps the stored one. A new secret can't be the mask itself or start with `dp:v1:`.
+- **Secrets stored before they were encrypted** (plain text) keep working. Each is encrypted the next
+  time its webhook is updated; a `PUT` with only the `webhookId` in the body is enough. Until then it
+  stays readable in the database, and older backups keep it: replace the secret if that matters.
+- **A secret that can't be decrypted** (lost or different keys) makes every request to a webhook with a
+  signature scheme fail with `401`, and the server logs an error naming the webhook. The stored value is
+  kept, so it works again if the keys come back; otherwise set a new secret. A webhook with a signature
+  scheme and no secret fails the same way.
+- **Upgrading a cluster:** a server still on the older version can't read encrypted secrets, and answers
+  `401` for those webhooks. Finish upgrading every server before you add or change signed webhooks.
+
+---
+
+## Later: secret providers
 
 A pluggable source for secret values (environment variables, a key vault, …) is planned: a stored
 variable would hold a reference such as `env:NAME`, resolved when a run starts. Until then, secrets
