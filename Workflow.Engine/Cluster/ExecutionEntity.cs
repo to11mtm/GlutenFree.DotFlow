@@ -76,9 +76,26 @@ public sealed class ExecutionEntity : ReceiveActor, IWithUnboundedStash
         if (this.ownsRow)
         {
             _ = ReleaseAsync(this.services, this.executionId, this.owner);
+            if (!this.terminal)
+            {
+                this.PublishLeft();
+            }
         }
 
         base.PostStop();
+    }
+
+    // The run is no longer executing here and no terminal event says so: let this node's gauge know.
+    private void PublishLeft()
+    {
+        try
+        {
+            Context.System.EventStream.Publish(new ExecutionLeftNode(this.executionId));
+        }
+        catch (Exception)
+        {
+            // The system is going down: nothing is counting any more.
+        }
     }
 
     private static async Task ReleaseAsync(ExecutionPlacementServices services, Guid id, string owner)
@@ -372,6 +389,7 @@ public sealed class ExecutionEntity : ReceiveActor, IWithUnboundedStash
             // Ownership is gone (or we are stopping): the new owner decides. Write nothing.
             this.log.Warning("Execution {0} stopped without a result and this node no longer owns it; leaving it", this.executionId);
             this.ownsRow = false;
+            this.PublishLeft();
             this.Passivate();
             return;
         }

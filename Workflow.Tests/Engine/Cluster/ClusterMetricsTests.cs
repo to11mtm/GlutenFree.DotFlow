@@ -68,6 +68,41 @@ public sealed class ClusterMetricsTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task ARunThatLeavesTheNodeWithoutAnEnd_DropsOutOfTheGauge_WithoutCountingAnOutcome()
+    {
+        var node = await this.StartNodeAsync(clustered: true);
+        var (left, other) = (Guid.NewGuid(), Guid.NewGuid());
+        foreach (var id in new[] { left, other })
+        {
+            node.System.EventStream.Publish(new ExecutionStateChanged(id, ExecutionState.Pending, ExecutionState.Running, DateTimeOffset.UtcNow));
+        }
+
+        await Wait.UntilAsync(() => node.Metrics.Snapshot().Active == 2, "both runs to count");
+
+        node.System.EventStream.Publish(new ExecutionLeftNode(left));
+        await Wait.UntilAsync(() => node.Metrics.Snapshot().Active == 1, "the released run to leave the gauge");
+
+        node.Metrics.Snapshot().Should().Be(new WorkflowMetricsSnapshot(2, 0, 0, 0, 1), because: "no completed, failed or cancelled outcome is counted");
+    }
+
+    [Fact]
+    public async Task ALeaveForARunThisNodeNeverCounted_ChangesNothing()
+    {
+        var node = await this.StartNodeAsync(clustered: true);
+        var running = Guid.NewGuid();
+        node.System.EventStream.Publish(new ExecutionStateChanged(running, ExecutionState.Pending, ExecutionState.Running, DateTimeOffset.UtcNow));
+        await Wait.UntilAsync(() => node.Metrics.Snapshot().Active == 1, "the run to count");
+
+        node.System.EventStream.Publish(new ExecutionLeftNode(Guid.NewGuid()));
+        node.System.EventStream.Publish(new ExecutionLeftNode(Guid.NewGuid()));
+        var second = Guid.NewGuid();
+        node.System.EventStream.Publish(new ExecutionStateChanged(second, ExecutionState.Pending, ExecutionState.Running, DateTimeOffset.UtcNow));
+        await Wait.UntilAsync(() => node.Metrics.Snapshot().Started == 2, "the second run to count");
+
+        node.Metrics.Snapshot().Active.Should().Be(2, because: "a stranger's departure must not take another run's place in the gauge");
+    }
+
+    [Fact]
     public async Task ARunThatFailsBeforeItStarts_NeverLeavesTheGaugeRaised_AndNeverTakesAnotherRunsPlace()
     {
         var node = await this.StartNodeAsync(clustered: true);

@@ -71,6 +71,32 @@ public sealed class ExecutionEntityLifecycleTests : IAsyncLifetime
         var row = (await this.harness.Ownership.GetAsync(id))!;
         row.Owner.Should().NotBe(this.harness.Executors[id].Node.Owner);
         (await this.harness.History.GetExecutionAsync(id))!.State.Should().Be(ExecutionState.Running);
+        heard.OfType<ExecutionLeftNode>().Should().ContainSingle(l => l.ExecutionId == id, because: "this node's gauge drops the run it lost");
+    }
+
+    [Fact]
+    public async Task ARunThatLeavesTheNodeUnfinished_IsAnnouncedLocally_AndARunThatEndsIsNot()
+    {
+        var slow = new ExecutionPlacementOptions { ScanInterval = TimeSpan.FromHours(1), DownRemovalMargin = TimeSpan.FromHours(1) };
+        var n1 = await this.harness.AddNodeAsync("n1", placement: slow);
+        var heard = this.Listen(n1);
+        var ended = (await this.harness.StartRunAsync(n1)).ExecutionId;
+        var released = (await this.harness.StartRunAsync(n1)).ExecutionId;
+        foreach (var id in new[] { ended, released })
+        {
+            await ClusterHarness.Eventually(() => this.harness.Executors.ContainsKey(id));
+            await ClusterHarness.Eventually(async () => (await this.harness.History.GetExecutionAsync(id)) is not null);
+        }
+
+        this.harness.Executors[ended].Actor.Tell(new FakeExecutor.Complete());
+        await ClusterHarness.Eventually(async () => await this.harness.Ownership.GetAsync(ended) is null, 30);
+        var entity = await n1.System.ActorSelection($"/system/sharding/{ExecutionShards.TypeName}/{ExecutionShards.ShardId(released)}/{ExecutionShards.EntityId(released)}")
+            .ResolveOne(TimeSpan.FromSeconds(10));
+        n1.System.Stop(entity);
+
+        await ClusterHarness.Eventually(() => heard.OfType<ExecutionLeftNode>().Any(l => l.ExecutionId == released), 30);
+        await Task.Delay(500);
+        heard.OfType<ExecutionLeftNode>().Should().NotContain(l => l.ExecutionId == ended, because: "its terminal event already said so");
     }
 
     [Fact]
@@ -217,6 +243,7 @@ public sealed class ExecutionEntityLifecycleTests : IAsyncLifetime
         var collector = node.System.ActorOf(Props.Create(() => new Collector(heard)));
         node.System.EventStream.Subscribe(collector, typeof(WorkflowFailed));
         node.System.EventStream.Subscribe(collector, typeof(ExecutionStateChanged));
+        node.System.EventStream.Subscribe(collector, typeof(ExecutionLeftNode));
         return heard;
     }
 
