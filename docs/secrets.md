@@ -41,8 +41,9 @@ Choose with `DataProtection:KeyStorage`:
   default folder on that machine. Connection strings encrypted before the switch stay readable.
 - **Back up the key ring** (the blob, or the folder) along with the database. A database backup
   without its keys can't decrypt its secrets.
-- Keys are created about every 90 days. If two servers create one at the same instant, one can be
-  lost; that window is small and it's rare.
+- The first key is created under a lock, so servers may start together. New keys follow about every
+  90 days. If two servers create one of those at the same instant, one can be lost; that window is
+  small and it's rare.
 
 ---
 

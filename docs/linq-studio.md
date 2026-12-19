@@ -115,7 +115,8 @@ Saving `POST`s to `/api/database/connections/`, selects the new connection, and 
 
 ### Where connections are stored 💾
 
-By default the registry is in-process (config-seeded, lost on restart). Set
+With the Postgres or SQLite persistence provider, connections are stored in that database, and the
+setting below is ignored. Otherwise the registry is in-process (config-seeded, lost on restart). Set
 `Workflow:Database:ConnectionStore:Enabled` to persist them to a small purpose-built SQLite
 file instead — connections you define in the studio then survive restarts:
 

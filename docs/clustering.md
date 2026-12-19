@@ -14,6 +14,7 @@ Clustering is **off by default**. With it off, DotFlow behaves as a single node.
 | **Runs spread over nodes** | A new run starts on one of the worker nodes, whichever node received the request. |
 | **Any node answers** | Status, cancel and live events work on every node, wherever the run executes. |
 | **A dead node is cleaned up** | Its unfinished runs are marked **Failed** with a reason, or continue on another node if the workflow opts in. |
+| **Webhooks and database connections are shared** | With Postgres, one added, changed or deleted on any node applies on all of them at once. |
 | **Locks and migrations are shared** | Nodes can start at the same time on an empty database. |
 
 ---
@@ -61,6 +62,11 @@ Clustering is **off by default**. With it off, DotFlow behaves as a single node.
 | `MinimumMembers` | How many nodes must be present before the cluster takes work. |
 | `DrainTimeoutSeconds` | How long a stopping node waits for its runs. Default 30. |
 | `Roles` | `worker` executes runs, `api` serves requests. Leave it empty for both. |
+
+**Database connections:** with Postgres, connections added in the UI are stored in the shared database, encrypted.
+`Workflow:Database:ConnectionStore` (a file on one node) is then ignored, with a warning at startup. Connections
+in the configuration (`Workflow:Database:Connections`) are copied to the shared database whenever a node starts, and replace
+a stored connection with the same name, so keep them the same on every node.
 
 As environment variables: `Cluster__Enabled=true`, `Cluster__SeedNodes__0=...`.
 
@@ -122,10 +128,8 @@ For a rolling update, stop one node at a time and wait until it is back and read
 
 ## Limits
 
-- **Webhooks:** with Postgres, webhook registrations live in the memory of the node that created them. Register them on
-  every node until that changes.
-- **Database connections:** with Postgres, connections added in the UI also stay on the node where they were added, so a run on
-  another node can't find them. Define them in the configuration (`Workflow:Database`) of every node instead.
+- **Imported table definitions** (the table list in Linq Studio) stay on the node where they were imported. Import
+  them again if the list is empty after a request reached another node. Saved workflows aren't affected.
 - **A frozen node that wakes up** (a paused virtual machine, for example) may start another step of its runs in the seconds before it
   notices that it was removed. It can't change the recorded result or variables of a run that another node took over.
 - **Metrics are per node.** Add the nodes up in your monitoring system.

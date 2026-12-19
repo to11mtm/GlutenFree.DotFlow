@@ -15,6 +15,10 @@ namespace Workflow.Modules.Database.Configuration;
 /// the seam a host uses to supply real at-rest encryption (the API registers a Data-Protection
 /// backed protector; the library default is pass-through)~ 🔐.
 /// </para>
+/// <para>
+/// The API ignores this store when the persistence provider keeps connections itself (Postgres, SQLite):
+/// the file exists on one node only, while a run can execute on any node of a cluster.
+/// </para>
 /// </remarks>
 public sealed class ConnectionStoreOptions
 {

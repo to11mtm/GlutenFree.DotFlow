@@ -308,10 +308,10 @@ instead.
 | Backend | Workflows | Execution history | Variables | Blobs | Webhooks | DB connections | Notes |
 | --- | :-: | :-: | :-: | :-: | :-: | :-: | --- |
 | SQLite | ● | ● | ● | ● | ● | ● | Default. `appsettings.json` uses `:memory:`. Connection strings are encrypted with Data Protection. |
-| PostgreSQL | ● | ● | ● | ● | | | FluentMigrator schema, linq2db entities. |
+| PostgreSQL | ● | ● | ● | ● | ● | ● | FluentMigrator schema, linq2db entities. Connection strings are encrypted with Data Protection. |
 | NATS | ● | ● | ● | ● | | | JetStream KV for documents, Object Store for blobs. |
 | S3 | | | | ● | | | Integration-tested against MinIO. Not in `Workflow.sln`, and the API can't select it yet. |
-| Composite | per store | per store | per store | per store | first provider that has it | | Sample config: Postgres for workflows and history, NATS for variables. |
+| Composite | per store | per store | per store | per store | first provider that has it | the PostgreSQL part, if any | Sample config: Postgres for workflows and history, NATS for variables. |
 
 The blob store does a lot of quiet work. It holds:
 

@@ -133,7 +133,9 @@ Named connections come from two places:
 
 ### Credentials at rest 🔒
 
-Runtime-created connections (API/UI) are **in-process only** unless the connection store is enabled — turn it on so they survive restarts:
+With the **Postgres** or **SQLite** persistence provider, runtime-created connections (API/UI) are stored in that database. With Postgres every node of a cluster shares them, and a connection declared in `Workflow:Database:Connections` replaces the stored one at each start. The connection store below is ignored in both cases.
+
+With any other provider, or none, they are **in-process only** unless the connection store is enabled — turn it on so they survive restarts:
 
 ```jsonc
 "Workflow": {
