@@ -6,15 +6,18 @@ namespace Workflow.Tests.Integration.Persistence;
 
 using System.Net;
 using System.Net.Http.Json;
+using System.Security.Cryptography;
 using System.Text;
 using FluentAssertions;
 using LanguageExt;
 using LanguageExt.UnsafeValueAccess;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 using Testcontainers.PostgreSql;
 using Workflow.Api.Database;
+using Workflow.Api.Webhooks;
 using Workflow.Core.Models;
 using Workflow.Modules.Database.Abstractions;
 using Workflow.Persistence.Abstractions;
@@ -152,6 +155,43 @@ public sealed class PostgresSharedRegistrationTests : IClassFixture<PostgresShar
     [Theory]
     [InlineData("postgres")]
     [InlineData("composite")]
+    public async Task Webhook_secrets_are_stored_encrypted_and_every_node_can_validate_with_them(string provider)
+    {
+        using var hostA = Host(provider);
+        using var hostB = Host(provider);
+        using var a = WithoutRuns(hostA).CreateClient();
+        using var b = WithoutRuns(hostB).CreateClient();
+        var id = NewId("secret-hook");
+
+        (await a.PostAsJsonAsync("/api/webhooks", new
+        {
+            webhookId = id, workflowDefinitionId = Guid.NewGuid(), secretKey = "hunter2", signatureScheme = "hmac-sha256",
+        })).StatusCode.Should().Be(HttpStatusCode.Created);
+
+        (await StoredWebhookSecretAsync(id)).Should().StartWith("dp:v1:").And.NotContain("hunter2");
+        (await TriggerAsync(b, id, "hunter2")).Should().Be(HttpStatusCode.Accepted, "both nodes use the same keys");
+        (await b.GetStringAsync($"/api/webhooks/{id}")).Should().NotContain("hunter2").And.NotContain("dp:v1:");
+        (await b.GetStringAsync("/api/webhooks")).Should().NotContain("hunter2").And.NotContain("dp:v1:");
+
+        // A row from before secrets were encrypted.
+        var stored = (await Webhooks().GetAsync(id))!;
+        await Webhooks().UpdateAsync(stored with { SecretKey = Option<string>.Some("old-plain") });
+        (await StoredWebhookSecretAsync(id)).Should().Be("old-plain");
+        (await TriggerAsync(b, id, "old-plain")).Should().Be(HttpStatusCode.Accepted);
+        (await a.PutAsJsonAsync($"/api/webhooks/{id}", new { webhookId = id, enabled = true })).EnsureSuccessStatusCode();
+        (await StoredWebhookSecretAsync(id)).Should().StartWith("dp:v1:").And.NotContain("old-plain");
+        (await TriggerAsync(b, id, "old-plain")).Should().Be(HttpStatusCode.Accepted);
+
+        await Webhooks().UpdateAsync(stored with { SecretKey = Option<string>.Some("dp:v1:unreadable") });
+        foreach (var key in new[] { "old-plain", string.Empty, "dp:v1:unreadable" })
+        {
+            (await TriggerAsync(b, id, key)).Should().Be(HttpStatusCode.Unauthorized);
+        }
+    }
+
+    [Theory]
+    [InlineData("postgres")]
+    [InlineData("composite")]
     public async Task Two_api_hosts_share_connections_even_when_the_per_node_file_store_is_enabled(string provider)
     {
         using var folder = new TempFolder();
@@ -262,11 +302,27 @@ public sealed class PostgresSharedRegistrationTests : IClassFixture<PostgresShar
     private IDbConnectionRegistry Connections()
         => new PostgresPersistenceProvider(_database.ConnectionString).CreateDbConnectionRegistry(new TestProtector("enc:"));
 
-    private async Task<string> StoredConnectionStringAsync(string id)
+    private static WebApplicationFactory<Program> WithoutRuns(ApiHost host)
+        => host.WithWebHostBuilder(b => b.ConfigureServices(s => s.AddSingleton<IWorkflowLauncher, NoRuns>()));
+
+    private static async Task<HttpStatusCode> TriggerAsync(HttpClient client, string id, string key)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"/webhooks/{id}") { Content = new StringContent("{}") };
+        request.Headers.Add("X-Signature", Convert.ToHexString(HMACSHA256.HashData(Encoding.UTF8.GetBytes(key), "{}"u8)).ToLowerInvariant());
+        return (await client.SendAsync(request)).StatusCode;
+    }
+
+    private Task<string> StoredWebhookSecretAsync(string id)
+        => StoredAsync("SELECT secret_key FROM webhook_registrations WHERE webhook_id = @id", id);
+
+    private Task<string> StoredConnectionStringAsync(string id)
+        => StoredAsync("SELECT connection_string_encrypted FROM db_connections WHERE connection_id = @id", id);
+
+    private async Task<string> StoredAsync(string sql, string id)
     {
         await using var conn = new NpgsqlConnection(_database.ConnectionString);
         await conn.OpenAsync();
-        await using var cmd = new NpgsqlCommand("SELECT connection_string_encrypted FROM db_connections WHERE connection_id = @id", conn);
+        await using var cmd = new NpgsqlCommand(sql, conn);
         cmd.Parameters.AddWithValue("id", id);
         return (string)(await cmd.ExecuteScalarAsync())!;
     }
@@ -313,6 +369,12 @@ public sealed class PostgresSharedRegistrationTests : IClassFixture<PostgresShar
                 builder.UseSetting(key, value);
             }
         }
+    }
+
+    private sealed class NoRuns : IWorkflowLauncher
+    {
+        public Task<Guid> LaunchAsync(WebhookRegistration registration, IReadOnlyDictionary<string, object?> inputs, CancellationToken ct = default)
+            => Task.FromResult(Guid.NewGuid());
     }
 
     /// <summary>Reversible stand-in for Data Protection; refuses text written with another prefix.</summary>

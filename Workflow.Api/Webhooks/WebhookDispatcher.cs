@@ -122,6 +122,19 @@ public sealed class WebhookDispatcher
             var scheme = registration.SignatureScheme.IfNone(string.Empty);
             var secret = registration.SecretKey.IfNone(string.Empty);
 
+            // Without a usable secret nothing can be validated. Never fall through to the validators: anyone can
+            // sign with an empty key~
+            if (string.IsNullOrEmpty(secret) || SecretWebhookRegistrationRepository.IsEncrypted(secret))
+            {
+                _logger.LogError(
+                    " The signing secret of webhook '{WebhookId}' is {Problem} — rejecting the request. Set the secret again to fix it~",
+                    webhookId, string.IsNullOrEmpty(secret) ? "missing" : "stored encrypted and can't be decrypted with this server's keys");
+                context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+                await context.Response.WriteAsJsonAsync(
+                    new { error = "Webhook signature validation failed." }, ct).ConfigureAwait(false);
+                return;
+            }
+
             var validator = WebhookSignatureValidatorRegistry.Resolve(scheme);
             if (validator is null)
             {
