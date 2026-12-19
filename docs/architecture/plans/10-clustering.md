@@ -21,7 +21,9 @@ Every clustered run has one row in `execution_ownership` (`IExecutionOwnershipSt
 
 ## Checkpoint and resume
 
-For a resumable run, **no node starts until a checkpoint containing everything that led to it is durable**. So after a crash, a completed node never runs again, and only nodes that were started but not recorded complete can repeat.
+For a resumable run, **no node starts until a checkpoint containing everything that led to it is durable**. A checkpoint is also taken whenever something settles, even if nothing can start yet (a branch waiting at a join). So after a crash only nodes that aren't recorded complete can repeat: those that were running, and one that finished in the moment before its checkpoint was saved.
+
+Accepted limits: a retry's remaining backoff is skipped (its attempt count is kept), the `MaxConsecutiveErrors` streak starts again, and a paused run resumes running (the API has no pause).
 
 The checkpoint holds: format version, definition, inputs, start options, start time, variables, completed/failed/skipped nodes, node outputs, inactive edges, activated nodes, retry attempts, and the nodes cleared to start.
 
