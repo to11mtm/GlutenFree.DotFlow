@@ -5,11 +5,14 @@
 namespace Workflow.Api.Observability;
 
 using System;
+using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using Akka.Actor;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Workflow.Core.Models;
+using Workflow.Engine.Cluster;
 using Workflow.Engine.Messages;
 
 /// <summary>
@@ -24,30 +27,45 @@ using Workflow.Engine.Messages;
 /// launcher), because that's known synchronously. Each submitted run publishes exactly one terminal
 /// event: <see cref="WorkflowCompleted"/>, or <see cref="WorkflowFailed"/> — a user cancel arrives as
 /// <see cref="WorkflowFailed"/> with an <see cref="OperationCanceledException"/>. Paused runs stay active.
+/// <para>
+/// Phase 4.4 — with clustering on, a run may execute on another node than the one that took the
+/// request, so submission records nothing and this recorder counts a run as started when the node it
+/// executes on sees it start running, and finished on its terminal event. A run that ends without
+/// ever starting (it failed before running) is counted as started and finished at once, so it never
+/// leaves the gauge raised. Every node therefore counts the runs executing on it.
+/// </para>
 /// </remarks>
 public sealed class ExecutionMetricsRecorder : IHostedService
 {
     private readonly IServiceProvider services;
     private readonly IWorkflowMetrics metrics;
+    private readonly bool clustered;
     private ActorSystem? system;
     private IActorRef? listener;
 
     /// <summary>Initializes a new instance of the <see cref="ExecutionMetricsRecorder"/> class.</summary>
     /// <param name="services">The root service provider (the actor system is resolved at start).</param>
     /// <param name="metrics">The metrics to record into.</param>
-    public ExecutionMetricsRecorder(IServiceProvider services, IWorkflowMetrics metrics)
+    /// <param name="cluster">The cluster options; with clustering enabled runs are counted where they execute.</param>
+    public ExecutionMetricsRecorder(IServiceProvider services, IWorkflowMetrics metrics, ClusterOptions? cluster = null)
     {
         this.services = services;
         this.metrics = metrics;
+        this.clustered = cluster is { Enabled: true };
     }
 
     /// <inheritdoc/>
     public Task StartAsync(CancellationToken cancellationToken)
     {
         this.system = this.services.GetRequiredService<ActorSystem>();
-        this.listener = this.system.ActorOf(Props.Create(() => new TerminalListener(this.metrics)), "execution-metrics-recorder");
+        this.listener = this.system.ActorOf(Props.Create(() => new TerminalListener(this.metrics, this.clustered)), "execution-metrics-recorder");
         this.system.EventStream.Subscribe(this.listener, typeof(WorkflowCompleted));
         this.system.EventStream.Subscribe(this.listener, typeof(WorkflowFailed));
+        if (this.clustered)
+        {
+            this.system.EventStream.Subscribe(this.listener, typeof(ExecutionStateChanged));
+        }
+
         return Task.CompletedTask;
     }
 
@@ -70,11 +88,28 @@ public sealed class ExecutionMetricsRecorder : IHostedService
     /// <summary>Maps terminal events to metric outcomes (counters are thread-safe).</summary>
     private sealed class TerminalListener : ReceiveActor
     {
-        public TerminalListener(IWorkflowMetrics metrics)
+        private readonly IWorkflowMetrics metrics;
+        private readonly HashSet<Guid> running = new();
+
+        public TerminalListener(IWorkflowMetrics metrics, bool clustered)
         {
-            this.Receive<WorkflowCompleted>(_ => metrics.RecordCompleted());
+            this.metrics = metrics;
+            this.Receive<WorkflowCompleted>(m =>
+            {
+                if (clustered)
+                {
+                    this.Finish(m.ExecutionId);
+                }
+
+                metrics.RecordCompleted();
+            });
             this.Receive<WorkflowFailed>(m =>
             {
+                if (clustered)
+                {
+                    this.Finish(m.ExecutionId);
+                }
+
                 if (m.Error is OperationCanceledException)
                 {
                     metrics.RecordCancelled();
@@ -84,6 +119,27 @@ public sealed class ExecutionMetricsRecorder : IHostedService
                     metrics.RecordFailed();
                 }
             });
+
+            if (clustered)
+            {
+                this.Receive<ExecutionStateChanged>(m =>
+                {
+                    if (m.OldState == ExecutionState.Pending && m.NewState == ExecutionState.Running && this.running.Add(m.ExecutionId))
+                    {
+                        metrics.RecordStarted();
+                    }
+                });
+            }
+        }
+
+        // A terminal event for a run this node never saw start still needs its started count first,
+        // or the decrement would take another run's place in the gauge~
+        private void Finish(Guid executionId)
+        {
+            if (!this.running.Remove(executionId))
+            {
+                this.metrics.RecordStarted();
+            }
         }
     }
 }
