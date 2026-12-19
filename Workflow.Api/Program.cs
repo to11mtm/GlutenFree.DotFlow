@@ -31,6 +31,7 @@ using Workflow.Persistence.Abstractions;
 using Workflow.Persistence.Composite;
 using Workflow.Persistence.Nats;
 using Workflow.Persistence.Postgres;
+using Workflow.Persistence.Postgres.Repositories;
 using Workflow.Persistence.Sqlite;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -329,6 +330,17 @@ if (persistenceProvider is not null)
         builder.Services.AddSingleton<IDbConnectionRegistry>(sp =>
             sqliteProvider.CreateDbConnectionRegistry(sp.GetRequiredService<IConnectionStringProtector>()));
     }
+
+    // Phase 4.4 — with Postgres the connections live in the shared database, also when Postgres is only a part
+    // of a composite provider. This wins over Workflow:Database:ConnectionStore: that file exists on one node
+    // only, and a run can execute on any of them.
+    var postgresProvider = persistenceProvider as PostgresPersistenceProvider
+        ?? (persistenceProvider as CompositePersistenceProvider)?.SubProviders.OfType<PostgresPersistenceProvider>().FirstOrDefault();
+    if (postgresProvider is not null)
+    {
+        builder.Services.AddSingleton<IDbConnectionRegistry>(sp =>
+            postgresProvider.CreateDbConnectionRegistry(sp.GetRequiredService<IConnectionStringProtector>()));
+    }
 }
 
 // 🗃️ Phase 2.4.b.5 — Fallback blob store for the compiled-assembly cache when no persistence
@@ -478,9 +490,12 @@ if (persistenceProvider is not null)
     await persistenceProvider.InitializeAsync().ConfigureAwait(false);
 }
 
+// Before anything is encrypted: seeding the connections below would otherwise create the first key on several
+// nodes at once~
+await Workflow.Api.Security.DataProtectionKeys.EnsureKeysAsync(app.Services).ConfigureAwait(false);
+
 // 📇 Phase 2.4.a.5 — Seed config-declared connections into the active registry (so the
-// SQLite-persisted registry still honours appsettings Workflow:Database:Connections). Idempotent:
-// only inserts ids that aren't already present~
+// persisted registries still honour appsettings Workflow:Database:Connections). Idempotent~
 await SeedConfiguredConnectionsAsync(app.Services).ConfigureAwait(false);
 
 // 🔁 Phase 2.8 — Rehydrate previously-installed module packages + apply persisted enabled state~
@@ -535,22 +550,30 @@ static IPersistenceProvider? BuildPersistenceProvider(IConfiguration configurati
 
 // 📇 Phase 2.4.a.5 — Seeds appsettings-declared connections into the active IDbConnectionRegistry.
 // No-op for the in-memory registry (it hydrates from config at construction); meaningful for the
-// SQLite-persisted registry which starts empty. Idempotent — only inserts absent ids~
+// persisted registries, which start empty. SQLite only gets absent ids. In the shared Postgres store the
+// configuration wins, so that a password changed there takes effect at the next start~
 static async Task SeedConfiguredConnectionsAsync(IServiceProvider services)
 {
-    var options = services.GetRequiredService<IOptions<DatabaseConnectionsOptions>>().Value;
-    if (options.Connections.Count == 0)
+    var registry = services.GetRequiredService<IDbConnectionRegistry>();
+    var configurationWins = registry is PostgresDbConnectionRegistry;
+
+    var fileStore = services.GetRequiredService<IOptions<ConnectionStoreOptions>>().Value;
+    if (configurationWins && fileStore.Enabled)
     {
-        return;
+        services.GetRequiredService<ILoggerFactory>().CreateLogger("Workflow.Api.Database").LogWarning(
+            "{Setting}:Enabled is ignored: database connections are stored in the shared Postgres database. Connections in {Path} are not used",
+            ConnectionStoreOptions.SectionName,
+            fileStore.Path);
     }
 
-    var registry = services.GetRequiredService<IDbConnectionRegistry>();
+    var options = services.GetRequiredService<IOptions<DatabaseConnectionsOptions>>().Value;
     foreach (var (key, descriptor) in options.Connections)
     {
+        var configured = descriptor with { Id = key };
         var existing = await registry.GetAsync(key).ConfigureAwait(false);
-        if (existing.IsNone)
+        if (existing.IsNone || (configurationWins && existing != configured))
         {
-            await registry.UpsertAsync(descriptor with { Id = key }).ConfigureAwait(false);
+            await registry.UpsertAsync(configured).ConfigureAwait(false);
         }
     }
 }

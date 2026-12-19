@@ -55,6 +55,9 @@ public sealed class CompositePersistenceProvider : IPersistenceProvider
         }
     }
 
+    /// <summary>Gets the distinct sub-providers, in the order workflows, execution history, variables, blobs.</summary>
+    public IReadOnlyCollection<IPersistenceProvider> SubProviders => _uniqueProviders;
+
     /// <inheritdoc />
     public string ProviderName => "composite";
 
@@ -74,11 +77,7 @@ public sealed class CompositePersistenceProvider : IPersistenceProvider
     public IBlobStore? Blobs => _blobsProvider?.Blobs;
 
     /// <inheritdoc />
-    /// <remarks>
-    /// CopilotNote: Composite provider returns <c>null</c> for Webhooks — the webhook repo is
-    /// resolved from the first sub-provider that supports it (future enhancement).
-    /// For now, webhooks are registered via the API-layer DI fallback to InMemory~
-    /// </remarks>
+    /// <remarks>The first sub-provider that stores webhooks, or <c>null</c> when none does.</remarks>
     public IWebhookRegistrationRepository? Webhooks =>
         _uniqueProviders.Select(p => p.Webhooks).FirstOrDefault(w => w is not null);
 

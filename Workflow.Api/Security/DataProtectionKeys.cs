@@ -10,6 +10,7 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Xml.Linq;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.DataProtection.KeyManagement;
@@ -114,6 +115,30 @@ public static class DataProtectionKeys
         }
 
         return services;
+    }
+
+    /// <summary>
+    /// Loads the key ring, creating the first key if there is none, while holding the store's lock. Nodes
+    /// that start together would otherwise each create a key and overwrite the other's.
+    /// </summary>
+    /// <param name="services">The application's services; the persistence provider must be initialized.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns>A task that completes when the keys are loaded.</returns>
+    public static async Task EnsureKeysAsync(IServiceProvider services, CancellationToken ct = default)
+    {
+        var locks = services.GetRequiredService<IDistributedLock>();
+        ILockLease? lease;
+
+        // A node that died holding the lease frees it when the lease expires.
+        while ((lease = await locks.TryAcquireAsync("dataprotection-keys", TimeSpan.FromSeconds(30), ct).ConfigureAwait(false)) is null)
+        {
+            await Task.Delay(TimeSpan.FromMilliseconds(100), ct).ConfigureAwait(false);
+        }
+
+        await using (lease.ConfigureAwait(false))
+        {
+            services.GetRequiredService<IDataProtectionProvider>().CreateProtector("Workflow.Api.KeyWarmup").Protect("x");
+        }
     }
 
     /// <summary>ASP.NET's default key folder on this machine (imported once into the store), or null.</summary>

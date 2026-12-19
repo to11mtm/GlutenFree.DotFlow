@@ -8,6 +8,8 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Workflow.Persistence\Workflow.Persistence.csproj" />
+    <!-- IDbConnectionRegistry, implemented by PostgresDbConnectionRegistry -->
+    <ProjectReference Include="..\Workflow.Modules.Database\Workflow.Modules.Database.csproj" />
   </ItemGroup>
 
   <ItemGroup>
