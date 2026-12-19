@@ -5,6 +5,8 @@
 namespace Workflow.Tests.Integration.Persistence;
 
 using System;
+using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using DotNet.Testcontainers.Builders;
@@ -17,11 +19,11 @@ using Workflow.Persistence.Postgres;
 using Xunit;
 
 /// <summary>
-/// ?? Phase 2.1.2 — Integration tests for the PostgreSQL persistence provider~ ???
+/// ?? Phase 2.1.2 ï¿½ Integration tests for the PostgreSQL persistence provider~ ???
 /// </summary>
 /// <remarks>
 /// CopilotNote: Requires Docker. Each test class spins up one postgres:15-alpine container
-/// via Testcontainers — shared across all tests in the class for speed.
+/// via Testcontainers ï¿½ shared across all tests in the class for speed.
 /// Tests are marked [Trait("Category", "Integration")] so they can be skipped in CI without Docker~ ??
 /// </remarks>
 [Trait("Category", "Integration")]
@@ -76,6 +78,90 @@ public sealed class PostgresProviderTests : IAsyncLifetime
         result.IsHealthy.Should().BeFalse("bad connection should be unhealthy~ ??");
         result.ErrorMessage.Should().NotBeNullOrEmpty();
         await bad.DisposeAsync();
+    }
+
+    // -- Blob Store ------------------------------------------------------------
+
+    [Fact]
+    public void Provider_Blobs_ShouldBeWired()
+    {
+        _provider.Blobs.Should().NotBeNull("the blobs table ships in migration 003~");
+    }
+
+    [Fact]
+    public async Task Blobs_PutGet_ShouldRoundTrip()
+    {
+        var key = $"pg-blob-{Guid.NewGuid():N}.txt";
+        var payload = "hello from bytea~"u8.ToArray();
+
+        var etag = await _provider.Blobs!.PutAsync(key, new MemoryStream(payload), "text/plain");
+        etag.Should().NotBeNullOrEmpty();
+
+        await using var stream = await _provider.Blobs.GetAsync(key);
+        stream.Should().NotBeNull();
+        using var ms = new MemoryStream();
+        await stream!.CopyToAsync(ms);
+        ms.ToArray().Should().Equal(payload);
+    }
+
+    [Fact]
+    public async Task Blobs_Put_ShouldOverwrite_AndKeepOriginalCreatedAt()
+    {
+        var key = $"pg-blob-{Guid.NewGuid():N}";
+        var first = await _provider.Blobs!.PutAsync(key, new MemoryStream("one"u8.ToArray()));
+        var second = await _provider.Blobs.PutAsync(key, new MemoryStream("two-longer"u8.ToArray()));
+
+        second.Should().NotBe(first, "the ETag is a content hash, so different content must differ~");
+
+        await using var stream = await _provider.Blobs.GetAsync(key);
+        using var ms = new MemoryStream();
+        await stream!.CopyToAsync(ms);
+        ms.ToArray().Should().Equal("two-longer"u8.ToArray());
+    }
+
+    [Fact]
+    public async Task Blobs_Get_ShouldReturnNull_WhenMissing()
+    {
+        (await _provider.Blobs!.GetAsync($"absent-{Guid.NewGuid():N}")).Should().BeNull();
+    }
+
+    [Fact]
+    public async Task Blobs_Delete_ShouldReportWhetherItExisted()
+    {
+        var key = $"pg-blob-{Guid.NewGuid():N}";
+        await _provider.Blobs!.PutAsync(key, new MemoryStream("data"u8.ToArray()));
+
+        (await _provider.Blobs.ExistsAsync(key)).Should().BeTrue();
+        (await _provider.Blobs.DeleteAsync(key)).Should().BeTrue();
+        (await _provider.Blobs.ExistsAsync(key)).Should().BeFalse();
+        (await _provider.Blobs.DeleteAsync(key)).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task Blobs_List_ShouldFilterByPrefix_AndReportMetadata()
+    {
+        var prefix = $"listing/{Guid.NewGuid():N}/";
+        await _provider.Blobs!.PutAsync(prefix + "a", new MemoryStream("aa"u8.ToArray()));
+        await _provider.Blobs.PutAsync(prefix + "b", new MemoryStream("bbb"u8.ToArray()));
+        await _provider.Blobs.PutAsync($"other/{Guid.NewGuid():N}", new MemoryStream("zz"u8.ToArray()));
+
+        var found = new Dictionary<string, long>();
+        await foreach (var info in _provider.Blobs.ListAsync(prefix))
+        {
+            found[info.Key] = info.SizeBytes;
+            info.LastModified.Should().BeAfter(DateTimeOffset.UtcNow.AddMinutes(-5));
+        }
+
+        found.Should().HaveCount(2);
+        found[prefix + "a"].Should().Be(2);
+        found[prefix + "b"].Should().Be(3);
+    }
+
+    [Fact]
+    public async Task Blobs_PresignedUrl_ShouldThrow()
+    {
+        var act = () => _provider.Blobs!.GeneratePresignedUrlAsync("any", TimeSpan.FromMinutes(1));
+        await act.Should().ThrowAsync<NotSupportedException>();
     }
 
     // -- Workflow CRUD ---------------------------------------------------------
@@ -259,6 +345,48 @@ public sealed class PostgresProviderTests : IAsyncLifetime
         nodes[0].Duration.TotalMilliseconds.Should().BeApproximately(99, precision: 1);
     }
 
+    /// <summary>
+    /// A node that runs more than once in an execution â€” each loop iteration, each retry attempt â€”
+    /// keeps a row per run with that run's own inputs, iteration, scope metadata, state and error.
+    /// </summary>
+    [Fact]
+    public async Task Execution_RecordNode_SeveralRunsOfOneNode_KeepsARowPerRun()
+    {
+        var workflowId = await _provider.Workflows.CreateAsync(MakeWorkflow());
+        var execId = await _provider.ExecutionHistory.CreateExecutionAsync(
+            new ExecutionRecord(Guid.NewGuid(), workflowId, ExecutionState.Running, DateTimeOffset.UtcNow));
+        var t0 = DateTimeOffset.UtcNow;
+
+        NodeExecutionRecord Run(int iteration, NodeExecutionState state, int second, string? error = null)
+            => new(
+                ExecutionId: execId,
+                NodeId: "body",
+                State: state,
+                StartedAt: t0.AddSeconds(second),
+                CompletedAt: t0.AddSeconds(second),
+                Inputs: new Dictionary<string, object?> { ["item"] = $"item-{iteration}" },
+                Error: error,
+                Duration: TimeSpan.FromMilliseconds(5),
+                LoopId: "loop",
+                LoopIteration: iteration,
+                Metadata: new Dictionary<string, object?> { ["subGraphId"] = $"loop-iter-{iteration}", ["scopePath"] = $"loop#{iteration}" });
+
+        await _provider.ExecutionHistory.RecordNodeExecutionAsync(Run(1, NodeExecutionState.Completed, 1));
+        await _provider.ExecutionHistory.RecordNodeExecutionAsync(Run(2, NodeExecutionState.Failed, 2, "boom"));
+        await _provider.ExecutionHistory.RecordNodeExecutionAsync(Run(2, NodeExecutionState.Completed, 3));
+
+        var nodes = (await _provider.ExecutionHistory.GetNodeExecutionsAsync(execId)).OrderBy(n => n.StartedAt).ToList();
+
+        nodes.Should().HaveCount(3, "every run is its own row (each iteration, each retry attempt)");
+        nodes.Select(n => n.LoopIteration).Should().Equal(1, 2, 2);
+        nodes.Select(n => n.Inputs!["item"]?.ToString()).Should().Equal("item-1", "item-2", "item-2");
+        nodes.Select(n => n.State).Should().Equal(NodeExecutionState.Completed, NodeExecutionState.Failed, NodeExecutionState.Completed);
+        nodes[1].Error.Should().Be("boom", "the failed attempt keeps its error");
+        nodes.Should().OnlyContain(n => n.LoopId == "loop");
+        nodes.Select(n => n.Metadata!["scopePath"]?.ToString()).Should().Equal("loop#1", "loop#2", "loop#2");
+        nodes.Select(n => n.Metadata!["subGraphId"]?.ToString()).Should().Equal("loop-iter-1", "loop-iter-2", "loop-iter-2");
+    }
+
     [Fact]
     public async Task Execution_FilterByState_ShouldReturnOnlyMatching()
     {
@@ -413,7 +541,7 @@ public sealed class PostgresProviderTests : IAsyncLifetime
     {
         var scope = VariableScope.ForExecution(Guid.NewGuid());
 
-        // CopilotNote: 5 parallel SetVariableAsync calls — versions must be 1..5 with no duplicates~ ??
+        // CopilotNote: 5 parallel SetVariableAsync calls ï¿½ versions must be 1..5 with no duplicates~ ??
         await Task.WhenAll(Enumerable.Range(0, 5).Select(i =>
             _provider.Variables.SetVariableAsync(scope, "concurrent", i)));
 

@@ -82,6 +82,9 @@ public sealed class S3PersistenceProvider : IPersistenceProvider
     /// <remarks>CopilotNote: S3 is blob-only — webhook repo is not implemented in V1~ </remarks>
     public IWebhookRegistrationRepository? Webhooks => null;
 
+    /// <inheritdoc />
+    public IExecutionOwnershipStore? ExecutionOwnership => null;
+
     /// <inheritdoc/>
     /// <remarks>Creates the configured bucket if it doesn't already exist~ .</remarks>
     public async Task InitializeAsync(CancellationToken ct = default)

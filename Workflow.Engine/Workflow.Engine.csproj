@@ -1,7 +1,7 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
 
     <PropertyGroup>
-        <TargetFramework>net8.0</TargetFramework>
+        <TargetFramework>net10.0</TargetFramework>
         <ImplicitUsings>enable</ImplicitUsings>
         <Nullable>enable</Nullable>
     </PropertyGroup>
@@ -14,12 +14,14 @@
 
     <ItemGroup>
         <PackageReference Include="Akka" />
+        <PackageReference Include="Akka.Streams" />
         <PackageReference Include="Akka.Persistence" />
         <PackageReference Include="Akka.Cluster" />
+        <PackageReference Include="Akka.Cluster.Sharding" />
         <PackageReference Include="Akka.DependencyInjection" />
-        <PackageReference Include="Akka.Serialization.MessagePack2" />
         <PackageReference Include="LanguageExt.Core" />
         <PackageReference Include="MessagePack" />
+        <PackageReference Include="MessagePack.LZ4" />
         <PackageReference Include="System.Text.Json" />
         <PackageReference Include="Microsoft.Extensions.DependencyInjection" />
         <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" />

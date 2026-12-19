@@ -81,7 +81,8 @@ public class ThrowModule : IWorkflowModule
                 Description: "Classification string for the error~ 🏷️",
                 IsRequired: false,
                 DefaultValue: "WorkflowError",
-                EditorType: PropertyEditorType.Text),
+                EditorType: PropertyEditorType.Text,
+                SupportsTemplates: true),
             new ModulePropertyDefinition(
                 Name: "message",
                 DisplayName: "Error Message",
@@ -89,7 +90,8 @@ public class ThrowModule : IWorkflowModule
                 Description: "Human-readable error message~ 💬",
                 IsRequired: false,
                 DefaultValue: "An error occurred",
-                EditorType: PropertyEditorType.Text),
+                EditorType: PropertyEditorType.Text,
+                SupportsTemplates: true),
             new ModulePropertyDefinition(
                 Name: "data",
                 DisplayName: "Data",
@@ -140,9 +142,15 @@ public class ThrowModule : IWorkflowModule
     private static string? ResolveString(ModuleExecutionContext context, string key)
     {
         if (context.Inputs.TryGetValue(key, out var inputVal) && inputVal is string s1 && !string.IsNullOrEmpty(s1))
+        {
             return s1;
+        }
+
         if (context.Properties.TryGetValue(key, out var propVal) && propVal is string s2 && !string.IsNullOrEmpty(s2))
+        {
             return s2;
+        }
+
         return null;
     }
 }

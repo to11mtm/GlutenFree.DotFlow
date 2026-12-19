@@ -14,6 +14,7 @@ using Akka.Event;
 using Akka.Pattern;
 using LanguageExt;
 using Workflow.Core.Models;
+using Workflow.Engine.Cluster;
 using Workflow.Engine.Messages;
 using Workflow.Engine.Models;
 using Workflow.Engine.Services;
@@ -44,7 +45,7 @@ using Workflow.Persistence.Models;
 /// on terminal states via <see cref="IExecutionStateStore"/>. UwU~ ✨.
 /// </para>
 /// </remarks>
-public class WorkflowExecutor : ReceiveActor
+public partial class WorkflowExecutor : ReceiveActor
 {
     private readonly ILoggingAdapter _log;
     private readonly Guid _executionId;
@@ -65,6 +66,13 @@ public class WorkflowExecutor : ReceiveActor
 
     // Node actor tracking (actor-local runtime refs, not persisted)
     private readonly Dictionary<string, IActorRef> _nodeActors = new();
+    // 🔀 Stage 7.2 — connections whose condition was false (or lost on priority)~
+    private readonly System.Collections.Generic.HashSet<ConnectionDefinition> _inactiveEdges = new();
+
+    // 🚑 §12.7 — UseErrorHandler: handler paths, and handler nodes that only run on error~
+    private readonly ErrorHandlerCore _errorHandlers;
+    private readonly IReadOnlySet<string> _errorOnlyNodes;
+
     private readonly Dictionary<string, Dictionary<string, object?>> _nodeOutputs = new();
     private readonly Dictionary<string, Dictionary<string, object?>> _nodeInputs = new();
     private LanguageExt.HashSet<string> _completedNodes;
@@ -88,6 +96,29 @@ public class WorkflowExecutor : ReceiveActor
     /// CopilotNote: Phase 2.2.0a — populated by <see cref="ValidateConnectionPorts"/>.
     /// </summary>
     private readonly List<string> _portValidationErrors = new();
+
+    /// <summary>§12.4: shared boundary → retry / continue / fail decision (also used by SubGraphExecutor).</summary>
+    private readonly NodeFailureCore _failureCore;
+
+    /// <summary>§12.2: grace period + ack timeout for stopping a finished executor.</summary>
+    private readonly ExecutorLifecycleOptions _lifecycleOptions;
+
+    /// <summary>§12.2: persistence writes launched but not yet acknowledged (piped back to Self).</summary>
+    private int _pendingPersistence;
+
+    private const string NoLongerOwned = "this node no longer owns the run, so nothing was written";
+
+    /// <summary>Whether this node still owns the run; <c>null</c> when clustering is off.</summary>
+    private readonly Func<Task<bool>>? _stillOwned;
+
+    /// <summary>Whether the parent was told that this ended run's history writes are done.</summary>
+    private bool _endRecorded;
+
+    /// <summary>§12.2: set once the run is Completed/Failed/Cancelled; the actor stops when writes drain.</summary>
+    private bool _stopWhenDrained;
+
+    /// <summary>§12.2: set once <see cref="ExecutorLifecycleOptions.TerminalGracePeriod"/> has passed.</summary>
+    private bool _graceElapsed;
 
     /// <summary>
     /// Cancelable handles for pending scheduled retry messages.
@@ -118,46 +149,18 @@ public class WorkflowExecutor : ReceiveActor
     private readonly Stack<LoopContext> _loopContextStack = new();
 
     /// <summary>
-    /// CopilotNote: Phase 2.2.2 — pending loop requests received from NodeExecutor
-    /// (via <c>NodeLoopExecutionRequested</c>) before the corresponding
-    /// <c>NodeExecutionCompleted</c> arrives. Keyed by loop node ID~ 🔁.
+    /// §12.10: construct bookkeeping (requests waiting for their node to complete, construct actors
+    /// still running) shared with <see cref="SubGraphExecutor"/>. <see cref="IsWorkflowComplete"/>
+    /// waits while any construct is running~ 🧩.
     /// </summary>
-    private readonly Dictionary<string, Workflow.Core.Models.LoopRequest> _pendingLoops = new();
+    private readonly ConstructSpawnCore _constructs;
 
-    /// <summary>
-    /// CopilotNote: Phase 2.2.2 — node IDs of loop nodes whose <see cref="LoopExecutorActor"/>
-    /// is still running. Prevents <see cref="IsWorkflowComplete"/> from triggering prematurely
-    /// while iterations are in flight~ 🔁.
-    /// </summary>
-    private readonly System.Collections.Generic.HashSet<string> _pendingLoopNodes = new();
+    // 🌊 Phase 5.1.3 — streaming regions, detected once per execution from connections + port
+    // schemas. Null until first needed; empty for the overwhelming majority of workflows.
+    private IReadOnlyList<Workflow.Engine.Streaming.StreamRegion>? _streamRegions;
 
-    /// <summary>
-    /// CopilotNote: Phase 2.2.3a — pending parallel requests received from NodeExecutor
-    /// (via <c>NodeParallelExecutionRequested</c>) before the corresponding
-    /// <c>NodeExecutionCompleted</c> arrives. Keyed by parallel node ID~ 🌐.
-    /// </summary>
-    private readonly Dictionary<string, Workflow.Core.Models.ParallelRequest> _pendingParallels = new();
-
-    /// <summary>
-    /// CopilotNote: Phase 2.2.3a — node IDs of parallel nodes whose
-    /// <see cref="ParallelExecutionCoordinator"/> is still running. Prevents
-    /// <see cref="IsWorkflowComplete"/> from triggering prematurely while branches are in flight~ 🌐.
-    /// </summary>
-    private readonly System.Collections.Generic.HashSet<string> _pendingParallelNodes = new();
-
-    /// <summary>
-    /// CopilotNote: Phase 2.2.4 — pending trycatch requests received from NodeExecutor
-    /// (via <c>NodeTryCatchExecutionRequested</c>) before the corresponding
-    /// <c>NodeExecutionCompleted</c> arrives. Keyed by trycatch node ID~ 🛡️.
-    /// </summary>
-    private readonly Dictionary<string, Workflow.Core.Models.TryCatchRequest> _pendingTryCatches = new();
-
-    /// <summary>
-    /// CopilotNote: Phase 2.2.4 — node IDs of trycatch nodes whose
-    /// <see cref="TryCatchExecutorActor"/> is still running. Prevents
-    /// <see cref="IsWorkflowComplete"/> from triggering prematurely while the sequence is in flight~ 🛡️.
-    /// </summary>
-    private readonly System.Collections.Generic.HashSet<string> _pendingTryCatchNodes = new();
+    // 🧯 Stage 7.8 — a failed region stage → its region's last stage, until continue / handler / retry settles it~
+    private readonly Dictionary<string, string> _regionStops = new(StringComparer.Ordinal);
 
     /// <summary>
     /// Stack of active error boundaries, innermost boundary at the top.
@@ -185,6 +188,13 @@ public class WorkflowExecutor : ReceiveActor
     private readonly IExecutionStateStore? _stateStore;
     private readonly IExecutionHistoryRepository? _executionHistoryRepository;
     private readonly IVariableStore? _variableStore;
+
+    // 🌱 V2/V3 — the variable map resolved from declarations + run inputs, and any warnings worth
+    // logging once execution actually starts. Replaced after store hydration (V3).
+    private InitialVariables.Resolution _seededVariables;
+
+    // The moment execution started, held while variable hydration is in flight (V3).
+    private DateTimeOffset _startedAt;
 
     /// <summary>
     /// Lifecycle hooks resolved from DI — allows consumers to inject custom behavior
@@ -215,27 +225,54 @@ public class WorkflowExecutor : ReceiveActor
     /// <param name="definition">The workflow definition to execute.</param>
     /// <param name="inputs">Initial input values for the workflow.</param>
     /// <param name="serviceProvider">Service provider for dependency injection.</param>
+    /// <param name="startOptions">Optional start options (caller identity, variable write mode).</param>
+    /// <param name="checkpointSink">
+    /// Where checkpoints go. With one, no node starts until a checkpoint covering it is saved; without
+    /// one nothing is checkpointed and behaviour is unchanged.
+    /// </param>
+    /// <param name="resumeFrom">A checkpoint to continue from instead of starting the workflow afresh.</param>
     public WorkflowExecutor(
         Guid executionId,
         WorkflowDefinition definition,
         Dictionary<string, object?> inputs,
         IServiceProvider serviceProvider,
-        ExecutionStartOptions? startOptions = null)
+        ExecutionStartOptions? startOptions = null,
+        IExecutionCheckpointSink? checkpointSink = null,
+        ExecutionCheckpoint? resumeFrom = null,
+        Func<Task<bool>>? stillOwned = null)
     {
         _log = Context.GetLogger();
         _executionId = executionId;
         _definition = definition;
-        _workflowInputs = inputs;
+        _checkpointSink = checkpointSink;
+        _stillOwned = stillOwned;
+        _resumeFrom = resumeFrom;
+        _gate = checkpointSink is null ? null : new CheckpointGate();
+
+        // A resumed run's history record already exists; later status and node writes must still work~
+        _executionRecordReady = resumeFrom is not null;
+        _startOptions = resumeFrom?.StartOptions ?? startOptions;
+        _workflowInputs = resumeFrom is null ? inputs : new Dictionary<string, object?>(resumeFrom.Inputs);
         _serviceProvider = serviceProvider;
-        _triggeredBy = string.IsNullOrWhiteSpace(startOptions?.CallerId) ? "system" : startOptions!.CallerId!;
-        _variableWriteMode = startOptions?.VariableWriteMode ?? VariableWriteMode.Execution;
+        _triggeredBy = string.IsNullOrWhiteSpace(_startOptions?.CallerId) ? "system" : _startOptions!.CallerId!;
+        _variableWriteMode = _startOptions?.VariableWriteMode ?? VariableWriteMode.Execution;
 
         // Try to resolve the state store from DI (optional)
         _stateStore = serviceProvider.GetService(typeof(IExecutionStateStore)) as IExecutionStateStore;
         _executionHistoryRepository = serviceProvider.GetService(typeof(IExecutionHistoryRepository)) as IExecutionHistoryRepository;
+        _lifecycleOptions = serviceProvider.GetService(typeof(ExecutorLifecycleOptions)) as ExecutorLifecycleOptions
+            ?? ExecutorLifecycleOptions.Default;
         _variableStore = serviceProvider.GetService(typeof(IVariableStore)) as IVariableStore;
         _lifecycleHooks = serviceProvider.GetService(typeof(IActorLifecycleHooks)) as IActorLifecycleHooks
             ?? NullActorLifecycleHooks.Instance;
+
+        // 🌱 V2 — seed from the workflow's declared variables, not just the run inputs. Without
+        // this, declaring a variable had no runtime effect whatsoever. When a variable store is
+        // registered, V3 re-resolves this at start with the stored layers underneath.
+        _seededVariables = InitialVariables.Resolve(definition, _workflowInputs);
+
+        // 🔒 §10.6 — what to hide before anything leaves the engine (history, logs, live events)~
+        ExecutionSecrets.Set(executionId, SecretRedactor.For(definition, ToPairs(_seededVariables.Variables)));
 
         // Initialize the immutable execution context~ 🌱
         _context = WorkflowExecutionContext.Create(
@@ -243,14 +280,85 @@ public class WorkflowExecutor : ReceiveActor
             workflowId: definition.Id,
             workflowName: definition.Name,
             initialNodeIds: definition.Nodes.Select(n => n.Id),
-            initialVariables: inputs.ToHashMap());
+            initialVariables: _seededVariables.Variables);
+
+        // 🚑 §12.7 — before the graph is built: GetStartNodes (logged there) excludes these~
+        _errorOnlyNodes = ErrorHandlerCore.ErrorOnlyNodes(_definition);
 
         // Build the execution graph from connections
         BuildExecutionGraph();
 
+        _failureCore = new NodeFailureCore(
+            // 🧯 Stage 7.8 — a region stage may opt into its source's error handling~
+            getNode: nodeId => Workflow.Engine.Streaming.RegionErrorHandling.Effective(
+                GetNodeDefinition(nodeId),
+                id => FindStreamRegion(id)?.SourceNodeIds.FirstOrDefault(),
+                GetNodeDefinition),
+            workflowErrorHandling: _definition.ErrorHandling,
+            tryHandleWithBoundary: TryHandleWithBoundary,
+            retryAttempts: nodeId => _nodeRetryAttempts.GetValueOrDefault(nodeId, 0),
+            scheduleRetry: ScheduleNodeRetry,
+            continueAfterFailure: ContinueAfterNodeFailure,
+            fail: (_, error) => FailWorkflow(error),
+            log: _log,
+            runErrorHandler: RunErrorHandler,
+            executionId: _executionId);
+
+        // 🚑 §12.7 — handler paths for UseErrorHandler run as sub-graphs of this executor~
+        _errorHandlers = new ErrorHandlerCore(
+            definition: _definition,
+            executionId: _executionId,
+            serviceProvider: _serviceProvider,
+            spawnChild: (props, name) =>
+            {
+                var child = Context.ActorOf(props, name);
+                Context.Watch(child);
+                return child;
+            },
+            cancellationToken: () => _executionCts.Token,
+            currentVariables: CurrentVariables,
+            scopePath: () => ScopeStep.EmptyPath,
+            outerOutputs: () => _nodeOutputs,
+            log: _log);
+
+        _constructs = new ConstructSpawnCore(
+            definition: _definition,
+            executionId: _executionId,
+            serviceProvider: _serviceProvider,
+            isSettled: nodeId => _completedNodes.Contains(nodeId) || _failedNodes.Contains(nodeId) || _skippedNodes.Contains(nodeId),
+            isSkipped: nodeId => _skippedNodes.Contains(nodeId),
+            markSkipped: nodeId => _skippedNodes = _skippedNodes.Add(nodeId),
+            executeReadySuccessors: ExecuteReadySuccessors,
+            setNodeOutputs: (nodeId, outputs) => _nodeOutputs[nodeId] = outputs,
+            spawnChild: (props, name) =>
+            {
+                var child = Context.ActorOf(props, name);
+                Context.Watch(child);
+                return child;
+            },
+            cancellationToken: () => _executionCts.Token,
+            currentVariables: CurrentVariables,
+            initialContext: () =>
+            {
+                // Snapshot current variables/inputs as the initial context for condition evaluation
+                var initialContext = new Dictionary<string, object?>(_workflowInputs);
+                foreach (var (k, v) in _context.Variables)
+                {
+                    initialContext[k] = v;
+                }
+
+                return initialContext;
+            },
+
+            // Top level: constructs started here run inside nothing~
+            scopePath: () => ScopeStep.EmptyPath,
+            outerOutputs: () => NodeAncestry.Snapshot(_nodeOutputs),
+            log: _log);
+
         // Set up message handlers
         Receive<StartExecution>(HandleStartExecution);
         Receive<NodeExecutionCompleted>(HandleNodeExecutionCompleted);
+        Receive<EdgesDecided>(HandleEdgesDecided);
         Receive<NodeExecutionFailed>(HandleNodeExecutionFailed);
         Receive<GetWorkflowStatus>(HandleGetWorkflowStatus);
         Receive<GetProgress>(HandleGetProgress);
@@ -261,11 +369,23 @@ public class WorkflowExecutor : ReceiveActor
         Receive<GetExecutionSnapshot>(HandleGetSnapshot);
         Receive<RetryNode>(HandleRetryNode);
         Receive<Terminated>(HandleTerminated);
+        Receive<SubGraphCompleted>(HandleErrorHandlerCompleted);
+        Receive<SubGraphFailed>(HandleErrorHandlerFailed);
         Receive<PersistenceExecutionCreated>(HandleExecutionRecordCreated);
         Receive<PersistenceNodeRecorded>(HandlePersistenceNodeRecorded);
         Receive<PersistenceExecutionStatusUpdated>(HandlePersistenceExecutionStatusUpdated);
         Receive<PersistenceSnapshotSaved>(HandlePersistenceSnapshotSaved);
         Receive<PersistenceVariableUpdatesSaved>(HandlePersistenceVariableUpdatesSaved);
+        Receive<TerminalGraceElapsed>(_ =>
+        {
+            _graceElapsed = true;
+            TryStopWhenDrained();
+        });
+        Receive<TerminalStopTimedOut>(_ => StopSelf("persistence acks timed out"));
+        Receive<VariablesHydrated>(HandleVariablesHydrated);
+        Receive<CheckpointFlush>(HandleCheckpointFlush);
+        Receive<CheckpointSaved>(HandleCheckpointSaved);
+        Receive<ResumeSecretsLoaded>(HandleResumeSecretsLoaded);
 
         // Phase 2.2.0b: Scope messages for loop and error boundary infrastructure~ 🔁🛡️
         Receive<PushLoopScope>(HandlePushLoopScope);
@@ -274,19 +394,26 @@ public class WorkflowExecutor : ReceiveActor
         Receive<PopErrorBoundary>(HandlePopErrorBoundary);
 
         // Phase 2.2.2: Loop execution messages~ 🔁✨
-        Receive<NodeLoopExecutionRequested>(msg => _pendingLoops[msg.NodeId] = msg.Loop);
+        Receive<NodeLoopExecutionRequested>(_constructs.Request);
         Receive<LoopCompleted>(HandleLoopCompleted);
         Receive<LoopFailed>(HandleLoopFailed);
+        Receive<StreamRegionCompleted>(HandleStreamRegionCompleted);
+        Receive<StreamRegionFailed>(HandleStreamRegionFailed);
 
         // Phase 2.2.3a: Parallel execution messages~ 🌐✨
-        Receive<NodeParallelExecutionRequested>(msg => _pendingParallels[msg.NodeId] = msg.Parallel);
+        Receive<NodeParallelExecutionRequested>(_constructs.Request);
         Receive<ParallelCompleted>(HandleParallelCompleted);
         Receive<ParallelFailed>(HandleParallelFailed);
 
         // Phase 2.2.4: TryCatch execution messages~ 🛡️✨
-        Receive<NodeTryCatchExecutionRequested>(msg => _pendingTryCatches[msg.NodeId] = msg.TryCatch);
+        Receive<NodeTryCatchExecutionRequested>(_constructs.Request);
         Receive<TryCatchCompleted>(HandleTryCatchCompleted);
         Receive<TryCatchFailed>(HandleTryCatchFailed);
+
+        // Database transaction structural execution messages~ 💼✨
+        Receive<NodeTransactionExecutionRequested>(_constructs.Request);
+        Receive<TransactionCompleted>(HandleTransactionCompleted);
+        Receive<TransactionFailed>(HandleTransactionFailed);
 
         _log.Info(
             "🎬 WorkflowExecutor created for execution {ExecutionId}, workflow '{WorkflowName}' with {NodeCount} nodes",
@@ -304,10 +431,13 @@ public class WorkflowExecutor : ReceiveActor
         WorkflowDefinition definition,
         Dictionary<string, object?> inputs,
         IServiceProvider serviceProvider,
-        ExecutionStartOptions? startOptions = null)
+        ExecutionStartOptions? startOptions = null,
+        IExecutionCheckpointSink? checkpointSink = null,
+        ExecutionCheckpoint? resumeFrom = null,
+        Func<Task<bool>>? stillOwned = null)
     {
         return Akka.Actor.Props.Create(
-            () => new WorkflowExecutor(executionId, definition, inputs, serviceProvider, startOptions));
+            () => new WorkflowExecutor(executionId, definition, inputs, serviceProvider, startOptions, checkpointSink, resumeFrom, stillOwned));
     }
 
     /// <summary>
@@ -426,7 +556,7 @@ public class WorkflowExecutor : ReceiveActor
             definition: _definition,
             nodeSuccessors: _nodeSuccessors,
             nodePredecessors: _nodePredecessors,
-            isRunning: nodeId => _runningNodes.Contains(nodeId),
+            isRunning: nodeId => _runningNodes.Contains(nodeId) || IsPendingStart(nodeId),
             isCompleted: nodeId => _completedNodes.Contains(nodeId),
             isFailed: nodeId => _failedNodes.Contains(nodeId),
             isSkipped: nodeId => _skippedNodes.Contains(nodeId),
@@ -440,7 +570,9 @@ public class WorkflowExecutor : ReceiveActor
             checkCompletionAfterSkipPropagation: () =>
             {
                 if (IsWorkflowComplete())
+                {
                     CompleteWorkflow();
+                }
             },
             log: _log);
     }
@@ -467,15 +599,24 @@ public class WorkflowExecutor : ReceiveActor
 
         foreach (var connection in _definition.Connections)
         {
-            if (!nodeModuleMap.TryGetValue(connection.SourceNodeId, out var moduleId)) continue;
+            if (!nodeModuleMap.TryGetValue(connection.SourceNodeId, out var moduleId))
+            {
+                continue;
+            }
 
             var module = registry.GetModule(moduleId);
-            if (module == null) continue; // Not registered — runtime execution will catch this
+            if (module == null)
+            {
+                continue; // Not registered — runtime execution will catch this
+            }
 
             var declaredOutputs = module.Schema.Outputs.Select(p => p.Name).ToHashSet();
 
             // Skip validation for modules with no declared outputs (dynamic-port modules like builtin.parallel)
-            if (declaredOutputs.Count == 0) continue;
+            if (declaredOutputs.Count == 0)
+            {
+                continue;
+            }
 
             // 🎚️ Merged-output nodes legitimately expose the single reserved 'output' port~
             if (connection.SourcePortName == OutputShaping.MergedPortName &&
@@ -500,7 +641,8 @@ public class WorkflowExecutor : ReceiveActor
     /// </summary>
     private IEnumerable<string> GetStartNodes()
     {
-        return _inDegree.Where(kv => kv.Value == 0).Select(kv => kv.Key);
+        // §12.7: an error handler with no incoming connections runs only when a failure routes to it~
+        return _inDegree.Where(kv => kv.Value == 0 && !_errorOnlyNodes.Contains(kv.Key)).Select(kv => kv.Key);
     }
 
     /// <summary>
@@ -558,6 +700,12 @@ public class WorkflowExecutor : ReceiveActor
             return;
         }
 
+        if (_resumeFrom is not null)
+        {
+            StartResumed(_resumeFrom);
+            return;
+        }
+
         _log.Info("🚀 Starting workflow execution {ExecutionId}", _executionId);
 
         var now = DateTimeOffset.UtcNow;
@@ -566,8 +714,90 @@ public class WorkflowExecutor : ReceiveActor
         TransitionExecutionState(ExecutionState.Running, now, "Execution started");
         _context = _context with { StartTime = Option<DateTimeOffset>.Some(now) };
         _executionTimer.Start();
+        _startedAt = now;
 
+        // 🌍 V3 — load the global and workflow-scoped stores before any node runs, so
+        // {{Variable.x}} can finally reach a value another workflow (or a previous run) set.
+        // With no store registered this is a no-op and the start path is exactly as before.
+        if (_variableStore is not null)
+        {
+            QueueHydrateVariables();
+            return;
+        }
+
+        LogVariableWarnings();
         QueueCreateExecutionRecord(now);
+    }
+
+    /// <summary>
+    /// Reads the global and workflow-scoped variable stores, then pipes the result back to self so
+    /// the layering happens on the actor's own thread~ 🌍.
+    /// </summary>
+    private void QueueHydrateVariables()
+    {
+        var store = _variableStore!;
+        var workflowId = _definition.Id;
+        var catalog = _serviceProvider.GetService(typeof(ISecretVariableCatalog)) as ISecretVariableCatalog;
+
+        Task.Run(
+            async () =>
+            {
+                try
+                {
+                    var global = await store.GetAllVariablesAsync(VariableScope.Global).ConfigureAwait(false);
+                    var scoped = await store.GetAllVariablesAsync(VariableScope.ForWorkflow(workflowId)).ConfigureAwait(false);
+
+                    // 🔒 Plan 08 — stored variables marked secret are hidden in this run too~
+                    var secretNames = new List<string>();
+                    if (catalog is not null)
+                    {
+                        secretNames.AddRange(await catalog.SecretNamesAsync(VariableScope.Global).ConfigureAwait(false));
+                        secretNames.AddRange(await catalog.SecretNamesAsync(VariableScope.ForWorkflow(workflowId)).ConfigureAwait(false));
+                    }
+
+                    return new VariablesHydrated(global, scoped, true) { StoredSecretNames = secretNames };
+                }
+                catch (Exception ex)
+                {
+                    return new VariablesHydrated(null, null, false, ex.Message);
+                }
+            }).PipeTo(Self);
+    }
+
+    private void HandleVariablesHydrated(VariablesHydrated message)
+    {
+        if (message.Success)
+        {
+            // Re-resolve with the stored layers underneath — a SeedOnly declaration now yields to
+            // whatever a previous run persisted, while run inputs still win outright.
+            _seededVariables = InitialVariables.Resolve(
+                _definition,
+                _workflowInputs,
+                message.Global,
+                message.WorkflowScoped);
+            _context = _context with { Variables = _seededVariables.Variables };
+            ExecutionSecrets.Set(_executionId, SecretRedactor.For(_definition, ToPairs(_seededVariables.Variables), message.StoredSecretNames));
+        }
+        else
+        {
+            // Non-fatal — but the operator must be able to tell "the store was unreachable" from
+            // "the store was empty", because the two look identical from inside the workflow.
+            _log.Warning(
+                "⚠️ Could not load stored variables for execution {ExecutionId}: {Error}. Continuing with declared values and run inputs~",
+                _executionId,
+                message.Error ?? "unknown error");
+        }
+
+        LogVariableWarnings();
+        QueueCreateExecutionRecord(_startedAt);
+    }
+
+    private void LogVariableWarnings()
+    {
+        foreach (var warning in _seededVariables.Warnings)
+        {
+            _log.Warning("⚠️ {Warning}", warning);
+        }
     }
 
     private void HandleExecutionRecordCreated(PersistenceExecutionCreated message)
@@ -583,6 +813,7 @@ public class WorkflowExecutor : ReceiveActor
         }
 
         StartInitialNodes();
+        OnPersistenceAck();
     }
 
     private void StartInitialNodes()
@@ -590,6 +821,12 @@ public class WorkflowExecutor : ReceiveActor
         if (_context.State != ExecutionState.Running)
         {
             return;
+        }
+
+        // 🚑 §12.7 — handler-only paths count as skipped unless a failure routes to them~
+        foreach (var nodeId in _errorOnlyNodes)
+        {
+            _skippedNodes = _skippedNodes.Add(nodeId);
         }
 
         // Find and execute start nodes (nodes with no dependencies)
@@ -624,6 +861,7 @@ public class WorkflowExecutor : ReceiveActor
         if (_isPaused)
         {
             _log.Debug("⏸️ Execution paused — deferring node {NodeId}", nodeId);
+            _gate?.Defer(nodeId);
             return;
         }
 
@@ -636,6 +874,37 @@ public class WorkflowExecutor : ReceiveActor
         }
 
         _log.Info("⚡ Executing node {NodeId} ({NodeName})", nodeId, nodeDef.Name);
+
+        // 🌊 Phase 5.1.3 — a node inside a streaming region isn't dispatched on its own: the whole
+        // region runs as one back-pressured pipeline. Reaching the region's source starts it;
+        // reaching any other member means the region is already running (or about to), so there's
+        // nothing to do here~
+        if (FindStreamRegion(nodeId) is { } region)
+        {
+            var sourceNodeId = region.SourceNodeIds.FirstOrDefault();
+            if (!string.Equals(sourceNodeId, nodeId, StringComparison.Ordinal))
+            {
+                _log.Debug(
+                    "🌊 Node {NodeId} belongs to streaming region {RegionIndex}; it runs as part of that pipeline~",
+                    nodeId,
+                    region.Index);
+                return;
+            }
+
+            if (GateNodeStart(nodeId))
+            {
+                return;
+            }
+
+            ExecuteStreamRegionNode(region, nodeId);
+            return;
+        }
+
+        // With a checkpoint sink the node waits here until a checkpoint that lists it is saved~
+        if (GateNodeStart(nodeId))
+        {
+            return;
+        }
 
         // Gather inputs from workflow inputs and predecessor outputs
         var nodeInputs = GatherNodeInputs(nodeId);
@@ -659,7 +928,12 @@ public class WorkflowExecutor : ReceiveActor
 
         // Send execute message (convert Dictionary to HashMap for immutability)
         var inputsHashMap = nodeInputs.ToHashMap();
-        nodeActor.Tell(new Execute(nodeId, inputsHashMap, _executionId, _context.Variables));
+        nodeActor.Tell(new Execute(
+            nodeId,
+            inputsHashMap,
+            _executionId,
+            _context.Variables,
+            NodeAncestry.ViewFor(_definition, nodeId, _nodeOutputs)));
     }
 
     /// <summary>
@@ -698,6 +972,19 @@ public class WorkflowExecutor : ReceiveActor
 
         foreach (var conn in incomingConnections)
         {
+            // ⏭️ Plan 09 — a run-after edge only sequences: no port value, no src.* copies, no FanIn
+            // branch (readiness and skip already went through _nodePredecessors)~
+            if (conn.IsRunAfter)
+            {
+                continue;
+            }
+
+            // 🔀 Stage 7.2 — an edge whose condition was false (or lost on priority) carries nothing~
+            if (_inactiveEdges.Contains(conn))
+            {
+                continue;
+            }
+
             if (_nodeOutputs.TryGetValue(conn.SourceNodeId, out var sourceOutputs))
             {
                 // Map source output port to target input port
@@ -773,7 +1060,51 @@ public class WorkflowExecutor : ReceiveActor
     /// </summary>
     private void HandleNodeExecutionCompleted(NodeExecutionCompleted message)
     {
+        if (DropIfTerminal(nameof(HandleNodeExecutionCompleted)))
+        {
+            return;
+        }
+
+        // 🔀 Stage 7.2 — conditional edges are decided before anything changes: a condition that
+        // can't be evaluated is a failure of this node, so its On error setting applies. They're
+        // evaluated off this thread (HandleEdgesDecided carries on); the node stays running meanwhile~
+        if (EdgeRouting.IsConditional(_definition, message.NodeId))
+        {
+            DecideEdges(message);
+            return;
+        }
+
+        CompleteNode(message, firedEdges: null);
+    }
+
+    /// <summary>🔀 A conditional node's edges are decided: fail the node, or complete it and route.</summary>
+    private void HandleEdgesDecided(EdgesDecided message)
+    {
+        if (DropIfTerminal(nameof(HandleEdgesDecided)))
+        {
+            return;
+        }
+
+        var completed = message.Completed;
+        if (message.Error is not null)
+        {
+            _log.Error("🔀 {Error}", message.Error.Message);
+            HandleNodeExecutionFailed(new NodeExecutionFailed(completed.NodeId, message.Error, _executionId, completed.Duration));
+            return;
+        }
+
+        CompleteNode(completed, message.Fired);
+    }
+
+    /// <summary>
+    /// Marks the node complete, stores its outputs and variable writes, and starts its successors
+    /// (only through <paramref name="firedEdges"/> when its edges are conditional)~ ✅.
+    /// </summary>
+    private void CompleteNode(NodeExecutionCompleted message, IReadOnlyList<ConnectionDefinition>? firedEdges)
+    {
         var nodeId = message.NodeId;
+
+        ErrorHandlerCounters.Reset(_executionId, nodeId); // §12.7: a success ends a failure streak
 
         _log.Info(
             "✅ Node {NodeId} completed in {Duration}ms",
@@ -785,21 +1116,12 @@ public class WorkflowExecutor : ReceiveActor
         // Update context: node → Completed with timing~ 🎉
         TransitionNodeState(nodeId, NodeExecutionState.Completed, now);
         _context = _context.WithNodeCompleted(nodeId, now, message.Duration);
+        PublishTerminal(message with { Outputs = HashMap<string, object?>.Empty, VariableUpdates = null });
 
         // Apply variable updates from the module result, if any~ 💾
         if (message.VariableUpdates is { Count: > 0 } varUpdates)
         {
-            foreach (var (name, value) in varUpdates)
-            {
-                _log.Debug(
-                    "💾 Variable update from node {NodeId}: {VarName} = {VarValue}",
-                    nodeId,
-                    name,
-                    value);
-                _context = _context.WithVariable(name, value);
-            }
-
-            QueuePersistVariableUpdates(nodeId, varUpdates);
+            ApplyVariableUpdates(nodeId, varUpdates);
         }
 
         _completedNodes = _completedNodes.Add(nodeId);
@@ -829,8 +1151,8 @@ public class WorkflowExecutor : ReceiveActor
             State: NodeExecutionState.Completed,
             StartedAt: nodeStart,
             CompletedAt: now,
-            Inputs: nodeInputs,
-            Outputs: nodeOutputs,
+            Inputs: Secrets.Map(nodeInputs),
+            Outputs: Secrets.Map(nodeOutputs),
             Duration: message.Duration,
             // Phase 2.2.0b: Stamp loop scope metadata if a loop is active~ 🔁
             LoopId: _loopContextStack.Count > 0 ? _loopContextStack.Peek().LoopId : null,
@@ -846,6 +1168,27 @@ public class WorkflowExecutor : ReceiveActor
 
         _nodeInputs.Remove(nodeId);
 
+        // A construct is about to start: with a checkpoint sink, a checkpoint that says so is saved first~
+        if (DeferConstructStart(message, firedEdges))
+        {
+            return;
+        }
+
+        AfterNodeCompleted(message, firedEdges);
+    }
+
+    /// <summary>What follows a node's completion: its construct starts, or the run completes, or its successors run~.</summary>
+    private void AfterNodeCompleted(NodeExecutionCompleted message, IReadOnlyList<ConnectionDefinition>? firedEdges)
+    {
+        var nodeId = message.NodeId;
+
+        // Database transaction structural nodes may have no body connections; detect them before
+        // workflow completion so the transaction actor can emit committed/no-op outputs~ 💼
+        if (_constructs.TryStartTransaction(nodeId))
+        {
+            return;
+        }
+
         // Check if workflow is complete
         if (IsWorkflowComplete())
         {
@@ -853,36 +1196,55 @@ public class WorkflowExecutor : ReceiveActor
             return;
         }
 
-        // Phase 2.2.2: if a LoopRequest arrived before this completion, spawn LoopExecutorActor
-        // instead of routing successors directly — loop actor drives 'done' port activation~ 🔁
-        if (_pendingLoops.TryGetValue(nodeId, out var loopRequest))
+        // Phase 2.2.2 / 2.2.3a / 2.2.4: a loop, parallel or trycatch node spawns its construct actor
+        // instead of routing successors directly — the construct drives its done-port activation~ 🔁🌐🛡️
+        if (_constructs.TryStartOther(nodeId))
         {
-            _pendingLoops.Remove(nodeId);
-            SpawnLoopExecutor(nodeId, loopRequest);
-            return;
-        }
-
-        // Phase 2.2.3a: same pattern for ParallelRequest — spawn coordinator and let it
-        // own all branches; we'll fire the done-port successors when ParallelCompleted arrives~ 🌐
-        if (_pendingParallels.TryGetValue(nodeId, out var parallelRequest))
-        {
-            _pendingParallels.Remove(nodeId);
-            SpawnParallelExecutor(nodeId, parallelRequest);
-            return;
-        }
-
-        // Phase 2.2.4: same pattern for TryCatchRequest — spawn TryCatchExecutorActor and let it
-        // own the try/catch/finally sequence; we fire the done-port successors when TryCatchCompleted arrives~ 🛡️
-        if (_pendingTryCatches.TryGetValue(nodeId, out var tryCatchRequest))
-        {
-            _pendingTryCatches.Remove(nodeId);
-            SpawnTryCatchExecutor(nodeId, tryCatchRequest);
             return;
         }
 
         // Find and execute successor nodes whose dependencies are now satisfied.
         // Pass activePorts for port-aware routing (Phase 2.2.0a)~ 🎯
-        ExecuteReadySuccessors(nodeId, message.ActivePorts);
+        if (firedEdges is not null)
+        {
+            RouteVia(nodeId, firedEdges);
+        }
+        else
+        {
+            ExecuteReadySuccessors(nodeId, message.ActivePorts);
+        }
+    }
+
+    /// <summary>
+    /// 🔀 Stage 7.2 — works out which of the completed node's outgoing connections fire: the context
+    /// is snapshotted here, the conditions run in a task, and <see cref="EdgesDecided"/> comes back.
+    /// </summary>
+    private void DecideEdges(NodeExecutionCompleted message)
+    {
+        var rawOutputs = message.Outputs
+            .Select(kv => new KeyValuePair<string, object?>(kv.Key, kv.Value))
+            .ToDictionary(kv => kv.Key, kv => kv.Value);
+        var outputs = IsMergedOutputNode(message.NodeId) ? OutputShaping.Merge(rawOutputs) : rawOutputs;
+
+        var variables = ToPairs(_context.Variables).ToDictionary(kv => kv.Key, kv => kv.Value);
+        foreach (var (name, value) in message.VariableUpdates ?? HashMap<string, object?>.Empty)
+        {
+            variables[name] = value; // the node's own writes count~
+        }
+
+        var condition = EdgeRouting.ConditionContext(_definition, message.NodeId, outputs, _serviceProvider, variables, _nodeOutputs);
+        EdgeRouting.DecideInBackground(message, _definition, outputs, condition, Self, _executionCts.Token);
+    }
+
+    /// <summary>🔀 Stage 7.2 — routes by the connections that fired; the rest give their targets nothing.</summary>
+    private void RouteVia(string nodeId, IReadOnlyList<ConnectionDefinition> fired)
+    {
+        foreach (var connection in _definition.Connections.Where(c => c.SourceNodeId == nodeId && !fired.Contains(c)))
+        {
+            _inactiveEdges.Add(connection);
+        }
+
+        _dispatchCore!.ExecuteReadySuccessorsVia(nodeId, fired);
     }
 
     /// <summary>
@@ -932,6 +1294,11 @@ public class WorkflowExecutor : ReceiveActor
     /// </summary>
     private void HandleNodeExecutionFailed(NodeExecutionFailed message)
     {
+        if (DropIfTerminal(nameof(HandleNodeExecutionFailed)))
+        {
+            return;
+        }
+
         var nodeId = message.NodeId;
 
         _log.Error(
@@ -949,6 +1316,11 @@ public class WorkflowExecutor : ReceiveActor
     /// </summary>
     private void HandleNodeFailure(string nodeId, Exception error)
     {
+        if (DropIfTerminal(nameof(HandleNodeFailure)))
+        {
+            return;
+        }
+
         var now = DateTimeOffset.UtcNow;
 
         // Update context: node → Failed~ 💔
@@ -976,8 +1348,8 @@ public class WorkflowExecutor : ReceiveActor
             State: NodeExecutionState.Failed,
             StartedAt: nodeStart,
             CompletedAt: now,
-            Inputs: nodeInputs,
-            Error: error.Message,
+            Inputs: Secrets.Map(nodeInputs),
+            Error: Secrets.Text(error.Message),
             Duration: nodeDuration,
             // Phase 2.2.0b: Stamp loop scope metadata if a loop is active~ 🔁
             LoopId: _loopContextStack.Count > 0 ? _loopContextStack.Peek().LoopId : null,
@@ -993,115 +1365,122 @@ public class WorkflowExecutor : ReceiveActor
 
         _nodeInputs.Remove(nodeId);
 
-        // Get error handling configuration
-        var nodeDef = GetNodeDefinition(nodeId);
-        var errorHandling = nodeDef?.ErrorHandling ?? _definition.ErrorHandling;
-        var behavior = errorHandling?.OnErrorBehavior ?? ErrorBehavior.Fail;
+        PublishTerminal(new NodeExecutionFailed(nodeId, ExecutionSecrets.Error(Secrets, error), _executionId, nodeDuration));
 
-        // Phase 2.2.0b: Walk the active error boundary stack FIRST.
-        // If a boundary catches this exception, route to catch handler instead of falling through~ 🛡️
-        if (TryHandleWithBoundary(nodeId, error))
+        // §12.4: the boundary → retry / continue / fail decision is shared with SubGraphExecutor~ 🛡️
+        _failureCore.Handle(nodeId, error);
+    }
+
+    /// <summary>
+    /// <see cref="NodeFailureCore"/> callback for <see cref="ErrorBehavior.Continue"/>: treat the failed
+    /// node as completed for routing so the workflow proceeds~ ⚡.
+    /// </summary>
+    /// <summary>
+    /// 🚑 §12.7 <see cref="NodeFailureCore"/> callback: the failure is handled — skip the failed
+    /// node's downstream and run its handler path; the run carries on~.
+    /// </summary>
+    private void RunErrorHandler(string nodeId, string handlerId, Exception error)
+    {
+        // Settled for completion (history keeps it Failed), but not a reason to fail the run~
+        _failedNodes = _failedNodes.Remove(nodeId);
+        _completedNodes = _completedNodes.Add(nodeId);
+        // Start the handler BEFORE skipping downstream: skip propagation runs the completion check,
+        // which must already see the handler path as running~
+        _errorHandlers.Start(nodeId, handlerId, error);
+
+        // 🧯 Stage 7.8 — for a region stage, what follows the region runs unless the stage skips it~
+        if (_regionStops.Remove(nodeId, out var regionEnd))
         {
+            ContinueAfterRegionStop(nodeId, regionEnd);
             return;
         }
 
-        switch (behavior)
+        ExecuteReadySuccessors(nodeId, Arr.create(NoPortFires));
+    }
+
+    private void HandleErrorHandlerCompleted(SubGraphCompleted message)
+    {
+        if (!_errorHandlers.TryFinish(Sender, out var failedNodeId))
         {
-            case ErrorBehavior.Retry:
-                HandleRetryBehavior(nodeId, error, nodeDef, errorHandling);
-                break;
+            _log.Warning("⚠️ Unexpected SubGraphCompleted {SubGraphId} from {Sender}", message.SubGraphId, Sender);
+            return;
+        }
 
-            case ErrorBehavior.Continue:
-                _log.Warning("⚡ Continue-on-error: proceeding despite failure in node {NodeId}", nodeId);
+        Context.Unwatch(Sender);
+        _log.Info("🚑 Error handler for node {NodeId} finished~", failedNodeId);
+        ApplyConstructVariableUpdates(failedNodeId, message.VariableUpdates);
+        if (IsWorkflowComplete())
+        {
+            CompleteWorkflow();
+        }
+    }
 
-                // Treat as completed for successor execution purposes
-                // Remove from failed set to avoid double-counting in IsWorkflowComplete~ 🔄
-                _failedNodes = _failedNodes.Remove(nodeId);
-                _completedNodes = _completedNodes.Add(nodeId);
-                if (IsWorkflowComplete())
-                {
-                    // Complete with partial success
-                    CompleteWorkflow();
-                }
-                else
-                {
-                    ExecuteReadySuccessors(nodeId);
-                }
+    private void HandleErrorHandlerFailed(SubGraphFailed message)
+    {
+        if (!_errorHandlers.TryFinish(Sender, out var failedNodeId))
+        {
+            _log.Warning("⚠️ Unexpected SubGraphFailed {SubGraphId} from {Sender}", message.SubGraphId, Sender);
+            return;
+        }
 
-                break;
+        Context.Unwatch(Sender);
+        ApplyConstructVariableUpdates(failedNodeId, message.VariableUpdates);
+        FailWorkflow(new InvalidOperationException(
+            $"The error handler for node '{failedNodeId}' failed: {message.Error.Message}",
+            message.Error));
+    }
 
-            case ErrorBehavior.UseErrorHandler:
-                _log.Warning(
-                    "⚠️ UseErrorHandler behavior is not yet implemented — falling back to Fail for node {NodeId}. UwU",
-                    nodeId);
-                FailWorkflow(error);
-                break;
+    private void ContinueAfterNodeFailure(string nodeId)
+    {
+        // Remove from failed set to avoid double-counting in IsWorkflowComplete~ 🔄
+        _failedNodes = _failedNodes.Remove(nodeId);
+        _completedNodes = _completedNodes.Add(nodeId);
 
-            case ErrorBehavior.Fail:
-            default:
-                _log.Error("🛑 Fail-fast: stopping workflow execution due to failure in node {NodeId}", nodeId);
-                FailWorkflow(error);
-                break;
+        // 🧯 Stage 7.8 — a failed region stage carries on from the end of its region~
+        if (_regionStops.Remove(nodeId, out var regionEnd))
+        {
+            ContinueAfterRegionStop(nodeId, regionEnd);
+            return;
+        }
+
+        if (IsWorkflowComplete())
+        {
+            // Complete with partial success
+            CompleteWorkflow();
+        }
+        else
+        {
+            ExecuteReadySuccessors(nodeId);
         }
     }
 
     /// <summary>
-    /// Handles retry behavior when a node fails with <see cref="ErrorBehavior.Retry"/>.
-    /// Computes exponential backoff delay and schedules a <see cref="RetryNode"/> message~ 🔄✨.
+    /// <see cref="NodeFailureCore"/> callback for a retry: records the attempt, marks the node
+    /// Retrying, schedules a <see cref="RetryNode"/> after the backoff delay and publishes
+    /// <see cref="NodeRetrying"/>~ 🔄.
     /// </summary>
-    /// <remarks>
-    /// CopilotNote: The retry delay uses exponential backoff:
-    /// <c>delay = baseDelay * (backoffMultiplier ^ attemptIndex)</c>, capped at <c>MaxDelayMs</c>.
-    /// Scheduling is done via <c>Context.System.Scheduler.ScheduleTellOnce</c> to avoid blocking the actor! UwU 💖.
-    /// </remarks>
-    private void HandleRetryBehavior(string nodeId, Exception error, NodeDefinition? nodeDef, ErrorHandling? errorHandling)
+    private void ScheduleNodeRetry(NodeFailureCore.RetryDecision retry)
     {
-        var retryPolicy = nodeDef?.RetryPolicy ?? RetryPolicy.Default;
-        var currentAttempt = _nodeRetryAttempts.GetValueOrDefault(nodeId, 0) + 1;
+        var nodeId = retry.NodeId;
+        _lastNodeErrors[nodeId] = retry.Error;
+        _nodeRetryAttempts[nodeId] = retry.Attempt;
 
-        _lastNodeErrors[nodeId] = error;
-
-        if (currentAttempt >= retryPolicy.MaxAttempts)
-        {
-            _log.Error(
-                "🛑 Node {NodeId} exhausted all {MaxAttempts} retry attempts. Failing workflow~ 💔",
-                nodeId,
-                retryPolicy.MaxAttempts);
-            FailWorkflow(error);
-            return;
-        }
-
-        // Compute exponential backoff delay: baseDelay * multiplier^(attempt-1), capped at MaxDelayMs~ 📈
-        var attemptIndex = currentAttempt - 1;
-        var delay = (int)Math.Min(
-            retryPolicy.DelayMs * Math.Pow(retryPolicy.BackoffMultiplier, attemptIndex),
-            retryPolicy.MaxDelayMs);
-
-        _log.Warning(
-            "🔄 Scheduling retry {Attempt}/{MaxAttempts} for node {NodeId} in {DelayMs}ms (backoff)~ UwU",
-            currentAttempt,
-            retryPolicy.MaxAttempts,
-            nodeId,
-            delay);
-
-        // Update retry tracking
-        _nodeRetryAttempts[nodeId] = currentAttempt;
-
-        // Transition node state to Retrying~ 🔄
         TransitionNodeState(nodeId, NodeExecutionState.Retrying, DateTimeOffset.UtcNow);
 
-        // Schedule the retry after backoff delay — non-blocking, idiomatic Akka.NET! ✨
-        // We track the ICancelable so we can cancel it in PostStop (fixes AK1004)~ 🧹
-        var retryMessage = new RetryNode(nodeId, _executionId, currentAttempt, retryPolicy.MaxAttempts);
+        // Non-blocking, idiomatic Akka.NET! ✨ Tracked so PostStop can cancel it (fixes AK1004)~ 🧹
+        var retryMessage = new RetryNode(nodeId, _executionId, retry.Attempt, retry.MaxAttempts);
         var cancellable = Context.System.Scheduler.ScheduleTellOnceCancelable(
-            delay: TimeSpan.FromMilliseconds(delay),
+            delay: retry.Delay,
             receiver: Self,
             message: retryMessage,
             sender: Self);
         _pendingRetryCancellations[nodeId] = cancellable;
 
+        // The attempt count should survive a crash in the delay~
+        RequestCheckpointSave();
+
         // Publish NodeRetrying event for observability~ 📡
-        var retryingEvent = new NodeRetrying(nodeId, _executionId, currentAttempt, retryPolicy.MaxAttempts, error);
+        var retryingEvent = new NodeRetrying(nodeId, _executionId, retry.Attempt, retry.MaxAttempts, retry.Error);
         Context.Parent.Tell(retryingEvent);
         Context.System.EventStream.Publish(retryingEvent);
     }
@@ -1164,127 +1543,288 @@ public class WorkflowExecutor : ReceiveActor
     // ── Phase 2.2.2: Loop Execution ──────────────────────────────────────────────────────────────
 
     /// <summary>
-    /// Spawns a <see cref="LoopExecutorActor"/> for a loop node and tracks it in
-    /// <c>_pendingLoopNodes</c> so <see cref="IsWorkflowComplete"/> waits for it~ 🔁✨.
-    /// </summary>
-    private void SpawnLoopExecutor(string loopNodeId, Workflow.Core.Models.LoopRequest loop)
-    {
-        // Resolve body entry nodes (targets of loopBodyPort connections from the loop node)
-        var bodyEntryNodeIds = _definition.Connections
-            .Where(c => c.SourceNodeId == loopNodeId && c.SourcePortName == loop.LoopBodyPort)
-            .Select(c => c.TargetNodeId)
-            .ToList();
-
-        if (bodyEntryNodeIds.Count == 0)
-        {
-            _log.Warning(
-                "⚠️ LoopExecutor spawn: loop node '{LoopNodeId}' has no connections via '{LoopBodyPort}' port — " +
-                "completing loop immediately with 0 iterations~ 🔁",
-                loopNodeId, loop.LoopBodyPort);
-
-            // Complete loop immediately — fire done port
-            _nodeOutputs[loopNodeId] = new Dictionary<string, object?>
-            {
-                ["results"] = new List<object?>(),
-                ["count"] = 0,
-                ["errors"] = new List<string>(),
-            };
-            ExecuteReadySuccessors(loopNodeId, new LanguageExt.Arr<string>(new[] { loop.DonePort }));
-            return;
-        }
-
-        var bodyScopeIds = LoopExecutorActor.ComputeBodyScope(_definition, loopNodeId, bodyEntryNodeIds);
-
-        // Snapshot current variables/inputs as the initial context for condition evaluation
-        var initialContext = new Dictionary<string, object?>(_workflowInputs);
-        foreach (var (k, v) in _context.Variables)
-            initialContext[k] = v;
-
-        _pendingLoopNodes.Add(loopNodeId);
-
-        var actorName = $"loop-{loopNodeId.Replace(".", "-")}";
-        var loopActor = Context.ActorOf(
-            LoopExecutorActor.Props(
-                loopNodeId, loop, _definition,
-                bodyEntryNodeIds, bodyScopeIds,
-                _executionId, initialContext,
-                _serviceProvider, _executionCts.Token),
-            actorName);
-
-        Context.Watch(loopActor);
-
-        _log.Info(
-            "🔁 Spawned LoopExecutorActor '{ActorName}' for node '{LoopNodeId}': " +
-            "{BodyEntryCount} body entry nodes, {ScopeCount} scope nodes",
-            actorName, loopNodeId, bodyEntryNodeIds.Count, bodyScopeIds.Count);
-    }
-
-    /// <summary>
     /// Handles completion of all loop iterations — fires the <c>done</c> port successors~ ✅🔁.
     /// </summary>
     private void HandleLoopCompleted(LoopCompleted message)
     {
-        var loopNodeId = message.LoopNodeId;
-        _pendingLoopNodes.Remove(loopNodeId);
-        Context.Unwatch(Sender);
-
-        _log.Info("✅ Loop '{LoopNodeId}' completed with {Count} iteration(s)", loopNodeId,
-            message.Outputs.TryGetValue("count", out var cnt) ? cnt : "?");
-
-        // Store aggregated outputs so downstream 'done' nodes can read them
-        _nodeOutputs[loopNodeId] = message.Outputs
-            .ToDictionary(kv => kv.Key, kv => kv.Value);
-
-        if (IsWorkflowComplete())
+        if (DropIfTerminal(nameof(HandleLoopCompleted)))
         {
-            CompleteWorkflow();
             return;
         }
 
-        // Compute the body scope (all nodes reachable from loopBody port before looping back).
-        // These nodes were executed by LoopExecutorActor — WorkflowExecutor never ran them directly.
-        // Mark them as skipped here so IsWorkflowComplete() counts them and we don't re-fire them~ 🔁✨
-        var allOutgoingTargets = _definition.Connections
-            .Where(c => c.SourceNodeId == loopNodeId)
-            .Select(c => c.TargetNodeId)
-            .ToList();
+        // §10.3: the body's variable writes become visible before anything downstream runs~ 💾
+        ApplyConstructVariableUpdates(message.LoopNodeId, message.VariableUpdates);
+        Context.Unwatch(Sender);
 
-        var bodyScope = LoopExecutorActor
-            .ComputeBodyScope(_definition, loopNodeId, allOutgoingTargets)
-            .ToHashSet();
+        _constructs.OnLoopCompleted(message, TryCompleteWorkflow);
+    }
 
-        // CopilotNote: skipping body-scope nodes prevents double-execution on the done-port routing below.
-        foreach (var bodyScopeNodeId in bodyScope)
+    /// <summary>
+    /// 🌊 Phase 5.1.3 — the streaming regions in this workflow, detected once from connections and
+    /// port schemas. <c>RegionId</c> on a node is a designer hint the engine deliberately ignores~ 🗺️.
+    /// </summary>
+    private IReadOnlyList<Workflow.Engine.Streaming.StreamRegion> StreamRegions
+    {
+        get
         {
-            if (!_completedNodes.Contains(bodyScopeNodeId)
-                && !_failedNodes.Contains(bodyScopeNodeId)
-                && !_skippedNodes.Contains(bodyScopeNodeId))
+            if (_streamRegions is not null)
             {
-                _skippedNodes = _skippedNodes.Add(bodyScopeNodeId);
-                _log.Debug(
-                    "⏭️ Marked body-scope node '{NodeId}' as skipped (handled by LoopExecutor)~ 🔁",
-                    bodyScopeNodeId);
+                return _streamRegions;
+            }
+
+            var registry = _serviceProvider.GetService(typeof(Workflow.Modules.Abstractions.IModuleRegistry))
+                as Workflow.Modules.Abstractions.IModuleRegistry;
+            _streamRegions = Workflow.Engine.Streaming.StreamRegionDetector.Regions(
+                _definition,
+                nodeId =>
+                {
+                    var node = GetNodeDefinition(nodeId);
+                    // §9.4: detect regions from the version the node will actually run (pins included)~
+                    return node is null ? null : Workflow.Modules.ModuleResolution.Resolve(registry, node).Module?.Schema;
+                });
+
+            if (_streamRegions.Count > 0)
+            {
+                _log.Info("🌊 Detected {RegionCount} streaming region(s) in this workflow", _streamRegions.Count);
+            }
+
+            return _streamRegions;
+        }
+    }
+
+    /// <summary>Finds the streaming region a node belongs to, or null~ 🔎.</summary>
+    private Workflow.Engine.Streaming.StreamRegion? FindStreamRegion(string nodeId)
+        => StreamRegions.FirstOrDefault(r => r.NodeIds.Contains(nodeId, StringComparer.Ordinal));
+
+    /// <summary>Spawns a <see cref="StreamRegionExecutor"/> for a region whose source was reached~ 🌊.</summary>
+    private void ExecuteStreamRegionNode(Workflow.Engine.Streaming.StreamRegion region, string sourceNodeId)
+    {
+        var now = DateTimeOffset.UtcNow;
+
+        // Every member is "running" for the region's lifetime — the monitor shows the whole
+        // pipeline lighting up at once, which is what actually happens~ 📡
+        // (A re-run after a failure starts from clean: earlier results don't count twice.)
+        foreach (var memberId in region.NodeIds)
+        {
+            _completedNodes = _completedNodes.Remove(memberId);
+            _skippedNodes = _skippedNodes.Remove(memberId);
+            _failedNodes = _failedNodes.Remove(memberId);
+            TransitionNodeState(memberId, NodeExecutionState.Running, now);
+            _context = _context.WithNodeStarted(memberId, now);
+            _runningNodes = _runningNodes.Add(memberId);
+        }
+
+        var inputs = GatherNodeInputs(sourceNodeId);
+        _nodeInputs[sourceNodeId] = new Dictionary<string, object?>(inputs);
+
+        var actor = Context.ActorOf(
+            StreamRegionExecutor.Props(
+                region,
+                _definition,
+                inputs,
+                _context.Variables,
+                _executionId,
+                _serviceProvider,
+                _executionCts.Token),
+            $"stream-region-{region.Index}-{Guid.NewGuid():N}");
+
+        Context.Watch(actor);
+        actor.Tell(new ExecuteStreamRegion());
+    }
+
+    /// <summary>
+    /// Handles a completed streaming region: every member node is marked complete, the terminal
+    /// stage's outputs are stored under its node id, and ordinary port dispatch resumes~ 🌊✅.
+    /// </summary>
+    private void HandleStreamRegionCompleted(StreamRegionCompleted message)
+    {
+        if (DropIfTerminal(nameof(HandleStreamRegionCompleted)))
+        {
+            return;
+        }
+
+        Context.Unwatch(Sender);
+
+        var now = DateTimeOffset.UtcNow;
+
+        foreach (var nodeId in message.NodeIds)
+        {
+            _runningNodes = _runningNodes.Remove(nodeId);
+            _completedNodes = _completedNodes.Add(nodeId);
+            TransitionNodeState(nodeId, NodeExecutionState.Completed, now);
+
+            // Per-stage item counts are the streaming equivalent of a node's outputs for
+            // observability — cheap, and the only per-node number that means anything here~ 📊
+            if (message.ItemCounts.TryGetValue(nodeId, out var itemCount))
+            {
+                var outputs = new Dictionary<string, object?> { ["itemCount"] = itemCount };
+
+                // 🧯 Skipped items surface on the node's 'errors' output so a designer can wire a
+                // stage's error path to a logger or dead-letter branch.
+                if (message.ItemErrors?.TryGetValue(nodeId, out var errors) == true)
+                {
+                    outputs["errors"] = errors;
+                    outputs["errorCount"] = (long)errors.Count;
+                }
+
+                _nodeOutputs[nodeId] = outputs;
             }
         }
 
+        // The terminal stage's real outputs win over the item-count placeholder~
+        _nodeOutputs[message.TerminalNodeId] = new Dictionary<string, object?>(message.Outputs);
+
+        // 🧯 Stage 7.8 — every stage gets a history record, like a batch node~
+        foreach (var nodeId in message.NodeIds)
+        {
+            RecordRegionStage(nodeId, NodeExecutionState.Completed, message.Duration, null);
+        }
+
+        // 📡 Each stage reports its completion like a batch node does (clients get NodeCompleted)~
+        foreach (var nodeId in message.NodeIds)
+        {
+            PublishTerminal(new NodeExecutionCompleted(nodeId, HashMap<string, object?>.Empty, _executionId, message.Duration));
+        }
+
+        _log.Info(
+            "🌊 Streaming region {RegionIndex} completed in {Duration}ms across {NodeCount} node(s)",
+            message.RegionIndex,
+            (long)message.Duration.TotalMilliseconds,
+            message.NodeIds.Count);
+
+        // 📡 Per-stage throughput for the monitor — published on the EventStream the 3.2 bridge
+        // already forwards to SignalR, so no engine→API coupling is introduced here~
+        var progressEvent = new StreamRegionProgress(
+            _executionId,
+            message.RegionIndex,
+            message.ItemCounts,
+            message.Duration,
+            now);
+        Context.Parent.Tell(progressEvent);
+        Context.System.EventStream.Publish(progressEvent);
+
         if (IsWorkflowComplete())
         {
             CompleteWorkflow();
             return;
         }
 
-        // Fire only connections that are NOT body-scope targets (i.e., the 'done' port out-edges)~
-        var donePorts = _definition.Connections
-            .Where(c => c.SourceNodeId == loopNodeId && !bodyScope.Contains(c.TargetNodeId))
-            .Select(c => c.SourcePortName)
-            .Distinct()
-            .ToList();
+        ExecuteReadySuccessors(message.TerminalNodeId);
+    }
 
-        if (donePorts.Count > 0)
+    /// <summary>
+    /// Handles a failed streaming region — treated exactly like a node failure so retries, error
+    /// handling and enclosing try/catch boundaries all behave as usual~ 🌊❌.
+    /// </summary>
+    private void HandleStreamRegionFailed(StreamRegionFailed message)
+    {
+        if (DropIfTerminal(nameof(HandleStreamRegionFailed)))
         {
-            ExecuteReadySuccessors(loopNodeId, new LanguageExt.Arr<string>(donePorts));
+            return;
         }
-        // If there are no done-port edges, all reachable work is body-scope → already complete above.
+
+        Context.Unwatch(Sender);
+
+        var now = DateTimeOffset.UtcNow;
+        var failedNodeId = message.FailedNodeId;
+        var order = message.ChainOrder.Count > 0 ? message.ChainOrder : message.NodeIds;
+        var (before, after) = Workflow.Engine.Streaming.RegionErrorHandling.Around(order, failedNodeId);
+        var elapsed = _context.NodeTimings.Find(failedNodeId).Bind(t => t.StartTime).Map(s => now - s).IfNone(TimeSpan.Zero);
+
+        // 🧯 Stage 7.8 — stages before the failed one did their part: Completed, with their counts~
+        foreach (var nodeId in before)
+        {
+            _runningNodes = _runningNodes.Remove(nodeId);
+            _completedNodes = _completedNodes.Add(nodeId);
+            TransitionNodeState(nodeId, NodeExecutionState.Completed, now);
+            if (message.ItemCounts.TryGetValue(nodeId, out var itemCount))
+            {
+                _nodeOutputs[nodeId] = new Dictionary<string, object?> { ["itemCount"] = itemCount };
+            }
+
+            RecordRegionStage(nodeId, NodeExecutionState.Completed, elapsed, null);
+        }
+
+        // ...stages after it never got their items: Skipped, saying why~
+        var reason = Workflow.Engine.Streaming.RegionErrorHandling.SkipReason(failedNodeId);
+        foreach (var nodeId in after)
+        {
+            _runningNodes = _runningNodes.Remove(nodeId);
+            if (!_completedNodes.Contains(nodeId) && !_skippedNodes.Contains(nodeId))
+            {
+                _skippedNodes = _skippedNodes.Add(nodeId);
+                TransitionNodeState(nodeId, NodeExecutionState.Skipped, now);
+                RecordRegionStage(nodeId, NodeExecutionState.Skipped, TimeSpan.Zero, reason);
+            }
+        }
+
+        _log.Error(
+            message.Error,
+            "🌊 Streaming region {RegionIndex} failed at stage {NodeId}: {Error}",
+            message.RegionIndex,
+            failedNodeId,
+            message.Error.Message);
+
+        // Continue / an error handler carry on from the region's last stage; a per-item stage that
+        // already retried the item in place doesn't get the region re-run on top~
+        _regionStops[failedNodeId] = order[^1];
+        if (message.ItemRetriesExhausted)
+        {
+            _nodeRetryAttempts[failedNodeId] = int.MaxValue / 2;
+        }
+
+        HandleNodeFailure(failedNodeId, message.Error);
+    }
+
+    /// <summary>
+    /// 🧯 Stage 7.8 — after continue / an error handler on a failed region stage: the rest of the
+    /// region can't run, so carry on from its last stage — running what follows (the default), or
+    /// skipping it when the stage says so (<c>regionSkipWhatFollows</c>).
+    /// </summary>
+    private void ContinueAfterRegionStop(string failedNodeId, string regionEnd)
+    {
+        if (IsWorkflowComplete())
+        {
+            CompleteWorkflow();
+            return;
+        }
+
+        if (Workflow.Engine.Streaming.RegionErrorHandling.Flag(GetNodeDefinition(failedNodeId), Workflow.Engine.Streaming.RegionErrorHandling.SkipWhatFollowsKey))
+        {
+            foreach (var successorId in _nodeSuccessors.GetValueOrDefault(regionEnd, new List<string>()))
+            {
+                _dispatchCore!.TrySkipNodeDownstream(successorId);
+            }
+
+            if (IsWorkflowComplete())
+            {
+                CompleteWorkflow();
+            }
+
+            return;
+        }
+
+        ExecuteReadySuccessors(regionEnd);
+    }
+
+    /// <summary>🧯 Stage 7.8 — a history record for a region stage (completed, or skipped with a reason).</summary>
+    private void RecordRegionStage(string nodeId, NodeExecutionState state, TimeSpan duration, string? skipReason)
+    {
+        var now = DateTimeOffset.UtcNow;
+        var outputs = _nodeOutputs.TryGetValue(nodeId, out var captured) ? new Dictionary<string, object?>(captured) : null;
+        QueueRecordNodeExecution(new NodeExecutionRecord(
+            ExecutionId: _executionId,
+            NodeId: nodeId,
+            State: state,
+            StartedAt: now - duration,
+            CompletedAt: now,
+            Inputs: null,
+            Outputs: Secrets.Map(outputs),
+            Error: null,
+            Duration: duration,
+            LoopId: _loopContextStack.Count > 0 ? _loopContextStack.Peek().LoopId : null,
+            LoopIteration: _loopContextStack.Count > 0 ? _loopContextStack.Peek().Iteration : null,
+            Metadata: skipReason is null ? null : new Dictionary<string, object?> { [Workflow.Engine.Streaming.RegionErrorHandling.SkipReasonKey] = skipReason }));
     }
 
     /// <summary>
@@ -1292,8 +1832,16 @@ public class WorkflowExecutor : ReceiveActor
     /// </summary>
     private void HandleLoopFailed(LoopFailed message)
     {
+        if (DropIfTerminal(nameof(HandleLoopFailed)))
+        {
+            return;
+        }
+
+        // §10.3: the body's variable writes become visible before anything downstream runs~ 💾
+        ApplyConstructVariableUpdates(message.LoopNodeId, message.VariableUpdates);
+
         var loopNodeId = message.LoopNodeId;
-        _pendingLoopNodes.Remove(loopNodeId);
+        _constructs.OnFailed(loopNodeId);
         Context.Unwatch(Sender);
 
         _log.Error(
@@ -1308,173 +1856,20 @@ public class WorkflowExecutor : ReceiveActor
     // ── Phase 2.2.3a: Parallel Execution ─────────────────────────────────────────────────────────
 
     /// <summary>
-    /// Spawns a <see cref="ParallelExecutionCoordinator"/> for a parallel node and tracks it in
-    /// <c>_pendingParallelNodes</c> so <see cref="IsWorkflowComplete"/> waits for it~ 🌐✨.
-    /// </summary>
-    private void SpawnParallelExecutor(string parallelNodeId, Workflow.Core.Models.ParallelRequest parallel)
-    {
-        // Pre-compute the union of branch scopes — these nodes will be driven by SubGraphExecutors,
-        // not by us; we mark them skipped here to prevent double-execution from the done-port routing
-        // that follows ParallelCompleted (same fix as Phase 2.2.2 loops)~ 🌐✨
-        var unionScope = new System.Collections.Generic.HashSet<string>(StringComparer.Ordinal);
-        var anyEntries = false;
-
-        // Phase 2.2.3b: detect overlap across branch scopes — convergent patterns must use FanInModule~ 🪄
-        var overlapping = new System.Collections.Generic.HashSet<string>(StringComparer.Ordinal);
-
-        // Phase 2.2.3b: resolve branch ports — per-item mode uses the single BranchPort,
-        // static mode uses the BranchPorts list~ 🌟🌐
-        var portsToScope = parallel.Items is not null
-            ? new[] { parallel.BranchPort }
-            : parallel.BranchPorts;
-
-        foreach (var port in portsToScope)
-        {
-            var entries = _definition.Connections
-                .Where(c => c.SourceNodeId == parallelNodeId && c.SourcePortName == port)
-                .Select(c => c.TargetNodeId)
-                .ToList();
-            if (entries.Count == 0)
-            {
-                continue;
-            }
-
-            anyEntries = true;
-            var thisBranch = new System.Collections.Generic.HashSet<string>(
-                ParallelExecutionCoordinator.ComputeBranchScope(_definition, parallelNodeId, entries),
-                StringComparer.Ordinal);
-
-            // Detect overlap with any previously-seen branch~
-            foreach (var n in thisBranch)
-            {
-                if (!unionScope.Add(n))
-                {
-                    overlapping.Add(n);
-                }
-            }
-        }
-
-        // Per-item mode: an empty Items collection is a valid no-op (0 branches), distinct from
-        // "no connections" (degenerate). Treat as immediate-complete only when the port itself is unwired~
-        if (parallel.Items is not null && parallel.Items.Count == 0)
-        {
-            _log.Info(
-                "🌟 ParallelExecutor '{NodeId}' per-item fan-out: empty items collection — completing with 0 work~",
-                parallelNodeId);
-            _nodeOutputs[parallelNodeId] = new Dictionary<string, object?>
-            {
-                ["results"] = new List<object?>(),
-                ["count"] = 0,
-            };
-            ExecuteReadySuccessors(parallelNodeId, new LanguageExt.Arr<string>(new[] { parallel.DonePort }));
-            return;
-        }
-
-        if (overlapping.Count > 0)
-        {
-            // Defensive guard (Phase 2.2.3b carry-over): branch scopes overlap.
-            // Use builtin.fanin (2.2.3b) for convergent patterns instead of letting both branches
-            // claim the same nodes (which produces ambiguous skip-marking + double execution risk)~ 🪄
-            var nodes = string.Join(", ", overlapping);
-            _log.Warning(
-                "⚠️ ParallelExecutor '{NodeId}': branch scopes overlap on node(s) [{Overlap}]. " +
-                "For convergent patterns, terminate branches at a 'builtin.fanin' barrier node instead. " +
-                "Continuing with first-branch-wins skip-marking semantics for now~ 🪄",
-                parallelNodeId, nodes);
-        }
-
-        if (!anyEntries)
-        {
-            _log.Warning(
-                "⚠️ ParallelExecutor spawn: parallel node '{NodeId}' has no branch connections — " +
-                "completing immediately with 0 branches~ 🌐",
-                parallelNodeId);
-
-            _nodeOutputs[parallelNodeId] = new Dictionary<string, object?>
-            {
-                ["results"] = new List<object?>(),
-                ["count"] = 0,
-            };
-            ExecuteReadySuccessors(parallelNodeId, new LanguageExt.Arr<string>(new[] { parallel.DonePort }));
-            return;
-        }
-
-        // Pre-mark branch-scope nodes skipped so HandleParallelCompleted's done-port routing
-        // doesn't re-fire them~
-        foreach (var nid in unionScope)
-        {
-            if (!_completedNodes.Contains(nid)
-                && !_failedNodes.Contains(nid)
-                && !_skippedNodes.Contains(nid))
-            {
-                _skippedNodes = _skippedNodes.Add(nid);
-            }
-        }
-
-        // Snapshot inputs + variables as initial branch context~
-        var initialContext = new Dictionary<string, object?>(_workflowInputs);
-        foreach (var (k, v) in _context.Variables)
-            initialContext[k] = v;
-
-        _pendingParallelNodes.Add(parallelNodeId);
-
-        var actorName = $"par-{parallelNodeId.Replace(".", "-")}";
-        var coordinator = Context.ActorOf(
-            ParallelExecutionCoordinator.Props(
-                parallelNodeId, parallel, _definition,
-                _executionId, initialContext,
-                _serviceProvider, _executionCts.Token),
-            actorName);
-
-        Context.Watch(coordinator);
-
-        _log.Info(
-            "🌐 Spawned ParallelExecutionCoordinator '{ActorName}' for node '{ParallelNodeId}': " +
-            "{BranchCount} branch(es), {ScopeCount} scope nodes pre-marked",
-            actorName, parallelNodeId, parallel.BranchPorts.Count, unionScope.Count);
-    }
-
-    /// <summary>
     /// Handles successful completion of all parallel branches — fires the <c>done</c> port successors~ ✅🌐.
     /// </summary>
     private void HandleParallelCompleted(ParallelCompleted message)
     {
-        var parallelNodeId = message.ParallelNodeId;
-        _pendingParallelNodes.Remove(parallelNodeId);
-        Context.Unwatch(Sender);
-
-        _log.Info("✅ Parallel '{ParallelNodeId}' completed with {Count} branch(es)",
-            parallelNodeId,
-            message.Outputs.TryGetValue("count", out var cnt) ? cnt : "?");
-
-        _nodeOutputs[parallelNodeId] = message.Outputs.ToDictionary(kv => kv.Key, kv => kv.Value);
-
-        if (IsWorkflowComplete())
+        if (DropIfTerminal(nameof(HandleParallelCompleted)))
         {
-            CompleteWorkflow();
             return;
         }
 
-        // Done-port routing: only fire connections that aren't branch-scope (those are already skipped)~
-        // We compute the union scope again to filter out branch out-edges from the source node itself~
-        var unionScope = new System.Collections.Generic.HashSet<string>(StringComparer.Ordinal);
-        foreach (var conn in _definition.Connections.Where(c => c.SourceNodeId == parallelNodeId))
-        {
-            // Any node we already marked skipped (pre-marked above) is in scope.
-            if (_skippedNodes.Contains(conn.TargetNodeId))
-                unionScope.Add(conn.TargetNodeId);
-        }
+        // §10.3: the body's variable writes become visible before anything downstream runs~ 💾
+        ApplyConstructVariableUpdates(message.ParallelNodeId, message.VariableUpdates);
+        Context.Unwatch(Sender);
 
-        var donePorts = _definition.Connections
-            .Where(c => c.SourceNodeId == parallelNodeId && !unionScope.Contains(c.TargetNodeId))
-            .Select(c => c.SourcePortName)
-            .Distinct()
-            .ToList();
-
-        if (donePorts.Count > 0)
-        {
-            ExecuteReadySuccessors(parallelNodeId, new LanguageExt.Arr<string>(donePorts));
-        }
+        _constructs.OnParallelCompleted(message, TryCompleteWorkflow);
     }
 
     /// <summary>
@@ -1482,8 +1877,16 @@ public class WorkflowExecutor : ReceiveActor
     /// </summary>
     private void HandleParallelFailed(ParallelFailed message)
     {
+        if (DropIfTerminal(nameof(HandleParallelFailed)))
+        {
+            return;
+        }
+
+        // §10.3: the body's variable writes become visible before anything downstream runs~ 💾
+        ApplyConstructVariableUpdates(message.ParallelNodeId, message.VariableUpdates);
+
         var parallelNodeId = message.ParallelNodeId;
-        _pendingParallelNodes.Remove(parallelNodeId);
+        _constructs.OnFailed(parallelNodeId);
         Context.Unwatch(Sender);
 
         _log.Error(
@@ -1497,107 +1900,21 @@ public class WorkflowExecutor : ReceiveActor
     // ── Phase 2.2.4: TryCatch Execution ──────────────────────────────────────────────────────────
 
     /// <summary>
-    /// Spawns a <see cref="TryCatchExecutorActor"/> for a trycatch node and tracks it in
-    /// <c>_pendingTryCatchNodes</c> so <see cref="IsWorkflowComplete"/> waits for it~ 🛡️✨.
-    /// </summary>
-    private void SpawnTryCatchExecutor(string tryCatchNodeId, Workflow.Core.Models.TryCatchRequest request)
-    {
-        // Pre-compute union of all branch scopes (try + catch + finally) and pre-mark as skipped
-        // so IsWorkflowComplete() counts them once the executor completes~ 🛡️✨
-        var allBranchPorts = new[] { request.TryPort, request.CatchPort, request.FinallyPort };
-        var unionScope = new System.Collections.Generic.HashSet<string>(StringComparer.Ordinal);
-
-        foreach (var port in allBranchPorts)
-        {
-            var entries = _definition.Connections
-                .Where(c => c.SourceNodeId == tryCatchNodeId && c.SourcePortName == port)
-                .Select(c => c.TargetNodeId)
-                .ToList();
-
-            if (entries.Count == 0) continue;
-
-            var branchScope = TryCatchExecutorActor.ComputeScope(_definition, tryCatchNodeId, entries);
-            foreach (var n in branchScope)
-            {
-                unionScope.Add(n);
-            }
-        }
-
-        // Pre-mark branch-scope nodes as skipped (TryCatchExecutorActor runs them internally)~
-        foreach (var scopeNodeId in unionScope)
-        {
-            if (!_completedNodes.Contains(scopeNodeId)
-                && !_failedNodes.Contains(scopeNodeId)
-                && !_skippedNodes.Contains(scopeNodeId))
-            {
-                _skippedNodes = _skippedNodes.Add(scopeNodeId);
-                _log.Debug(
-                    "⏭️ Pre-marked trycatch branch-scope node '{NodeId}' as skipped for '{TryCatchNodeId}'~ 🛡️",
-                    scopeNodeId, tryCatchNodeId);
-            }
-        }
-
-        _pendingTryCatchNodes.Add(tryCatchNodeId);
-
-        var actorName = $"tc-{tryCatchNodeId.Replace(".", "-")}";
-        var tcActor = Context.ActorOf(
-            TryCatchExecutorActor.Props(
-                tryCatchNodeId, request, _definition,
-                _executionId, _serviceProvider, _executionCts.Token),
-            actorName);
-
-        Context.Watch(tcActor);
-
-        _log.Info(
-            "🛡️ Spawned TryCatchExecutorActor '{ActorName}' for node '{TryCatchNodeId}' " +
-            "(rethrow={Rethrow}, catchTypes={CatchTypes}, {ScopeCount} branch-scope nodes pre-marked)",
-            actorName, tryCatchNodeId, request.Rethrow,
-            request.CatchTypes is null ? "any" : string.Join(",", request.CatchTypes),
-            unionScope.Count);
-    }
-
-    /// <summary>
     /// Handles successful completion of a try/catch/finally sequence — fires the <c>done</c>
     /// port successors of the trycatch node~ ✅🛡️.
     /// </summary>
     private void HandleTryCatchCompleted(TryCatchCompleted message)
     {
-        var tryCatchNodeId = message.TryCatchNodeId;
-        _pendingTryCatchNodes.Remove(tryCatchNodeId);
-        Context.Unwatch(Sender);
-
-        _log.Info(
-            "✅ TryCatch '{TryCatchNodeId}' sequence completed (success={Success})",
-            tryCatchNodeId,
-            message.Outputs.TryGetValue("success", out var s) ? s : "?");
-
-        // Store outputs so downstream 'done' nodes can read them~
-        _nodeOutputs[tryCatchNodeId] = message.Outputs.ToDictionary(kv => kv.Key, kv => kv.Value);
-
-        if (IsWorkflowComplete())
+        if (DropIfTerminal(nameof(HandleTryCatchCompleted)))
         {
-            CompleteWorkflow();
             return;
         }
 
-        // Fire 'done' port connections (connections from tryCatchNode that don't target the branch scopes)~
-        var allBranchPorts = new[] { "try", "catch", "finally" };
-        var branchTargets = _definition.Connections
-            .Where(c => c.SourceNodeId == tryCatchNodeId && allBranchPorts.Contains(c.SourcePortName))
-            .Select(c => c.TargetNodeId)
-            .ToHashSet(StringComparer.Ordinal);
+        // §10.3: the body's variable writes become visible before anything downstream runs~ 💾
+        ApplyConstructVariableUpdates(message.TryCatchNodeId, message.VariableUpdates);
+        Context.Unwatch(Sender);
 
-        var donePorts = _definition.Connections
-            .Where(c => c.SourceNodeId == tryCatchNodeId && !branchTargets.Contains(c.TargetNodeId))
-            .Select(c => c.SourcePortName)
-            .Distinct()
-            .ToList();
-
-        if (donePorts.Count > 0)
-        {
-            ExecuteReadySuccessors(tryCatchNodeId, new LanguageExt.Arr<string>(donePorts));
-        }
-        // If no done-port connections, all work is in branch scope → completion check above handles it~
+        _constructs.OnTryCatchCompleted(message, TryCompleteWorkflow);
     }
 
     /// <summary>
@@ -1606,8 +1923,16 @@ public class WorkflowExecutor : ReceiveActor
     /// </summary>
     private void HandleTryCatchFailed(TryCatchFailed message)
     {
+        if (DropIfTerminal(nameof(HandleTryCatchFailed)))
+        {
+            return;
+        }
+
+        // §10.3: the body's variable writes become visible before anything downstream runs~ 💾
+        ApplyConstructVariableUpdates(message.TryCatchNodeId, message.VariableUpdates);
+
         var tryCatchNodeId = message.TryCatchNodeId;
-        _pendingTryCatchNodes.Remove(tryCatchNodeId);
+        _constructs.OnFailed(tryCatchNodeId);
         Context.Unwatch(Sender);
 
         _log.Error(
@@ -1617,6 +1942,50 @@ public class WorkflowExecutor : ReceiveActor
 
         // Reuse the shared node failure path (outer error boundary + fail-fast)~
         HandleNodeFailure(tryCatchNodeId, message.Error);
+    }
+
+    // ── Database Transaction Execution ───────────────────────────────────────────────────────────
+
+    /// <summary>
+    /// Handles transaction completion — stores outputs and fires committed/rolledBack successors~ ✅💼.
+    /// </summary>
+    private void HandleTransactionCompleted(TransactionCompleted message)
+    {
+        if (DropIfTerminal(nameof(HandleTransactionCompleted)))
+        {
+            return;
+        }
+
+        // §10.3: the body's variable writes become visible before anything downstream runs~ 💾
+        ApplyConstructVariableUpdates(message.TransactionNodeId, message.VariableUpdates);
+        Context.Unwatch(Sender);
+
+        _constructs.OnTransactionCompleted(message, TryCompleteWorkflow);
+    }
+
+    /// <summary>
+    /// Handles transaction infrastructure failure — routes via the shared node failure path~ ❌💼.
+    /// </summary>
+    private void HandleTransactionFailed(TransactionFailed message)
+    {
+        if (DropIfTerminal(nameof(HandleTransactionFailed)))
+        {
+            return;
+        }
+
+        // §10.3: the body's variable writes become visible before anything downstream runs~ 💾
+        ApplyConstructVariableUpdates(message.TransactionNodeId, message.VariableUpdates);
+
+        var transactionNodeId = message.TransactionNodeId;
+        _constructs.OnFailed(transactionNodeId);
+        Context.Unwatch(Sender);
+
+        _log.Error(
+            message.Error,
+            "❌ Transaction '{TransactionNodeId}' failed: {Error}",
+            transactionNodeId, message.Error.Message);
+
+        HandleNodeFailure(transactionNodeId, message.Error);
     }
 
     /// <summary>
@@ -1687,12 +2056,18 @@ public class WorkflowExecutor : ReceiveActor
     /// </remarks>
     private bool TryHandleWithBoundary(string nodeId, Exception error)
     {
-        if (_boundaryStack.Count == 0) return false;
+        if (_boundaryStack.Count == 0)
+        {
+            return false;
+        }
 
         // Walk from innermost outward
         foreach (var boundary in _boundaryStack)
         {
-            if (!boundary.Catches(error)) continue;
+            if (!boundary.Catches(error))
+            {
+                continue;
+            }
 
             _log.Warning(
                 "🛡️ Error boundary '{BoundaryId}' caught exception from node '{NodeId}': {Error}. Routing to catch handler~ ✨",
@@ -1740,6 +2115,11 @@ public class WorkflowExecutor : ReceiveActor
     /// </remarks>
     private void HandleRetryNode(RetryNode message)
     {
+        if (DropIfTerminal(nameof(HandleRetryNode)))
+        {
+            return;
+        }
+
         var nodeId = message.NodeId;
 
         _log.Info(
@@ -1760,6 +2140,15 @@ public class WorkflowExecutor : ReceiveActor
             Context.Unwatch(oldActor);
             Context.Stop(oldActor);
             _nodeActors.Remove(nodeId);
+        }
+
+        // 🧯 Stage 7.8 — a region stage can't re-run alone: its region re-runs from the source~
+        _regionStops.Remove(nodeId);
+        if (FindStreamRegion(nodeId) is { } region
+            && region.SourceNodeIds.FirstOrDefault() is { } sourceId
+            && !string.Equals(sourceId, nodeId, StringComparison.Ordinal))
+        {
+            nodeId = sourceId;
         }
 
         // Re-execute the node — this will create a fresh NodeExecutor actor~ 🚀
@@ -1840,6 +2229,9 @@ public class WorkflowExecutor : ReceiveActor
                 }
             }
         }
+
+        // Nodes whose checkpoint was saved while paused start now~
+        ReleaseClearedNodes();
     }
 
     #endregion
@@ -1866,6 +2258,12 @@ public class WorkflowExecutor : ReceiveActor
 
         var now = DateTimeOffset.UtcNow;
 
+        // §12.3: cancel the execution token like Complete/FailWorkflow do. Every construct actor
+        // (loop, parallel, try/catch, transaction, stream region) links its own token to this one, so
+        // in-flight iterations/branches stop cooperatively (a transaction still rolls back) — no need
+        // to Context.Stop them. Their late Completed/Failed replies are dropped by DropIfTerminal.
+        _executionCts.Cancel();
+
         // Cancel all running nodes
         foreach (var (nodeId, actor) in _nodeActors.ToList())
         {
@@ -1889,13 +2287,16 @@ public class WorkflowExecutor : ReceiveActor
 
         // Notify parent
         var partialOutputs = GatherWorkflowOutputs();
+        var cancelled = new OperationCanceledException("Workflow execution was cancelled");
         Context.Parent.Tell(new WorkflowFailed(
             _executionId,
-            new OperationCanceledException("Workflow execution was cancelled"),
+            cancelled,
             _executionTimer.Elapsed,
             partialOutputs.Count > 0
                 ? Option<HashMap<string, object?>>.Some(partialOutputs.ToHashMap())
-                : Option<HashMap<string, object?>>.None));
+                : Option<HashMap<string, object?>>.None) { Cancelled = true });
+        PublishTerminal(new WorkflowFailed(_executionId, ExecutionSecrets.Error(Secrets, cancelled), _executionTimer.Elapsed, Option<HashMap<string, object?>>.None) { Cancelled = true });
+        StopWhenPersisted();
     }
 
     #endregion
@@ -1965,17 +2366,34 @@ public class WorkflowExecutor : ReceiveActor
     /// </summary>
     private void SaveSnapshotAsync()
     {
-        if (_stateStore == null && _executionHistoryRepository == null)
+        if (_ownershipLost || (_stateStore == null && _executionHistoryRepository == null))
         {
             return;
         }
 
         var snapshot = _context;
 
+        // 🔒 §10.6 — the history copy of the error hides secrets; the state-store snapshot stays
+        // verbatim (resume needs it; storage at rest is out of scope, plan 03 Finding D)~
+        // (IfNoneUnsafe: LanguageExt's Match throws when a branch returns null.)
+        var historyError = Secrets.Text(snapshot.Error.IfNoneUnsafe((string?)null));
+
+        _pendingPersistence++;
         Task.Run(
             async () =>
             {
                 var errors = new List<string>();
+                try
+                {
+                    if (!await StillOwnedAsync().ConfigureAwait(false))
+                    {
+                        return new PersistenceSnapshotSaved(false, NoLongerOwned);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    return new PersistenceSnapshotSaved(false, $"ownership check failed: {ex.Message}");
+                }
 
                 if (_executionHistoryRepository != null
                     && _executionRecordReady
@@ -1987,7 +2405,7 @@ public class WorkflowExecutor : ReceiveActor
                             _executionId,
                             snapshot.State,
                             snapshot.EndTime.Match(Some: x => (DateTimeOffset?)x, None: () => null),
-                            snapshot.Error.Match(Some: x => x, None: () => null)).ConfigureAwait(false);
+                            historyError).ConfigureAwait(false);
                     }
                     catch (Exception ex)
                     {
@@ -2023,6 +2441,18 @@ public class WorkflowExecutor : ReceiveActor
     /// </summary>
     private void HandleTerminated(Terminated message)
     {
+        if (_ownershipLost)
+        {
+            return;
+        }
+
+        // §12.7: a handler path stopped without reporting~
+        if (_errorHandlers.TryFinish(message.ActorRef, out var handledNodeId))
+        {
+            FailWorkflow(new InvalidOperationException($"The error handler for node '{handledNodeId}' stopped unexpectedly."));
+            return;
+        }
+
         var terminatedNodeId = _nodeActors
             .FirstOrDefault(kv => kv.Value.Equals(message.ActorRef))
             .Key;
@@ -2058,11 +2488,25 @@ public class WorkflowExecutor : ReceiveActor
     {
         // All nodes must be in a terminal state (completed, failed-continue, or skipped),
         // AND no loop actors are still running iterations~ 🔁
+        // A node in retry backoff sits in _failedNodes, so also wait for pending retries~ 🔄
         return _runningNodes.Count == 0 &&
-               _pendingLoopNodes.Count == 0 &&
-               _pendingParallelNodes.Count == 0 &&
-               _pendingTryCatchNodes.Count == 0 &&
+               _gate?.HasPending != true &&
+               _pendingRetryCancellations.Count == 0 &&
+               _constructs.RunningCount == 0 &&
+               _errorHandlers.RunningCount == 0 &&
                _completedNodes.Count + _failedNodes.Count + _skippedNodes.Count >= _definition.Nodes.Count;
+    }
+
+    /// <summary><see cref="ConstructSpawnCore"/> callback: completes the run if everything is done~ ✅.</summary>
+    private bool TryCompleteWorkflow()
+    {
+        if (!IsWorkflowComplete())
+        {
+            return false;
+        }
+
+        CompleteWorkflow();
+        return true;
     }
 
     /// <summary>
@@ -2099,7 +2543,11 @@ public class WorkflowExecutor : ReceiveActor
     private void CompleteWorkflow()
     {
         // Guard against double-completion (port-aware skip propagation may call this concurrently)~ 🛡️
-        if (_context.State == ExecutionState.Completed) return;
+        if (_context.State == ExecutionState.Completed)
+        {
+            return;
+        }
+
         var now = DateTimeOffset.UtcNow;
         _executionTimer.Stop();
 
@@ -2128,6 +2576,8 @@ public class WorkflowExecutor : ReceiveActor
         SaveSnapshotAsync();
 
         Context.Parent.Tell(new WorkflowCompleted(_executionId, outputs, _executionTimer.Elapsed));
+        PublishTerminal(new WorkflowCompleted(_executionId, HashMap<string, object?>.Empty, _executionTimer.Elapsed));
+        StopWhenPersisted();
     }
 
     /// <summary>
@@ -2181,6 +2631,155 @@ public class WorkflowExecutor : ReceiveActor
             partialOutputs.Count > 0
                 ? Option<HashMap<string, object?>>.Some(partialOutputs.ToHashMap())
                 : Option<HashMap<string, object?>>.None));
+        PublishTerminal(new WorkflowFailed(_executionId, ExecutionSecrets.Error(Secrets, error), _executionTimer.Elapsed, Option<HashMap<string, object?>>.None));
+        StopWhenPersisted();
+    }
+
+    /// <summary>
+    /// §12.1: publishes a terminal or node-completion message to the <c>EventStream</c> so the
+    /// real-time bridge (SignalR) hears it. Callers pass SLIM copies — outputs, partial outputs and
+    /// variable updates stripped — so no possibly-secret values go on the stream (see 02 §10.6).
+    /// </summary>
+    private void PublishTerminal(IWorkflowMessage message) => Context.System.EventStream.Publish(message);
+
+    /// <summary>🔒 §10.6 — this run's current redactor (secret names + the values seen so far).</summary>
+    private SecretRedactor Secrets => ExecutionSecrets.For(_executionId);
+
+    /// <summary>§12.7: an active-port name no connection uses — routes "skip every successor".</summary>
+    private const string NoPortFires = "\u0000none";
+
+    private static IEnumerable<KeyValuePair<string, object?>> ToPairs(HashMap<string, object?> map)
+        => map.Select(kv => new KeyValuePair<string, object?>(kv.Key, kv.Value));
+
+    /// <summary>
+    /// Applies variable writes to the workflow context and persists them — for a top-level node's
+    /// <c>VariableUpdates</c> and (§10.3) for the writes a construct body reports when it ends~ 💾.
+    /// </summary>
+    private void ApplyVariableUpdates(string sourceNodeId, HashMap<string, object?> updates)
+    {
+        foreach (var (name, value) in updates)
+        {
+            var secrets = ExecutionSecrets.Learn(_executionId, name, value);
+            _log.Debug(
+                "💾 Variable update from node {NodeId}: {VarName} = {VarValue}",
+                sourceNodeId,
+                name,
+                secrets.IsSecretName(name) ? SecretRedactor.Mask : secrets.Value(value));
+            _context = _context.WithVariable(name, value);
+        }
+
+        QueuePersistVariableUpdates(sourceNodeId, updates);
+    }
+
+    /// <summary>§10.3: applies the variable writes a construct body reported (no-op when none).</summary>
+    private void ApplyConstructVariableUpdates(string constructNodeId, IReadOnlyDictionary<string, object?>? updates)
+    {
+        if (updates is { Count: > 0 })
+        {
+            ApplyVariableUpdates(constructNodeId, updates.Select(kv => (kv.Key, kv.Value)).ToHashMap());
+        }
+    }
+
+    /// <summary>§10.3: the current workflow variables, as handed to a construct's body.</summary>
+    private IReadOnlyDictionary<string, object?> CurrentVariables()
+    {
+        var variables = new Dictionary<string, object?>();
+        foreach (var (name, value) in _context.Variables)
+        {
+            variables[name] = value;
+        }
+
+        return variables;
+    }
+
+    /// <summary>
+    /// §12.3: once the run is Completed/Failed/Cancelled, late node/construct results and scheduled
+    /// retries must not change it — e.g. a cancelled loop reporting <c>LoopFailed</c> would otherwise
+    /// turn Cancelled into Failed, and a late <c>LoopCompleted</c> would start post-loop nodes.
+    /// </summary>
+    /// <returns><c>true</c> when the message should be ignored.</returns>
+    private bool DropIfTerminal(string handler)
+    {
+        if (_ownershipLost)
+        {
+            return true;
+        }
+
+        if (_context.State is not (ExecutionState.Completed or ExecutionState.Failed or ExecutionState.Cancelled))
+        {
+            return false;
+        }
+
+        _log.Debug(
+            "⏭️ Ignoring {Handler} for execution {ExecutionId} — already {State}",
+            handler,
+            _executionId,
+            _context.State);
+        return true;
+    }
+
+    /// <summary>
+    /// §12.2: the run is terminal (Completed/Failed/Cancelled), so this executor stops itself once its
+    /// queued persistence writes are acknowledged — so a status query after <c>Terminated</c> finds the
+    /// final state in history — and the <see cref="ExecutorLifecycleOptions.TerminalGracePeriod"/> has
+    /// passed. Never called for Paused (resumable). A fallback timer stops it anyway if an ack never
+    /// arrives.
+    /// </summary>
+    private void StopWhenPersisted()
+    {
+        if (_stopWhenDrained)
+        {
+            return;
+        }
+
+        _stopWhenDrained = true;
+        var grace = _lifecycleOptions.TerminalGracePeriod;
+        if (grace <= TimeSpan.Zero)
+        {
+            _graceElapsed = true;
+        }
+        else
+        {
+            Context.System.Scheduler.ScheduleTellOnce(grace, Self, TerminalGraceElapsed.Instance, Self);
+        }
+
+        Context.System.Scheduler.ScheduleTellOnce(
+            (grace > TimeSpan.Zero ? grace : TimeSpan.Zero) + _lifecycleOptions.PersistenceAckTimeout,
+            Self,
+            TerminalStopTimedOut.Instance,
+            Self);
+        TryStopWhenDrained();
+    }
+
+    private void OnPersistenceAck()
+    {
+        _pendingPersistence--;
+        TryStopWhenDrained();
+    }
+
+    private void TryStopWhenDrained()
+    {
+        // The end of the run was announced before it was saved. Say when the writes are done too, so a node that
+        // is shutting down doesn't go while history still shows the run as unfinished.
+        if (_stopWhenDrained && !_endRecorded && _pendingPersistence <= 0)
+        {
+            _endRecorded = true;
+            if (_stillOwned is not null)
+            {
+                Context.Parent.Tell(new ExecutionEndRecorded(_executionId));
+            }
+        }
+
+        if (_stopWhenDrained && _graceElapsed && _pendingPersistence <= 0)
+        {
+            StopSelf("persistence drained");
+        }
+    }
+
+    private void StopSelf(string reason)
+    {
+        _log.Debug("🛑 Stopping executor for {ExecutionId} after terminal state ({Reason})", _executionId, reason);
+        Context.Stop(Self);
     }
 
     #endregion
@@ -2438,6 +3037,8 @@ public class WorkflowExecutor : ReceiveActor
     protected override void PostStop()
     {
         _executionTimer.Stop();
+        ExecutionSecrets.Remove(_executionId);
+        ErrorHandlerCounters.Remove(_executionId);
 
         // 🧹 Cancel all pending scheduled retry messages to prevent memory leaks (AK1004 fix)
         if (_pendingRetryCancellations.Count > 0)
@@ -2521,15 +3122,20 @@ public class WorkflowExecutor : ReceiveActor
             Services: _serviceProvider);
     }
 
+    // A node that was frozen or cut off can wake up after another node took its run over. Whatever it still writes
+    // about the run must not overwrite what the new owner wrote, so ask first. Always true without clustering.
+    private async Task<bool> StillOwnedAsync() => _stillOwned is null || await _stillOwned().ConfigureAwait(false);
+
     private void QueueCreateExecutionRecord(DateTimeOffset startedAt)
     {
+        _pendingPersistence++;
         if (_executionHistoryRepository == null)
         {
             Self.Tell(new PersistenceExecutionCreated(true));
             return;
         }
 
-        var inputsCopy = new Dictionary<string, object?>(_workflowInputs);
+        var inputsCopy = Secrets.Map(new Dictionary<string, object?>(_workflowInputs));
 
         Task.Run(
             async () =>
@@ -2560,6 +3166,7 @@ public class WorkflowExecutor : ReceiveActor
             return;
         }
 
+        _pendingPersistence++;
         Task.Run(
             async () =>
             {
@@ -2586,16 +3193,30 @@ public class WorkflowExecutor : ReceiveActor
             .Select(kv => new KeyValuePair<string, object?>(kv.Key, kv.Value))
             .ToDictionary(kv => kv.Key, kv => kv.Value);
 
+        // 🔒 §10.6 — the run's own write records are for reading back, so hide secrets there. The
+        // workflow scope ("Save for future runs") is storage at rest and keeps the real value
+        // (plan 03 Finding D, pivot option "names + values, plus at rest")~
+        var secrets = Secrets;
+        var executionCopy = updatesCopy.ToDictionary(
+            kv => kv.Key,
+            kv => secrets.IsSecretName(kv.Key) ? SecretRedactor.Mask : secrets.Value(kv.Value));
+
+        _pendingPersistence++;
         Task.Run(
             async () =>
             {
                 try
                 {
+                    if (!await StillOwnedAsync().ConfigureAwait(false))
+                    {
+                        return new PersistenceVariableUpdatesSaved(nodeId, false, NoLongerOwned);
+                    }
+
                     foreach (var (name, value) in updatesCopy)
                     {
                         if (_variableWriteMode is VariableWriteMode.Execution or VariableWriteMode.Dual)
                         {
-                            await _variableStore.SetVariableAsync(VariableScope.ForExecution(_executionId), name, value)
+                            await _variableStore.SetVariableAsync(VariableScope.ForExecution(_executionId), name, executionCopy[name])
                                 .ConfigureAwait(false);
                         }
 
@@ -2622,16 +3243,24 @@ public class WorkflowExecutor : ReceiveActor
             return;
         }
 
+        var redactedError = Secrets.Text(error);
+
+        _pendingPersistence++;
         Task.Run(
             async () =>
             {
                 try
                 {
+                    if (!await StillOwnedAsync().ConfigureAwait(false))
+                    {
+                        return new PersistenceExecutionStatusUpdated(state, false, NoLongerOwned);
+                    }
+
                     await _executionHistoryRepository.UpdateExecutionStatusAsync(
                         _executionId,
                         state,
                         endTime,
-                        error).ConfigureAwait(false);
+                        redactedError).ConfigureAwait(false);
 
                     return new PersistenceExecutionStatusUpdated(state, true);
                 }
@@ -2644,6 +3273,7 @@ public class WorkflowExecutor : ReceiveActor
 
     private void HandlePersistenceNodeRecorded(PersistenceNodeRecorded message)
     {
+        OnPersistenceAck();
         if (!message.Success)
         {
             _log.Warning(
@@ -2656,6 +3286,7 @@ public class WorkflowExecutor : ReceiveActor
 
     private void HandlePersistenceExecutionStatusUpdated(PersistenceExecutionStatusUpdated message)
     {
+        OnPersistenceAck();
         if (!message.Success)
         {
             _log.Warning(
@@ -2668,6 +3299,7 @@ public class WorkflowExecutor : ReceiveActor
 
     private void HandlePersistenceSnapshotSaved(PersistenceSnapshotSaved message)
     {
+        OnPersistenceAck();
         if (message.Success)
         {
             _log.Debug("💾 Snapshot persisted for execution {ExecutionId}", _executionId);
@@ -2683,6 +3315,7 @@ public class WorkflowExecutor : ReceiveActor
 
     private void HandlePersistenceVariableUpdatesSaved(PersistenceVariableUpdatesSaved message)
     {
+        OnPersistenceAck();
         if (!message.Success)
         {
             _log.Warning(
@@ -2695,6 +3328,16 @@ public class WorkflowExecutor : ReceiveActor
 
     private sealed record PersistenceExecutionCreated(bool Success, string? Error = null);
 
+    private sealed class TerminalGraceElapsed
+    {
+        public static readonly TerminalGraceElapsed Instance = new();
+    }
+
+    private sealed class TerminalStopTimedOut
+    {
+        public static readonly TerminalStopTimedOut Instance = new();
+    }
+
     private sealed record PersistenceNodeRecorded(string NodeId, bool Success, string? Error = null);
 
     private sealed record PersistenceExecutionStatusUpdated(ExecutionState State, bool Success, string? Error = null);
@@ -2702,6 +3345,17 @@ public class WorkflowExecutor : ReceiveActor
     private sealed record PersistenceSnapshotSaved(bool Success, string? Error = null);
 
     private sealed record PersistenceVariableUpdatesSaved(string NodeId, bool Success, string? Error = null);
+
+    /// <summary>🌍 V3 — the stored variable layers, read off-thread and piped back to self.</summary>
+    private sealed record VariablesHydrated(
+        IReadOnlyDictionary<string, object?>? Global,
+        IReadOnlyDictionary<string, object?>? WorkflowScoped,
+        bool Success,
+        string? Error = null)
+    {
+        /// <summary>🔒 Plan 08 — stored variables marked secret.</summary>
+        public IReadOnlyCollection<string> StoredSecretNames { get; init; } = Array.Empty<string>();
+    }
 
     #endregion
 }

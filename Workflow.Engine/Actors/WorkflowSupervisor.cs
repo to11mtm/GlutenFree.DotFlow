@@ -12,7 +12,9 @@ using Akka.Event;
 using Akka.Pattern;
 using Microsoft.Extensions.DependencyInjection;
 using Workflow.Core.Models;
+using Workflow.Engine.Cluster;
 using Workflow.Engine.Messages;
+using Workflow.Engine.Serialization;
 using Workflow.Persistence.Abstractions;
 
 /// <summary>
@@ -38,6 +40,7 @@ public class WorkflowSupervisor : ReceiveActor
     private readonly Dictionary<Guid, IActorRef> activeWorkflows;
     private readonly IActorLifecycleHooks _lifecycleHooks;
     private readonly IWorkflowRepository? _workflowRepository;
+    private readonly ExecutionRegionHandle? executionRegion;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="WorkflowSupervisor"/> class.
@@ -52,6 +55,9 @@ public class WorkflowSupervisor : ReceiveActor
         this._lifecycleHooks = serviceProvider.GetService(typeof(IActorLifecycleHooks)) as IActorLifecycleHooks
             ?? NullActorLifecycleHooks.Instance;
         this._workflowRepository = serviceProvider.GetService(typeof(IWorkflowRepository)) as IWorkflowRepository;
+
+        // Present only when clustering is on: runs then live in sharded entities, not in this actor.
+        this.executionRegion = serviceProvider.GetService(typeof(ExecutionRegionHandle)) as ExecutionRegionHandle;
 
         // Handle workflow instance creation
         Receive<CreateWorkflowInstance>(msg => HandleCreateWorkflowInstance(msg));
@@ -90,55 +96,7 @@ public class WorkflowSupervisor : ReceiveActor
     /// <returns>The supervision strategy.</returns>
     protected override SupervisorStrategy SupervisorStrategy()
     {
-        return new OneForOneStrategy(
-            maxNrOfRetries: 3,
-            withinTimeRange: TimeSpan.FromMinutes(1),
-            localOnlyDecider: ex =>
-            {
-                // Helper to publish a supervision event to the EventStream for observability~ 📡
-                void PublishSupervisionEvent(string directive)
-                {
-                    var supervisionEvent = new SupervisionEvent(
-                        ActorPath: Sender.Path.ToString(),
-                        ExceptionType: ex.GetType().Name,
-                        ExceptionMessage: ex.Message,
-                        Directive: directive,
-                        Timestamp: DateTimeOffset.UtcNow,
-                        ExecutionId: LanguageExt.Option<Guid>.None);
-                    Context.System.EventStream.Publish(supervisionEvent);
-                }
-
-                switch (ex)
-                {
-                    // Transient failures - restart the actor
-                    case TimeoutException:
-                    case System.IO.IOException:
-                        this.log.Warning(
-                            "⚠️ Transient failure in workflow executor: {ErrorType}. Restarting...",
-                            ex.GetType().Name);
-                        PublishSupervisionEvent("Restart");
-                        return Directive.Restart;
-
-                    // Critical failures - stop the actor
-                    case InvalidOperationException:
-                    case ArgumentException:
-                        this.log.Error(
-                            ex,
-                            "❌ Critical failure in workflow executor: {ErrorType}. Stopping actor.",
-                            ex.GetType().Name);
-                        PublishSupervisionEvent("Stop");
-                        return Directive.Stop;
-
-                    // Unknown failures - escalate to parent
-                    default:
-                        this.log.Error(
-                            ex,
-                            "🔥 Unknown failure in workflow executor: {ErrorType}. Escalating...",
-                            ex.GetType().Name);
-                        PublishSupervisionEvent("Escalate");
-                        return Directive.Escalate;
-                }
-            });
+        return ExecutorSupervision.Create(this.log, Context);
     }
 
     /// <summary>
@@ -290,10 +248,14 @@ public class WorkflowSupervisor : ReceiveActor
             // Validate workflow definition
             var validator = this.serviceProvider.GetRequiredService<Workflow.Core.Abstractions.WorkflowValidator>();
             var validationResult = validator.Validate(resolution.Definition);
+            var unknownModuleErrors = this.UnknownModuleErrors(resolution.Definition);
+            unknownModuleErrors.AddRange(this.ModuleConfigurationErrors(resolution.Definition));
 
-            if (!validationResult.IsValid)
+            if (!validationResult.IsValid || unknownModuleErrors.Count > 0)
             {
-                var errorMessages = string.Join(", ", validationResult.Errors.Select(e => e.ToString()));
+                var errorMessages = string.Join(
+                    ", ",
+                    validationResult.Errors.Select(e => e.ToString()).Concat(unknownModuleErrors));
                 this.log.Error(
                     "❌ Workflow validation failed for {WorkflowId}: {Errors}",
                     resolution.Message.WorkflowId,
@@ -306,6 +268,12 @@ public class WorkflowSupervisor : ReceiveActor
 
             // Generate unique execution ID
             var executionId = Guid.NewGuid();
+
+            if (this.executionRegion is not null)
+            {
+                this.PlaceInCluster(executionId, resolution);
+                return;
+            }
 
             // Create child WorkflowExecutor actor
             var executorName = $"executor-{executionId:N}";
@@ -344,6 +312,35 @@ public class WorkflowSupervisor : ReceiveActor
         }
     }
 
+    /// <summary>
+    /// Clustering on: hands the run to the shard region; the entity answers the requester directly.
+    /// The message is checked here first because remoting only logs a serialization failure, which
+    /// would leave the caller waiting for a timeout.
+    /// </summary>
+    private void PlaceInCluster(Guid executionId, CreateWorkflowInstanceResolved resolution)
+    {
+        var place = new PlaceExecution(
+            executionId,
+            new CreateWorkflowInstance(
+                resolution.Message.WorkflowId,
+                resolution.Definition,
+                resolution.Message.Inputs,
+                resolution.Message.StartOptions));
+
+        try
+        {
+            WorkflowMessagePackSerializer.EnsureSendable(place);
+        }
+        catch (Exception ex)
+        {
+            this.log.Warning("⚠️ Workflow {WorkflowId} can't be sent to another node: {Error}", resolution.Message.WorkflowId, ex.Message);
+            resolution.Requester.Tell(new Status.Failure(ex));
+            return;
+        }
+
+        this.executionRegion!.Region.Tell(place, resolution.Requester);
+    }
+
     private sealed record CreateWorkflowInstanceResolved(
         IActorRef Requester,
         CreateWorkflowInstance Message,
@@ -357,6 +354,12 @@ public class WorkflowSupervisor : ReceiveActor
     /// <param name="message">The status query message.</param>
     private void HandleGetWorkflowStatus(GetWorkflowStatus message)
     {
+        if (this.executionRegion is not null)
+        {
+            this.executionRegion.Region.Forward(message);
+            return;
+        }
+
         if (this.activeWorkflows.TryGetValue(message.ExecutionId, out var executor))
         {
             this.log.Debug("🔍 Forwarding status request for execution {ExecutionId}", message.ExecutionId);
@@ -377,6 +380,12 @@ public class WorkflowSupervisor : ReceiveActor
     /// <param name="message">The cancel execution message.</param>
     private void HandleCancelExecution(CancelExecution message)
     {
+        if (this.executionRegion is not null)
+        {
+            this.executionRegion.Region.Forward(message);
+            return;
+        }
+
         if (this.activeWorkflows.TryGetValue(message.ExecutionId, out var executor))
         {
             this.log.Info("🛑 Forwarding cancellation request for execution {ExecutionId}", message.ExecutionId);
@@ -482,5 +491,54 @@ public class WorkflowSupervisor : ReceiveActor
             ActorPath: Self.Path.ToString(),
             ActorType: nameof(WorkflowSupervisor),
             Services: this.serviceProvider);
+    }
+
+    /// <summary>
+    /// §12.5: lists nodes whose <c>ModuleId</c> isn't registered, so the run is rejected at submit
+    /// time instead of failing mid-run. Only the unknown-id check (MA001) — not the full
+    /// module-aware validation. Skipped when no <see cref="Workflow.Modules.Abstractions.IModuleRegistry"/> is registered.
+    /// </summary>
+    private List<string> UnknownModuleErrors(WorkflowDefinition definition)
+    {
+        var registry = this.serviceProvider.GetService<Workflow.Modules.Abstractions.IModuleRegistry>();
+        if (registry is null)
+        {
+            return new List<string>();
+        }
+
+        return definition.Nodes
+            .Where(n => !registry.HasModule(n.ModuleId))
+            .Select(n => $"Node '{n.Id}' references unknown ModuleId '{n.ModuleId}'")
+            .ToList();
+    }
+
+    /// <summary>
+    /// §9.4: each node's module checks its own configuration before a run starts (on save these are
+    /// only warnings). Unknown modules are reported by <see cref="UnknownModuleErrors"/> instead.
+    /// </summary>
+    private IEnumerable<string> ModuleConfigurationErrors(WorkflowDefinition definition)
+    {
+        var registry = this.serviceProvider.GetService<Workflow.Modules.Abstractions.IModuleRegistry>();
+        if (registry is null)
+        {
+            yield break;
+        }
+
+        foreach (var node in definition.Nodes)
+        {
+            // Check the version the node will actually run (§9.4 — pins included). Unknown modules are
+            // reported by UnknownModuleErrors; a missing pinned version fails the node at run time~
+            var module = Workflow.Modules.ModuleResolution.Resolve(registry, node).Module;
+            if (module is null)
+            {
+                continue;
+            }
+
+            foreach (var e in Workflow.Modules.Validation.ModuleConfigurationChecker.Check(node, module, atRunTime: true))
+            {
+                var property = e.PropertyName is { } p ? $" '{p}'" : string.Empty;
+                yield return $"Node '{node.Id}'{property}: {e.Message}";
+            }
+        }
     }
 }

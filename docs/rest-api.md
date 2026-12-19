@@ -52,9 +52,9 @@ Send `Authorization: Bearer <token>`. Configure validation under `Api:Auth:Jwt`:
 | Policy             | Roles allowed                     | Applied to                                   |
 | ------------------ | --------------------------------- | -------------------------------------------- |
 | `WorkflowRead`     | Admin, Developer, Viewer          | GET workflows/executions/modules/variables   |
-| `WorkflowWrite`    | Admin, Developer                  | POST/PUT workflows, PUT/DELETE variables     |
+| `WorkflowWrite`    | Admin, Developer                  | POST/PUT workflows, PUT/DELETE variables (workflow/execution scope) |
 | `WorkflowExecute`  | Admin, Developer                  | execute / cancel                             |
-| `Admin`            | Admin                             | DELETE workflow                              |
+| `Admin`            | Admin                             | DELETE workflow, PUT/DELETE **global** variables |
 
 When auth is disabled every policy is a no-op. The authenticated caller id flows into execution
 audit (`TriggeredBy`); an unauthenticated request may still set `X-Caller-Id` for dev.
@@ -139,17 +139,20 @@ hot-reload, and signing.
 
 ### Module signing / trusted publishers
 
-Assembly signature verification is optional. By default unsigned/untrusted module assemblies **load
-with a warning**; to enforce signing, configure:
+Package signing is optional. By default unsigned or untrusted packages **install with a warning**.
+To enforce it, configure:
 
 ```jsonc
 "Modules": { "Security": {
   "RequireSigned": true,
-  "TrustedPublicKeyTokens": [ "b77a5c561934e089" ]   // hex strong-name tokens you trust
+  "TrustedPublishers": { "Certificates": [ { "Name": "Acme", "Thumbprint": "…SHA-256…" } ] },
+  "TrustedPublicKeyTokens": [ ]   // older strong-name check: accepted, but only "key pin only"
 } }
 ```
 
-With `RequireSigned=true`, an unsigned or untrusted package upload is refused with `422`.
+With `RequireSigned=true`, an unsigned or untrusted package upload is refused with `422`. Upload
+responses and `GET /api/v1/modules` include a `trust` object. Trusted publishers can also be managed
+under `/api/v1/settings/module-publishers`. See [module signing](module-signing.md).
 
 ## Variables 🔧 (`/api/v1/variables`)
 
@@ -164,6 +167,16 @@ Scoped by `?scope=global|workflow|execution` (+ `?scopeId=` for workflow/executi
 | `GET /variables/{name}/history`       | All versions                             |
 
 A `null` value is stored as a *present null* entry, distinct from a missing variable (`404`).
+
+See [Workflow Variables](variables.md) for how these scopes layer at run time.
+
+**Writing a `global` variable requires the `Admin` role** — a global is shared by every workflow, so
+changing one is an environment action rather than ordinary authoring. Reads stay on `WorkflowRead`
+(the designer's binding picker depends on them), and `workflow`/`execution` scope writes stay on
+`WorkflowWrite`. Global values are managed from **Settings → Global variables** in the designer.
+
+> 🔒 **Not for credentials yet.** Global values are stored and returned in plaintext until secret
+> support ships. See the secrets plan before putting an API key in one.
 
 ## Scripts 📜 (`/api/v1/scripts`)
 

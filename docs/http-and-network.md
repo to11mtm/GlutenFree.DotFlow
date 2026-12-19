@@ -61,6 +61,11 @@ app.MapWebhookEndpoints();  // registers /webhooks/{id} + /api/webhooks CRUD
 
 ## HttpRequest Module
 
+> 🌐 Which addresses this module may call is decided by the server's
+> [outbound HTTP policy](outbound-http.md). By default internal addresses (localhost, private
+> networks) and cloud metadata are blocked. An optional `allowedHosts` property narrows it for one
+> node.
+
 **Module ID:** `builtin.http.request`  
 **Category:** Network  
 **Icon:** 🌐
@@ -317,6 +322,8 @@ POST /api/webhooks
 | `github` | `X-Hub-Signature-256` | `sha256={hex}` | GitHub webhook format~ 🐙 |
 | `stripe` | `Stripe-Signature` | `t={unix},v1={hex}` | Includes replay-attack protection (5-min window)~ 💳 |
 
+The secret is stored encrypted and never returned: responses show `••••••`. An update that leaves `secretKey` out keeps the stored one. See [secrets](secrets.md#webhook-signing-secrets)~ 🔑
+
 Requests with invalid / missing signatures → `401 Unauthorized` (failure reason is logged internally, not echoed)~ 🛡️
 
 ### Triggered Workflow Inputs
@@ -419,9 +426,13 @@ On `401 Unauthorized`, the module automatically invalidates the cached token and
 
 ### `builtin.http.request` Properties
 
+> 🔌 The module also declares one optional **`input`** port: wire any previous step into it to
+> sequence the request mid-workflow, and reference the incoming value from `url`, `body`, headers
+> etc. as `{{input}}` or `{{input.path.to.value}}` — e.g. `https://api/orders/{{input.orderId}}`.
+
 | Property | Type | Default | Required | Description |
 |----------|------|---------|----------|-------------|
-| `url` | `string` | — | ✅ | Absolute request URL. Supports `{{Variable}}` references~ |
+| `url` | `string` | — | ✅ | Absolute request URL. Supports `{{Variable.x}}` / `{{nodeId.port}}` / `{{input.x}}` bindings~ |
 | `method` | `string` | `"GET"` | | HTTP verb: GET/POST/PUT/DELETE/PATCH/HEAD/OPTIONS~ |
 | `headers` | `Dictionary<string,string>` | — | | Custom request headers~ |
 | `body` | `object` | — | | Request body (serialisation controlled by `contentType`)~ |

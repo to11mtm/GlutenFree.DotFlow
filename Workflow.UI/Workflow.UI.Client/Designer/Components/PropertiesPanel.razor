@@ -6,6 +6,8 @@
 @using Workflow.UI.Client.Scripts.State
 @inject NavigationManager Nav
 @inject ScriptStudioHandoff Handoff
+@inject Workflow.UI.Client.Linq.State.LinqStudioHandoff LinqHandoff
+@inject IJSRuntime JS
 
 <div class="df-props">
     @if (SelectedNode is not null)
@@ -32,18 +34,341 @@
                     <option value="ports" selected="@(!OutputShapingUx.IsMerged(SelectedNode))">ports — each output separately</option>
                     <option value="merged" selected="@(OutputShapingUx.IsMerged(SelectedNode))">merged — one 'output' object</option>
                 </select>
+                <div class="df-field-help">changes this node's output ports</div>
+            </div>
+        }
+
+        @* 🚑 §12.7 — what happens when this node fails. Applied immediately (one undoable edit). *@
+        <div class="df-field" data-testid="on-error">
+            <label class="df-label">On error</label>
+            @{ var regionStage = RegionStageErrors.For(Document, SelectedNode); }
+            @if (regionStage is { IsSource: false } stage)
+            {
+                @* 🧯 Stage 7.8 — a stage's own settings apply; it can opt into the region's instead *@
+                <label class="df-label">
+                    <input type="checkbox" data-testid="on-error-use-region" checked="@RegionStageErrors.Flag(SelectedNode, RegionStageErrors.UseRegionKey)"
+                           @onchange="e => SetRegionFlag(RegionStageErrors.UseRegionKey, e.Value is true)" />
+                    Use the region's error handling (from '@stage.SourceName')
+                </label>
+            }
+            @if (regionStage is { IsSource: false } usesRegion && RegionStageErrors.Flag(SelectedNode, RegionStageErrors.UseRegionKey))
+            {
+                <div class="df-field-help" data-testid="on-error-region-summary">
+                    This stage uses <strong>@BehaviorLabel(RegionSourceSettings(usesRegion).Behavior)</strong>, set on
+                    <button type="button" class="df-btn df-btn--link" data-testid="on-error-region-source" @onclick="() => Selection.SelectNode(usesRegion.SourceId)">@usesRegion.SourceName</button>.
+                    Untick to give this stage its own.
+                </div>
+            }
+            else
+            {
+            <select class="df-input" data-testid="on-error-behavior" @onchange="OnErrorBehaviorChanged">
+                @foreach (var (value, label) in NodeErrorHandling.Behaviors)
+                {
+                    <option value="@value" selected="@(ErrorSettings.Behavior == value)">@label</option>
+                }
+            </select>
+            @if (ErrorSettings.Behavior == NodeErrorHandling.Retry)
+            {
+                <div class="df-field-help">uses this node's retry policy (or the default: 3 attempts), then fails the run</div>
+            }
+            @if (ErrorSettings.Behavior == NodeErrorHandling.UseErrorHandler)
+            {
+                <label class="df-label">Error handler</label>
+                <select class="df-input" data-testid="on-error-handler" @onchange="OnErrorHandlerChanged">
+                    <option value="" selected="@(ErrorSettings.HandlerId is null)">— choose a node —</option>
+                    @foreach (var candidate in NodeErrorHandling.HandlerCandidates(Document, SelectedNode))
+                    {
+                        <option value="@candidate.Id" selected="@(ErrorSettings.HandlerId == candidate.Id)">@candidate.Name</option>
+                    }
+                </select>
+                <label class="df-label">Max consecutive errors</label>
+                <input class="df-input" type="number" min="1" placeholder="no limit" data-testid="on-error-max"
+                       value="@ErrorSettings.MaxConsecutiveErrors" @onchange="OnErrorMaxChanged" />
+                <div class="df-field-help" data-testid="on-error-help">
+                    Retries first if this node has a retry policy. Then the handler runs with the error as
+                    {{Variable.error}} (message, errorType, nodeId); this node's downstream is skipped and the
+                    handler's own path continues. The handler doesn't run on its own. See docs/error-handling.md.
+                </div>
+            }
+            }
+            @if (regionStage is { } inRegion)
+            {
+                var effective = RegionStageErrors.Flag(SelectedNode, RegionStageErrors.UseRegionKey) && !inRegion.IsSource
+                    ? RegionSourceSettings(inRegion).Behavior
+                    : ErrorSettings.Behavior;
+                @if (effective == NodeErrorHandling.Retry)
+                {
+                    <div class="df-field-help" data-testid="on-error-region-retry">@RegionStageErrors.RetryHelp(inRegion)</div>
+                }
+                @if (effective is NodeErrorHandling.Continue or NodeErrorHandling.UseErrorHandler)
+                {
+                    <label class="df-label">After the region</label>
+                    <select class="df-input" data-testid="on-error-after-region"
+                            @onchange="e => SetRegionFlag(RegionStageErrors.SkipWhatFollowsKey, e.Value?.ToString() == RegionStageErrors.SkipWhatFollowsKey)">
+                        <option value="" selected="@(!RegionStageErrors.Flag(SelectedNode, RegionStageErrors.SkipWhatFollowsKey))">run what follows the region (its outputs are missing)</option>
+                        <option value="@RegionStageErrors.SkipWhatFollowsKey" selected="@RegionStageErrors.Flag(SelectedNode, RegionStageErrors.SkipWhatFollowsKey)">skip what follows the region</option>
+                    </select>
+                    <div class="df-field-help">The rest of this streaming region can't run once a stage fails; this chooses what happens after it.</div>
+                }
+            }
+        </div>
+
+        @* ⏱️ Stage 7.5 — a streaming region's time limits, set on its source node (off unless set). *@
+        @if (RegionTimeouts.IsRegionSource(Document, SelectedNode))
+        {
+            <div class="df-field" data-testid="region-limits">
+                <label class="df-label">Streaming region limits</label>
+                <label class="df-label">Stall limit (seconds)</label>
+                <input class="df-input" type="number" min="0" step="any" placeholder="server setting (off by default)" data-testid="region-stall"
+                       value="@RegionTimeouts.SecondsText(SelectedNode, RegionTimeouts.StallKey)"
+                       @onchange="e => SetRegionLimit(RegionTimeouts.StallKey, e.Value?.ToString())" />
+                <label class="df-label">Overall limit (seconds)</label>
+                <input class="df-input" type="number" min="0" step="any" placeholder="server setting (off by default)" data-testid="region-total"
+                       value="@RegionTimeouts.SecondsText(SelectedNode, RegionTimeouts.TotalKey)"
+                       @onchange="e => SetRegionLimit(RegionTimeouts.TotalKey, e.Value?.ToString())" />
+                <div class="df-field-help" data-testid="region-limits-help">
+                    The region fails when no item moves through any stage for the stall limit, or when it runs longer
+                    than the overall limit. It then fails like this node (retry and on-error apply). Leave blank for the
+                    server's setting; 0 turns a limit off for this region.
+                </div>
+            </div>
+        }
+
+        @* 📤 G6 — live outputs strip: the node's current output ports (reflects merged/meta). *@
+        <div class="df-field">
+            <label class="df-label">Outputs</label>
+            <div class="df-outputs-strip" data-testid="outputs-strip">
+                @foreach (var port in NodePorts.Outputs(SelectedNode))
+                {
+                    <span class="df-outputs-strip__port" title="@OutputDescriptionFor(port)">@port</span>
+                }
+            </div>
+        </div>
+
+        @* 🔎 Input-shape hinting (T4/T7) — what's arriving at this node, and how to address it. *@
+        @if (IncomingRows.Count > 0)
+        {
+            <div class="df-field df-incoming" data-testid="incoming-data">
+                @if (FanInShape.IsFanIn(SelectedNode))
+                {
+                    var branches = FanInShape.Branches(Document, SelectedNode.Id);
+                    <label class="df-label">Incoming branches <span class="df-incoming__order-note">(order matters for merge/first/last)</span></label>
+                    @for (var i = 0; i < branches.Count; i++)
+                    {
+                        var branch = branches[i];
+                        var idx = i;
+                        <div class="df-incoming__row" data-testid="fanin-branch-@idx">
+                            <span class="df-incoming__index">@(idx + 1).</span>
+                            <span>@branch.SourceNodeName · @branch.SourcePortName</span>
+                            <span class="df-incoming__reorder">
+                                <button type="button" class="df-btn df-btn--small" data-testid="branch-up-@idx"
+                                        disabled="@(idx == 0)" title="Move this branch earlier"
+                                        @onclick="() => ReorderBranch(idx, idx - 1)">↑</button>
+                                <button type="button" class="df-btn df-btn--small" data-testid="branch-down-@idx"
+                                        disabled="@(idx == branches.Count - 1)" title="Move this branch later"
+                                        @onclick="() => ReorderBranch(idx, idx + 1)">↓</button>
+                            </span>
+                        </div>
+                    }
+                    <div class="df-field-help" data-testid="fanin-shape">@FanInShape.ShapeSummary(Document, SelectedNode)</div>
+                    @if (FanInKnownIssueNote is { } fanInNote)
+                    {
+                        <div class="df-field-help df-incoming__warn" data-testid="fanin-note">⚠ @fanInNote</div>
+                    }
+                }
+                else
+                {
+                    <label class="df-label">Incoming data</label>
+                    @foreach (var row in IncomingRows)
+                    {
+                        var rowToken = string.Equals(row.PortName, "input", StringComparison.OrdinalIgnoreCase)
+                            ? VariableTokens.SelfInputToken
+                            : VariableTokens.OutputToken(row.SourceNodeId, row.SourcePortName);
+                        <div class="df-incoming__row" data-testid="incoming-@row.PortName">
+                            <code>@row.PortName</code>
+                            <span>←</span>
+                            <button type="button" class="df-link" title="Insert @rowToken"
+                                    @onclick="() => InsertHintToken(rowToken)">@row.SourceNodeName · @row.SourcePortName</button>
+                            @if (row.Keys.Count > 0)
+                            {
+                                <span class="df-incoming__keys">
+                                    @foreach (var key in row.Keys)
+                                    {
+                                        <button type="button" class="df-link df-incoming__key" title="Insert @key.Token"
+                                                @onclick="() => InsertHintToken(key.Token)">@KeyLeaf(key.Label)</button>
+                                    }
+                                </span>
+                            }
+                        </div>
+                    }
+                    <div class="df-field-help">Click to insert the token into the focused field (copied to the clipboard otherwise).</div>
+                }
+            </div>
+        }
+
+        @* 🧩 Split preview (V2) — which keys land on which port, before any run. *@
+        @if (SelectedNode.ModuleId == "builtin.split")
+        {
+            <div class="df-field df-splitpreview" data-testid="split-preview">
+                <label class="df-label">Split preview</label>
+                @if (SplitUpstreamShapeKeys is { } shapeKeys)
+                {
+                    <div class="df-field-help" data-testid="split-shape-source">Shape derived from the merged upstream node — no sample needed.</div>
+                    @foreach (var row in Workflow.UI.Client.Designer.State.SplitPreview.ComputeFromShape(shapeKeys, SplitKeys, SplitRestPort).Rows)
+                    {
+                        <div class="df-incoming__row" data-testid="split-row-@row.Port">
+                            <code>@row.Port</code>
+                            <span>→</span>
+                            <span class="@(row.IsMissing ? "df-splitpreview__missing" : "")">@row.ValuePreview</span>
+                            @if (row.IsMissing)
+                            {
+                                <span class="df-splitpreview__missing" title="This key isn't on the arriving object — the port emits null at run time">⚠ not present</span>
+                            }
+                        </div>
+                    }
+                }
+                else
+                {
+                    <textarea class="df-textarea df-splitpreview__sample" data-testid="split-sample"
+                              placeholder='{ "Foo": 1, "Bar": "hello" }'
+                              value="@sampleBuffer" @onchange="OnSampleChanged"></textarea>
+                    <label class="df-splitpreview__persist">
+                        <input type="checkbox" data-testid="split-persist" checked="@SamplePersisted" @onchange="OnPersistToggled" />
+                        keep this sample in the workflow (shared with the team)
+                    </label>
+                    @if (persistConfirmOpen)
+                    {
+                        <div class="df-splitpreview__confirm" data-testid="split-persist-confirm">
+                            <span>A sample is stored in the workflow — what should happen to it?</span>
+                            <button type="button" class="df-btn df-btn--small df-btn--primary" data-testid="split-persist-remove"
+                                    @onclick="RemoveStoredSample">Remove stored sample</button>
+                            <button type="button" class="df-btn df-btn--small" data-testid="split-persist-keep"
+                                    @onclick="() => persistConfirmOpen = false">Keep it (edits stay session-only)</button>
+                        </div>
+                    }
+                    var preview = Workflow.UI.Client.Designer.State.SplitPreview.Compute(sampleBuffer, SplitKeys, SplitRestPort);
+                    if (!preview.Success)
+                    {
+                        <div class="df-field-help" data-testid="split-preview-empty">@preview.Error</div>
+                    }
+                    else
+                    {
+                        @foreach (var row in preview.Rows)
+                        {
+                            <div class="df-incoming__row" data-testid="split-row-@row.Port">
+                                <code>@row.Port</code>
+                                <span>→</span>
+                                <span class="@(row.IsMissing ? "df-splitpreview__missing" : "")">@row.ValuePreview</span>
+                                @if (row.IsMissing)
+                                {
+                                    <span class="df-splitpreview__missing" title="This key isn't in the sample — the port emits null at run time">⚠ not in sample</span>
+                                }
+                            </div>
+                        }
+                    }
+                }
             </div>
         }
 
         @if (SelectedNode.Schema is { Properties.Count: > 0 } schema)
         {
-            @foreach (var prop in schema.Properties)
+            @foreach (var prop in schema.Properties.Where(p => !StreamingStageProperties.Contains(p.Name)))
             {
                 <PropertyEditor Property="prop"
                                 Value="@ValueFor(prop.Name)"
                                 CodeLanguage="@CodeLanguageFor()"
                                 Error="@ErrorFor(prop)"
+                                TokenOptions="@NodeTokenOptions"
+                                UnresolvableBinding="@IsUnresolvable(prop.Name)"
+                                CanEscapeLiteral="@CanEscapeLiteral(prop.Name)"
+                                Clashes="@ClashesFor(prop.Name)"
+                                UseIncomingValue="c => UseIncomingValue(prop.Name, c)"
+                                KeepVariable="KeepVariable"
+                                RenameVariable="RenameClashingVariable"
+                                NonUpstream="@NonUpstreamFor(prop.Name)"
+                                NonUpstreamMessage="r => r.Message(Document)"
+                                WireItIn="WireItIn"
+                                ViaVariable="r => ViaVariable(prop.Name, r)"
+                                Focused="name => lastFocusedProperty = name"
                                 ValueChanged="v => OnValueChanged(prop.Name, v)" />
+            }
+
+            @* 🌊 Stage knobs only make sense while the node is actually part of a streaming
+               region, and they read better grouped than scattered among the module's own
+               settings~ *@
+            @if (StreamingStageKnobs.Count > 0 && IsSelectedNodeStreaming)
+            {
+                <div class="df-props__section" data-testid="stage-knobs">
+                    <div class="df-props__section-title">🌊 Streaming</div>
+                    @if (StreamGraph.IsUnorderedStage(SelectedNode))
+                    {
+                        <div class="df-props__hint df-props__hint--warn" data-testid="stage-unordered-hint">
+                            ⚠ Items will arrive downstream in completion order. Keeping source order
+                            costs nothing here — turn <em>Keep source order</em> back on unless you
+                            specifically need the throughput.
+                        </div>
+                    }
+                    @foreach (var prop in StreamingStageKnobs)
+                    {
+                        <PropertyEditor Property="prop"
+                                        Value="@ValueFor(prop.Name)"
+                                        CodeLanguage="@CodeLanguageFor()"
+                                        Error="@ErrorFor(prop)"
+                                        TokenOptions="@NodeTokenOptions"
+                                        UnresolvableBinding="@IsUnresolvable(prop.Name)"
+                                        CanEscapeLiteral="@CanEscapeLiteral(prop.Name)"
+                                        Clashes="@ClashesFor(prop.Name)"
+                                        UseIncomingValue="c => UseIncomingValue(prop.Name, c)"
+                                        KeepVariable="KeepVariable"
+                                        RenameVariable="RenameClashingVariable"
+                                        NonUpstream="@NonUpstreamFor(prop.Name)"
+                                        NonUpstreamMessage="r => r.Message(Document)"
+                                        WireItIn="WireItIn"
+                                        ViaVariable="r => ViaVariable(prop.Name, r)"
+                                        Focused="name => lastFocusedProperty = name"
+                                        ValueChanged="v => OnValueChanged(prop.Name, v)" />
+                    }
+
+                    @* 💾 5.1.6 — spill guidance. The designer can't read host settings, so these
+                       only appear once /status has told us what the host actually does~ *@
+                    @if (HasSpillKnob)
+                    {
+                        <div class="df-props__hint" data-testid="spill-prefer-limits">
+                            💾 Prefer a limit you can live with over spilling. Spill keeps a big
+                            collect from failing, but it trades memory for IO — if this stage is
+                            routinely huge, streaming straight to a sink is usually the better shape.
+                        </div>
+
+                        @if (IsSpillEnabled && HostSpill is { } spillStatus)
+                        {
+                            @if (!spillStatus.Configured)
+                            {
+                                <div class="df-props__hint df-props__hint--warn" data-testid="spill-not-configured">
+                                    ⛔ This host has no spill store configured, so this node will
+                                    <strong>fail at run time</strong>. Set
+                                    <code>Streaming:Spill:Store</code> — <em>Sqlite</em> for hosts
+                                    with fast local disk, <em>Blob</em> for cloud nodes whose local
+                                    disk is slow or throttled.
+                                </div>
+                            }
+                            else if (!spillStatus.Encrypted)
+                            {
+                                <div class="df-props__hint df-props__hint--warn" data-testid="spill-unencrypted">
+                                    ⚠ Spill encryption is <strong>disabled</strong> on this host
+                                    (<code>Streaming:Spill:Encrypt=false</code>). Anything this
+                                    stream carries will be written to the
+                                    <code>@spillStatus.Store</code> store in the clear.
+                                </div>
+                            }
+                            else
+                            {
+                                <div class="df-props__hint" data-testid="spill-target">
+                                    💾 Spilling to the <code>@spillStatus.Store</code> store, encrypted at rest.
+                                </div>
+                            }
+                        }
+                    }
+                </div>
             }
         }
         else
@@ -54,10 +379,152 @@
         <div class="df-row">
             <button class="df-btn df-btn--primary" data-testid="apply" @onclick="Apply">Apply</button>
             <button class="df-btn" @onclick="Reset">Reset</button>
+            <button class="df-btn" data-testid="expand-editor" title="Edit in a larger window" @onclick="() => modalOpen = true">⤢ Expand</button>
+            @if (SqlPropertyName is not null)
+            {
+                <button class="df-btn" data-testid="sqlparams-btn" title="Safely bind values as SQL parameters" @onclick="OpenSqlParams">🛡️ SQL parameters</button>
+            }
         </div>
         @if (IsScriptNode)
         {
             <button class="df-btn df-btn--link" data-testid="edit-in-studio" @onclick="OpenInScriptStudio">Edit in Script Studio →</button>
+        }
+        @if (IsLinqNode)
+        {
+            <button class="df-btn df-btn--link" data-testid="edit-in-linq-studio" @onclick="OpenInLinqStudio">Open in Linq Studio →</button>
+        }
+
+        @* 🛡️ G9 — safe SQL parameter builder: values bind as parameters, never concatenated (D7). *@
+        @if (sqlParamsOpen && SqlPropertyName is { } sqlProp)
+        {
+            <div class="df-modal-backdrop df-modal-backdrop--top" data-testid="sqlparams-modal" @onclick="() => sqlParamsOpen = false">
+                <div class="df-nodemodal" @onclick:stopPropagation="true">
+                    <div class="df-props__header">
+                        <strong>🛡️ SQL parameters — @SelectedNode.Name</strong>
+                        <div class="df-props__module">SQL is verbatim (never template-expanded). Put values here — they bind as parameters, never concatenated into the SQL.</div>
+                    </div>
+
+                    <label class="df-label">Current parameters</label>
+                    @{ var entries = SqlParams.Parse(BufferedParameters); }
+                    @if (entries.Count == 0)
+                    {
+                        <div class="df-field-help">None yet — add one below, then reference it in the SQL as <code>@("@name")</code>.</div>
+                    }
+                    else
+                    {
+                        @foreach (var (name, value) in entries)
+                        {
+                            <div class="df-sqlparams__row" data-testid="sqlparam-@name">
+                                <code>@SqlParams.Placeholder(name)</code>
+                                <span class="df-sqlparams__value">@value</span>
+                                @if (VariableTokens.ContainsToken(value))
+                                {
+                                    <span class="df-token-badge" data-testid="sqlparam-bound-@name"
+                                          title="Bound at run time to the referenced variable / upstream output">🔗 bound</span>
+                                }
+                                <button type="button" class="df-btn df-btn--small" title="Insert the placeholder into the SQL"
+                                        @onclick="() => InsertSqlPlaceholder(name)">insert @("@" + name)</button>
+                                <button type="button" class="df-btn df-btn--small df-btn--danger" data-testid="sqlparam-remove-@name"
+                                        @onclick="() => RemoveSqlParam(name)">✕</button>
+                            </div>
+                        }
+                    }
+
+                    <label class="df-label">Add a parameter</label>
+                    <div class="df-row">
+                        <input class="df-input" placeholder="name" data-testid="sqlparam-name"
+                               value="@sqlParamName" @oninput="e => sqlParamName = e.Value?.ToString()" />
+                        <input class="df-input" placeholder="value — literal or {{binding}}" data-testid="sqlparam-value"
+                               value="@sqlParamValue" @oninput="e => sqlParamValue = e.Value?.ToString()" />
+                        <button type="button" class="df-btn df-btn--primary" data-testid="sqlparam-add" @onclick="AddSqlParam">Add + insert</button>
+                    </div>
+                    @if (NodeTokenOptions is { Count: > 0 })
+                    {
+                        <div class="df-row">
+                            <select class="df-input" data-testid="sqlparam-bind-source" @onchange="OnSqlParamBindSource">
+                                <option value="">🔗 …or bind the value from a variable / input</option>
+                                @foreach (var group in NodeTokenOptions.GroupBy(o => o.Category))
+                                {
+                                    <optgroup label="@(group.Key == "Variables" ? "Variables" : "Inputs (upstream outputs)")">
+                                        @foreach (var option in group)
+                                        {
+                                            <option value="@option.Token">@option.Label</option>
+                                        }
+                                    </optgroup>
+                                }
+                            </select>
+                        </div>
+                    }
+                    <div class="df-field-help">
+                        Adds <code>"name": value</code> to the Parameters map and appends <code>@("@name")</code> to the SQL.
+                        Literals: numbers and true/false stay typed, everything else binds as text.
+                        Bindings like <code>{{Variable.customerId}}</code> or <code>{{http-1.body}}</code> resolve at
+                        run time — either way the value binds as a parameter, never concatenated into the SQL.
+                    </div>
+
+                    <div class="df-row">
+                        <button type="button" class="df-btn" data-testid="sqlparams-close" @onclick="() => sqlParamsOpen = false">Close</button>
+                    </div>
+                </div>
+            </div>
+        }
+
+        @* 🪟 G5 — modal node inspector: SAME buffer + Apply as the panel (no divergence). *@
+        @if (modalOpen && SelectedNode is not null)
+        {
+            <div class="df-modal-backdrop" data-testid="node-modal" @onclick="() => modalOpen = false">
+                <div class="df-nodemodal" @onclick:stopPropagation="true">
+                    <div class="df-props__header">
+                        <input class="df-input" @bind="nameBuffer" data-testid="modal-prop-name" />
+                        <div class="df-props__module">@SelectedNode.ModuleId</div>
+                    </div>
+                    <div class="df-field">
+                        <label class="df-label">Outputs</label>
+                        <div class="df-outputs-strip">
+                            @foreach (var port in NodePorts.Outputs(SelectedNode))
+                            {
+                                <span class="df-outputs-strip__port" title="@OutputDescriptionFor(port)">@port</span>
+                            }
+                        </div>
+                    </div>
+                    <div class="df-nodemodal__body">
+                        @if (SelectedNode.Schema is { Properties.Count: > 0 } modalSchema)
+                        {
+                            @foreach (var prop in modalSchema.Properties)
+                            {
+                                <PropertyEditor Property="prop"
+                                                Value="@ValueFor(prop.Name)"
+                                                CodeLanguage="@CodeLanguageFor()"
+                                                Error="@ErrorFor(prop)"
+                                                TokenOptions="@NodeTokenOptions"
+                                UnresolvableBinding="@IsUnresolvable(prop.Name)"
+                                CanEscapeLiteral="@CanEscapeLiteral(prop.Name)"
+                                Clashes="@ClashesFor(prop.Name)"
+                                UseIncomingValue="c => UseIncomingValue(prop.Name, c)"
+                                KeepVariable="KeepVariable"
+                                RenameVariable="RenameClashingVariable"
+                                NonUpstream="@NonUpstreamFor(prop.Name)"
+                                NonUpstreamMessage="r => r.Message(Document)"
+                                WireItIn="WireItIn"
+                                ViaVariable="r => ViaVariable(prop.Name, r)"
+                                                ValueChanged="v => OnValueChanged(prop.Name, v)" />
+                            }
+                        }
+                        else
+                        {
+                            <div class="df-empty">This module has no configurable properties.</div>
+                        }
+                    </div>
+                    <div class="df-row">
+                        <button class="df-btn df-btn--primary" data-testid="modal-apply" @onclick="ApplyAndCloseModal">Apply</button>
+                        <button class="df-btn" data-testid="modal-cancel" @onclick="CancelModal">Cancel</button>
+                        @if (SqlPropertyName is not null)
+                        {
+                            <button class="df-btn" data-testid="modal-sqlparams-btn" title="Safely bind values as SQL parameters" @onclick="OpenSqlParams">🛡️ SQL parameters</button>
+                        }
+                    </div>
+                </div>
+            </div>
         }
     }
     else if (SelectedConnection is not null)
@@ -71,12 +538,53 @@
         </div>
         <div class="df-field">
             <label class="df-label">To</label>
-            <div class="df-props__conn" data-testid="conn-to">@NodeName(SelectedConnection.TargetNodeId) · @SelectedConnection.TargetPortName</div>
+            <div class="df-props__conn" data-testid="conn-to">@NodeName(SelectedConnection.TargetNodeId) · @(SelectedConnection.IsRunAfter ? "after (no data)" : SelectedConnection.TargetPortName)</div>
+        </div>
+        <div class="df-field">
+            <label class="df-label">Carries</label>
+            <select class="df-input" data-testid="conn-kind" value="@ConnectionTargetValue(SelectedConnection)" @onchange="OnConnectionTargetChanged">
+                @foreach (var port in TargetDataPorts(SelectedConnection))
+                {
+                    <option value="@port">Data → @port</option>
+                }
+                <option value="@RunAfterOption">Run after (no data)</option>
+            </select>
+            <div class="df-field-help" data-testid="conn-kind-help">
+                <b>Data</b> delivers the source port's value into a port of the target. <b>Run after</b> only
+                orders the nodes: the target waits for this edge (and is skipped with it) but receives nothing —
+                read the source's output with <code>{{@(SelectedConnection.SourceNodeId).@(SelectedConnection.SourcePortName)}}</code> if you need it.
+                Tip: drop a wire on a node's body to draw a run-after edge.
+            </div>
         </div>
         <div class="df-field">
             <label class="df-label">Condition (optional)</label>
-            <input class="df-input" data-testid="conn-condition" @bind="connCondition" placeholder="e.g. output.status == 200" />
+            <input class="df-input" data-testid="conn-condition" @bind="connCondition" placeholder="e.g. value.status == 200" />
+            <div class="df-field-help" data-testid="conn-condition-help">
+                Fires only when true. <code>value</code> is what travels on this edge; <code>Variable.x</code> and
+                <code>nodeId.port</code> work too. False = like an unused port (the target is skipped unless another
+                edge reaches it). An error fails the source node. See docs/conditional-edges.md.
+            </div>
         </div>
+        <div class="df-field">
+            <label class="df-label">Priority (optional)</label>
+            <input class="df-input" type="number" min="0" data-testid="conn-priority" @bind="connPriority" placeholder="none — independent" />
+            <div class="df-field-help">
+                Edges from the same port with a priority (1, 2, 3…) form an if / else-if / else chain: only the first
+                true one fires. Leave empty (or 0) for an edge that fires on its own condition.
+            </div>
+        </div>
+        @if (IsSelectedConnectionStreaming)
+        {
+            <div class="df-field" data-testid="conn-stream-section">
+                <label class="df-label">🌊 Buffer capacity (items)</label>
+                <input class="df-input" type="number" min="1" data-testid="conn-buffer"
+                       @bind="connBuffer" placeholder="default (64)" />
+                <div class="df-hint">
+                    How many items may wait between these two nodes. Smaller uses less memory;
+                    larger smooths bursty producers. Leave empty to inherit the default.
+                </div>
+            </div>
+        }
         <div class="df-row">
             <button class="df-btn df-btn--primary" data-testid="conn-apply" @onclick="ApplyConnection">Apply</button>
             <button class="df-btn df-btn--danger" data-testid="conn-delete" @onclick="DeleteConnection">Delete</button>
@@ -102,7 +610,17 @@
                 <label class="df-label">Tags (comma-separated)</label>
                 <input class="df-input" @bind="wfTags" data-testid="wf-tags" />
             </div>
+            <div class="df-field">
+                <label class="df-label">
+                    <input type="checkbox" data-testid="wf-resume-on-failover" @bind="wfResumeOnFailover" />
+                    Resume on another node if this one fails
+                </label>
+                <div class="df-hint">
+                    Cluster only. The step that was running may run twice, so turn this on only if every step is safe to repeat.
+                </div>
+            </div>
             <button class="df-btn df-btn--primary" data-testid="wf-apply" @onclick="ApplyWorkflowMeta">Apply</button>
+            <VariablesPanel Document="Document" Commands="Commands" />
         </div>
     }
 </div>
@@ -111,14 +629,34 @@
     private string? seededNodeId;
     private readonly Dictionary<string, JsonElement> buffer = new();
     private string nameBuffer = string.Empty;
+    private bool modalOpen;
+
+    // 🔎 Input-shape hinting (T4/Q2) — the property editor that last had focus, so hint tokens
+    // can insert there; clipboard is the fallback when nothing was focused yet.
+    private string? lastFocusedProperty;
+
+    // 🧩 Split preview (V2/V3) — session sample text, persist preference, and the toggle-off confirm.
+    private string sampleBuffer = string.Empty;
+    private bool samplePersistPreference;
+    private bool persistConfirmOpen;
+
+    // 🛡️ G9 — SQL parameter builder state.
+    private bool sqlParamsOpen;
+    private string? sqlParamName;
+    private string? sqlParamValue;
 
     private string wfName = string.Empty;
     private string? wfDescription;
     private string wfTags = string.Empty;
+    private bool wfResumeOnFailover;
     private bool wfSeeded;
 
     private string? seededConnKey;
     private string connCondition = string.Empty;
+    private int? connPriority;
+
+    // 🌊 5.1.2 — per-connection bounded-channel capacity (null = inherit the default).
+    private int? connBuffer;
 
     /// <summary>The document.</summary>
     [Parameter, EditorRequired]
@@ -132,6 +670,25 @@
     [Parameter, EditorRequired]
     public CommandStack Commands { get; set; } = default!;
 
+    /// <summary>
+    /// 🌍 V6 — global variable names fetched once per designer session, offered in the token
+    /// picker as a read-only third group. Null or empty simply hides the group, so the picker
+    /// never becomes a hard dependency on the variables API being reachable.
+    /// </summary>
+    [Parameter]
+    public IReadOnlyCollection<string>? GlobalVariableNames { get; set; }
+
+    /// <summary>
+    /// 💾 Phase 5.1.6 — what the host reports about spill, fetched once per designer session.
+    /// </summary>
+    /// <remarks>
+    /// CopilotNote: The designer can't read host configuration, so this arrives from
+    /// <c>/api/v1/status</c>. Null means "we couldn't ask" — in which case we say nothing rather
+    /// than inventing a warning, but we also never claim spill is safe when we don't know~ ⚠️
+    /// </remarks>
+    [Parameter]
+    public SpillStatus? HostSpill { get; set; }
+
     private DesignerNode? SelectedNode
         => this.Selection.Nodes.Count == 1 ? this.Document.FindNode(System.Linq.Enumerable.First(this.Selection.Nodes)) : null;
 
@@ -141,6 +698,135 @@
             : null;
 
     private string NodeName(string nodeId) => this.Document.FindNode(nodeId)?.Name ?? nodeId;
+
+    /// <summary>🔗 G4 — the binding tokens pickable for the selected node~.</summary>
+    private IReadOnlyList<VariableTokens.TokenOption>? NodeTokenOptions
+        => this.SelectedNode is { } node
+            ? VariableTokens.OptionsFor(this.Document, node.Id, this.GlobalVariableNames)
+            : null;
+
+    /// <summary>🧭 V7 — whether a property's current value holds a binding that can't resolve~.</summary>
+    private bool IsUnresolvable(string propertyName)
+        => this.SelectedNode is { } node
+           && VariableLint.HasUnresolvableReference(
+               this.Document,
+               node,
+               propertyName,
+               JsonValues.ToText(this.ValueFor(propertyName)),
+               this.GlobalVariableNames);
+
+    /// <summary>🧹 V7.4 — whether escaping the whole value is safe (nothing in it resolves)~.</summary>
+    private bool CanEscapeLiteral(string propertyName)
+        => this.SelectedNode is { } node
+           && VariableLint.AllReferencesUnresolvable(
+               this.Document,
+               node,
+               propertyName,
+               JsonValues.ToText(this.ValueFor(propertyName)),
+               this.GlobalVariableNames);
+
+    /// <summary>
+    /// 🧬 §10.1 — resolves module schemas (the designer's cache), so a node added by a quick-fix
+    /// arrives with its ports and properties. Null = add it without a schema.
+    /// </summary>
+    [Parameter]
+    public Func<string, Task<ModuleSchemaDto?>>? SchemaFor { get; set; }
+
+    /// <summary>🧬 §10.1 — references in a property to nodes that aren't upstream of the selected node~.</summary>
+    private IReadOnlyList<UpstreamReferences.NonUpstreamReference>? NonUpstreamFor(string propertyName)
+        => this.SelectedNode is { } node
+           && node.Schema?.Properties?.FirstOrDefault(p => p.Name == propertyName) is { SupportsTemplates: true }
+            ? UpstreamReferences.Find(this.Document, node, propertyName, JsonValues.ToText(this.ValueFor(propertyName)))
+            : null;
+
+    /// <summary>🧬 §10.1 — "wire it in": one undoable connection; the token then resolves as written~.</summary>
+    private void WireItIn(UpstreamReferences.NonUpstreamReference reference)
+    {
+        if (this.SelectedNode is { } node && UpstreamReferences.WireItIn(node, reference) is { } command)
+        {
+            this.Commands.Execute(command);
+        }
+    }
+
+    /// <summary>
+    /// 🧬 §10.1 — "pass it via a variable": a Set Variable fed by the source, and the token rewritten
+    /// to read the variable — one undoable step; the edit buffer follows~.
+    /// </summary>
+    private async Task ViaVariable(string propertyName, UpstreamReferences.NonUpstreamReference reference)
+    {
+        if (this.SelectedNode is not { } node)
+        {
+            return;
+        }
+
+        var schema = this.SchemaFor is null ? null : await this.SchemaFor(UpstreamReferences.SetVariableModuleId);
+        var (command, _, rewritten) = UpstreamReferences.ViaVariable(
+            this.Document, node, reference, JsonValues.ToText(this.ValueFor(propertyName)), schema);
+        this.Commands.Execute(command);
+        this.OnValueChanged(propertyName, JsonValues.FromString(rewritten));
+    }
+
+    /// <summary>🔀 §10.2 — the {{Variable.x}} / wired-port name clashes in a property's current value~.</summary>
+    private IReadOnlyList<VariableLint.VariableClash>? ClashesFor(string propertyName)
+        => this.SelectedNode is { } node
+           && node.Schema?.Properties?.FirstOrDefault(p => p.Name == propertyName) is { SupportsTemplates: true }
+            ? VariableLint.Clashes(this.Document, node, propertyName, JsonValues.ToText(this.ValueFor(propertyName)), this.GlobalVariableNames)
+            : null;
+
+    /// <summary>🔀 §10.2 — "use the incoming value": rewrite the token in the edit buffer (applied with the rest)~.</summary>
+    private void UseIncomingValue(string propertyName, VariableLint.VariableClash clash)
+        => this.OnValueChanged(
+            propertyName,
+            JsonValues.FromString(VariableLint.UseIncomingValue(JsonValues.ToText(this.ValueFor(propertyName)), clash)));
+
+    /// <summary>🔀 §10.2 — "keep the variable": remember the choice on the node, undoably~.</summary>
+    private void KeepVariable(VariableLint.VariableClash clash)
+    {
+        if (this.SelectedNode is not { } node)
+        {
+            return;
+        }
+
+        var before = node.Metadata.TryGetValue(VariableLint.ClashAckKey, out var current) ? current : null;
+        this.Commands.Execute(new EditNodeMetadataCommand(node.Id, VariableLint.ClashAckKey, before, VariableLint.AcknowledgedWith(node, clash)));
+    }
+
+    /// <summary>
+    /// 🔀 §10.2 — "rename the variable": rename the declaration and every reference as one undoable
+    /// step, then bring this panel's unapplied edits along. Returns an error to show, or null.
+    /// </summary>
+    private string? RenameClashingVariable(VariableLint.VariableClash clash, string newName)
+    {
+        var oldName = this.Document.Variables.Keys.FirstOrDefault(k => string.Equals(k, clash.Name, StringComparison.OrdinalIgnoreCase));
+        if (oldName is null)
+        {
+            return $"'{clash.Name}' isn't declared on this workflow.";
+        }
+
+        if (WorkflowVariables.ValidateName(newName, this.Document.Variables.Keys, oldName) is { } error)
+        {
+            return error;
+        }
+
+        var trimmed = newName.Trim();
+        this.Commands.Execute(WorkflowVariables.RenameWithReferences(this.Document, oldName, trimmed));
+        foreach (var (key, value) in this.buffer.ToList())
+        {
+            if (value.ValueKind == JsonValueKind.String)
+            {
+                this.buffer[key] = JsonValues.FromString(WorkflowVariables.RenameReferences(value.GetString() ?? string.Empty, oldName, trimmed));
+            }
+        }
+
+        // A plain callback (it returns the error), so the panel re-renders itself~
+        this.StateHasChanged();
+        return null;
+    }
+
+    /// <summary>📤 G6 — the schema description for an output port (tooltip)~.</summary>
+    private string? OutputDescriptionFor(string port)
+        => this.SelectedNode?.Schema?.Outputs?.FirstOrDefault(p => p.Name == port)?.Description
+           ?? (port == OutputShapingUx.MergedPortName ? "All of this node's outputs as one object" : null);
 
     /// <summary>
     /// 🎚️ Applies the merged-output selection immediately as one undoable property edit
@@ -168,12 +854,202 @@
         this.Commands.Execute(new EditNodePropertiesCommand(node.Id, before, after));
     }
 
+    /// <summary>🚑 §12.7 — the selected node's on-error settings.</summary>
+    private NodeErrorHandling.Settings ErrorSettings
+        => this.SelectedNode is { } node ? NodeErrorHandling.Read(node.ErrorHandling) : NodeErrorHandling.Settings.Default;
+
+    private void SetErrorSettings(NodeErrorHandling.Settings settings)
+    {
+        if (this.SelectedNode is not { } node)
+        {
+            return;
+        }
+
+        this.Commands.Execute(new EditNodeErrorHandlingCommand(node.Id, node.ErrorHandling, NodeErrorHandling.Write(settings)));
+    }
+
+    /// <summary>⏱️ Stage 7.5 — sets (or clears) one of the region's limits on its source node (undoable).</summary>
+    private void SetRegionLimit(string key, string? seconds)
+    {
+        if (this.SelectedNode is not { } node || this.Commands is null)
+        {
+            return;
+        }
+
+        var before = node.Metadata.TryGetValue(key, out var existing) ? existing : null;
+        var after = RegionTimeouts.ToStored(seconds);
+        if (before != after)
+        {
+            this.Commands.Execute(new EditNodeMetadataCommand(node.Id, key, before, after));
+        }
+    }
+
+    /// <summary>🧯 Stage 7.8 — sets or clears a region-stage flag in the node's metadata (undoable).</summary>
+    private void SetRegionFlag(string key, bool on)
+    {
+        if (this.SelectedNode is not { } node || this.Commands is null)
+        {
+            return;
+        }
+
+        var before = node.Metadata.TryGetValue(key, out var existing) ? existing : null;
+        var after = on ? "true" : null;
+        if (before != after)
+        {
+            this.Commands.Execute(new EditNodeMetadataCommand(node.Id, key, before, after));
+        }
+    }
+
+    /// <summary>🧯 Stage 7.8 — the region source's on-error settings.</summary>
+    private NodeErrorHandling.Settings RegionSourceSettings(RegionStageErrors.Info info)
+        => NodeErrorHandling.Read(this.Document.FindNode(info.SourceId)?.ErrorHandling);
+
+    private static string BehaviorLabel(string behavior)
+        => NodeErrorHandling.Behaviors.FirstOrDefault(b => b.Value == behavior).Label ?? behavior;
+
+    private void OnErrorBehaviorChanged(ChangeEventArgs e)
+        => this.SetErrorSettings(this.ErrorSettings with { Behavior = e.Value?.ToString() ?? NodeErrorHandling.Fail });
+
+    private void OnErrorHandlerChanged(ChangeEventArgs e)
+        => this.SetErrorSettings(this.ErrorSettings with { HandlerId = string.IsNullOrWhiteSpace(e.Value?.ToString()) ? null : e.Value!.ToString() });
+
+    private void OnErrorMaxChanged(ChangeEventArgs e)
+        => this.SetErrorSettings(this.ErrorSettings with
+        {
+            MaxConsecutiveErrors = int.TryParse(e.Value?.ToString(), out var max) && max > 0 ? max : null,
+        });
+
+    /// <summary>🔎 T4 — the selected node's wired inputs (empty when nothing selected/wired)~.</summary>
+    private IReadOnlyList<InputShape.Incoming> IncomingRows
+        => this.SelectedNode is { } node
+            ? InputShape.IncomingFor(this.Document, node.Id)
+            : System.Array.Empty<InputShape.Incoming>();
+
+    // ── 🧩 Split preview (V2/V3) ──────────────────────────────────────────────────
+
+    /// <summary>The split's configured keys, read from the live edit buffer~.</summary>
+    private IReadOnlyList<string> SplitKeys => SplitPreview.ParseKeys(this.ValueFor("keys"));
+
+    /// <summary>The split's configured rest port, read from the live edit buffer~.</summary>
+    private string? SplitRestPort
+        => JsonValues.ToText(this.ValueFor("restPort")) is { Length: > 0 } s && !string.IsNullOrWhiteSpace(s) ? s.Trim() : null;
+
+    /// <summary>Q1a — upstream shape keys when the split's value comes from a merged node~.</summary>
+    private IReadOnlyList<string>? SplitUpstreamShapeKeys
+        => this.SelectedNode is { } node ? SplitPreview.UpstreamShapeKeys(this.Document, node) : null;
+
+    /// <summary>Whether the sample is currently persisted (or set to persist)~.</summary>
+    private bool SamplePersisted => this.samplePersistPreference;
+
+    /// <summary>Sample text edited — update the session buffer, and the metadata when persisting~.</summary>
+    private void OnSampleChanged(ChangeEventArgs e)
+    {
+        this.sampleBuffer = e.Value?.ToString() ?? string.Empty;
+        if (this.samplePersistPreference && this.SelectedNode is { } node)
+        {
+            this.PersistSample(node, string.IsNullOrWhiteSpace(this.sampleBuffer) ? null : this.sampleBuffer);
+        }
+    }
+
+    /// <summary>The persist toggle changed (Q2): ON stores the sample; OFF with a stored sample asks first~.</summary>
+    private void OnPersistToggled(ChangeEventArgs e)
+    {
+        var on = e.Value is bool b && b;
+        if (this.SelectedNode is not { } node)
+        {
+            return;
+        }
+
+        if (on)
+        {
+            this.samplePersistPreference = true;
+            this.persistConfirmOpen = false;
+            if (!string.IsNullOrWhiteSpace(this.sampleBuffer))
+            {
+                this.PersistSample(node, this.sampleBuffer);
+            }
+
+            return;
+        }
+
+        this.samplePersistPreference = false;
+        if (SplitPreview.PersistedSample(node) is not null)
+        {
+            // Q2 follow-up — confirm what happens to the stored sample (primary: remove).
+            this.persistConfirmOpen = true;
+        }
+    }
+
+    /// <summary>Confirm choice: remove the stored sample from the workflow (undoable)~.</summary>
+    private void RemoveStoredSample()
+    {
+        this.persistConfirmOpen = false;
+        if (this.SelectedNode is { } node)
+        {
+            this.PersistSample(node, null);
+        }
+    }
+
+    private void PersistSample(DesignerNode node, string? value)
+    {
+        var before = SplitPreview.PersistedSample(node);
+        if (before != value)
+        {
+            this.Commands.Execute(new EditNodeMetadataCommand(node.Id, SplitPreview.SampleMetadataKey, before, value));
+        }
+    }
+
+    /// <summary>
+    /// ⚠ Q7 — an honest note about known FanIn runtime gaps, shown under the branch list. The J2
+    /// zero-branches-in-sub-graphs bug is fixed, so this currently returns null — the slot stays
+    /// so future known gaps surface here instead of letting the hint mislead~ 🧭.
+    /// </summary>
+    private string? FanInKnownIssueNote => null;
+
+    /// <summary>🔀 T8 — moves a FanIn branch up/down as one undoable command~.</summary>
+    private void ReorderBranch(int from, int to)
+    {
+        if (this.SelectedNode is { } node)
+        {
+            this.Commands.Execute(new ReorderIncomingConnectionCommand(node.Id, from, to));
+        }
+    }
+
+    /// <summary>
+    /// 🔎 T4/Q2 — inserts a hint token into the last-focused property editor's buffer; falls back
+    /// to the clipboard when no editor has had focus yet~.
+    /// </summary>
+    private async Task InsertHintToken(string token)
+    {
+        if (this.lastFocusedProperty is { } prop
+            && this.SelectedNode?.Schema?.Properties.Any(p => p.Name == prop && p.SupportsTemplates) == true)
+        {
+            var current = JsonValues.ToText(this.ValueFor(prop));
+            this.OnValueChanged(prop, JsonValues.FromString(string.IsNullOrEmpty(current) ? token : current + token));
+            return;
+        }
+
+        try
+        {
+            await this.JS.InvokeVoidAsync("navigator.clipboard.writeText", token);
+        }
+        catch (Microsoft.JSInterop.JSException)
+        {
+            // Clipboard unavailable (permissions/context) — nothing sensible to do~
+        }
+    }
+
+    /// <summary>The last path segment of a key label (compact display in the keys row)~.</summary>
+    private static string KeyLeaf(string label)
+        => label.LastIndexOf('.') is var i && i >= 0 && i < label.Length - 1 ? label[(i + 1) ..] : label;
+
     /// <summary>A how-it-works callout for structural (loop / error-boundary) modules (UX-F4/F5)~ 💡.</summary>
     private string? StructuralHint => this.SelectedNode?.ModuleId switch
     {
         "builtin.loop.foreach" => "Loop: nodes connected from the loopBody port run once per item of the input collection. Their terminal output is collected into results; done fires when every iteration finishes.",
         "builtin.loop.while" => "Loop: nodes connected from the loopBody port run repeatedly while the condition holds. done fires when the loop exits.",
         "builtin.trycatch" => "Error boundary: nodes connected from try run first; if any fails, the catch branch runs. finally always runs, then done fires.",
+        "builtin.database.transaction" => "Transaction: nodes connected from transactionBody run inside one open transaction — database nodes on the same connectionId join it automatically. All commit together (committed), or any failure rolls everything back (rolledBack). Leave 'operations' empty to use the body; fill it in to run a declarative op list instead.",
         _ => null,
     };
 
@@ -191,6 +1067,27 @@
                 if (target.Id == this.seededNodeId)
                 {
                     this.buffer["code"] = JsonValues.FromString(result.Code);
+                }
+            }
+        }
+
+        // Consume a published Linq Studio result — all authoring properties as one undoable edit~ 🧬
+        if (this.LinqHandoff.HasResult && this.LinqHandoff.TakeResult() is { } linqResult)
+        {
+            var linqTarget = this.Document.FindNode(linqResult.NodeId);
+            if (linqTarget is not null)
+            {
+                var beforeLinq = new Dictionary<string, JsonElement>(linqTarget.Properties);
+                var afterLinq = new Dictionary<string, JsonElement>(linqTarget.Properties);
+                foreach (var (key, value) in linqResult.Properties)
+                {
+                    afterLinq[key] = value;
+                }
+
+                this.Commands.Execute(new EditNodePropertiesCommand(linqTarget.Id, beforeLinq, afterLinq));
+                if (linqTarget.Id == this.seededNodeId)
+                {
+                    this.SeedBuffer(linqTarget);
                 }
             }
         }
@@ -214,15 +1111,46 @@
         {
             this.seededConnKey = conn.Key;
             this.connCondition = conn.Condition ?? string.Empty;
+            this.connPriority = conn.Priority > 0 ? conn.Priority : null;
+            this.connBuffer = conn.BufferCapacity;
         }
         else if (conn is null)
         {
             this.seededConnKey = null;
+            this.connBuffer = null;
         }
     }
 
     private bool IsScriptNode
         => this.SelectedNode is { ModuleId: "builtin.script" } && this.buffer.ContainsKey("code");
+
+    private bool IsLinqNode => this.SelectedNode is { ModuleId: "builtin.database.linq" };
+
+    private void OpenInLinqStudio()
+    {
+        var node = this.SelectedNode;
+        if (node is null)
+        {
+            return;
+        }
+
+        var code = this.buffer.TryGetValue("userCode", out var uc) ? JsonValues.ToText(uc) : string.Empty;
+        var conn = this.buffer.TryGetValue("connectionId", out var ci) ? JsonValues.ToText(ci) : string.Empty;
+        var tables = new List<string>();
+        if (this.buffer.TryGetValue("tableNames", out var tn) && tn.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var el in tn.EnumerateArray())
+            {
+                if (el.ValueKind == JsonValueKind.String && el.GetString() is { Length: > 0 } s)
+                {
+                    tables.Add(s);
+                }
+            }
+        }
+
+        this.LinqHandoff.Request(node.Id, this.Document.Id.ToString(), code, conn, tables, this.Nav.Uri);
+        this.Nav.NavigateTo("/linq-studio");
+    }
 
     private void OpenInScriptStudio()
     {
@@ -246,6 +1174,11 @@
         {
             this.buffer[k] = v;
         }
+
+        // 🧩 V2/V3 — seed the split-preview sample from persisted metadata; persist mirrors presence.
+        this.sampleBuffer = SplitPreview.PersistedSample(node) ?? string.Empty;
+        this.samplePersistPreference = SplitPreview.PersistedSample(node) is not null;
+        this.persistConfirmOpen = false;
     }
 
     private void SeedWorkflow()
@@ -254,6 +1187,7 @@
         this.wfName = this.Document.Name;
         this.wfDescription = this.Document.Description;
         this.wfTags = string.Join(", ", this.Document.Tags);
+        this.wfResumeOnFailover = this.Document.ResumeOnFailover;
     }
 
     private JsonElement ValueFor(string name)
@@ -320,6 +1254,87 @@
         }
     }
 
+    /// <summary>🪟 G5 — modal Apply: same command path as the panel, then close~.</summary>
+    private void ApplyAndCloseModal()
+    {
+        this.Apply();
+        this.modalOpen = false;
+    }
+
+    /// <summary>🪟 G5 — modal Cancel: discard buffered edits and close~.</summary>
+    private void CancelModal()
+    {
+        this.Reset();
+        this.modalOpen = false;
+    }
+
+    // ─── 🛡️ G9 — SQL parameter builder ─────────────────────────────────────────
+
+    /// <summary>The node's verbatim-SQL property name, or null when not a SQL node~ 🔍.</summary>
+    private string? SqlPropertyName => SqlParams.FindSqlProperty(this.SelectedNode?.Schema);
+
+    private JsonElement? BufferedParameters
+        => this.buffer.TryGetValue(SqlParams.ParametersProperty, out var v) ? v : null;
+
+    private void OpenSqlParams()
+    {
+        this.sqlParamName = null;
+        this.sqlParamValue = null;
+        this.sqlParamsOpen = true;
+    }
+
+    /// <summary>Adds the parameter to the buffered map and appends its placeholder to the SQL~ 🧷.</summary>
+    private void AddSqlParam()
+    {
+        var name = SqlParams.SanitizeName(this.sqlParamName);
+        if (name is null || this.SqlPropertyName is not { } sqlProp)
+        {
+            return;
+        }
+
+        this.buffer[SqlParams.ParametersProperty] = SqlParams.Upsert(this.BufferedParameters, name, this.sqlParamValue ?? string.Empty);
+        this.InsertSqlPlaceholder(name);
+        this.sqlParamName = null;
+        this.sqlParamValue = null;
+    }
+
+    private void InsertSqlPlaceholder(string name)
+    {
+        if (this.SqlPropertyName is not { } sqlProp)
+        {
+            return;
+        }
+
+        var sql = this.buffer.TryGetValue(sqlProp, out var v) ? JsonValues.ToText(v) : string.Empty;
+        var placeholder = SqlParams.Placeholder(name);
+        if (!sql.Contains(placeholder, StringComparison.Ordinal))
+        {
+            this.buffer[sqlProp] = JsonValues.FromString(string.IsNullOrEmpty(sql) ? placeholder : sql + " " + placeholder);
+        }
+    }
+
+    private void RemoveSqlParam(string name)
+        => this.buffer[SqlParams.ParametersProperty] = SqlParams.Remove(this.BufferedParameters, name);
+
+    /// <summary>🔗 Fills the value with a binding token (and suggests a name from it)~.</summary>
+    private void OnSqlParamBindSource(ChangeEventArgs e)
+    {
+        var token = e.Value?.ToString();
+        if (string.IsNullOrEmpty(token))
+        {
+            return;
+        }
+
+        this.sqlParamValue = token;
+        if (string.IsNullOrWhiteSpace(this.sqlParamName))
+        {
+            // {{Variable.customerId}} → customerId; {{http-1.body}} → body.
+            var inner = ExpressionBuilder.InnerOf(token);
+            var lastDot = inner.LastIndexOf('.');
+            this.sqlParamName = SqlParams.SanitizeName(lastDot >= 0 ? inner[(lastDot + 1)..] : inner);
+        }
+    }
+
     private void ApplyConnection()
     {
         var conn = this.SelectedConnection;
@@ -333,7 +1348,93 @@
         {
             this.Commands.Execute(new EditConnectionCommand(conn.Key, conn.Condition, after));
         }
+
+        // 🔀 Stage 7.2 — blank / 0 = independent~
+        var priority = this.connPriority is > 0 ? this.connPriority.Value : 0;
+        if (priority != conn.Priority)
+        {
+            this.Commands.Execute(new EditConnectionPriorityCommand(conn.Key, conn.Priority, priority));
+        }
+
+        // 🌊 Buffer capacity is only meaningful on a streaming edge; a blank field means "inherit".
+        if (this.IsSelectedConnectionStreaming)
+        {
+            var capacity = this.connBuffer is > 0 ? this.connBuffer : null;
+            if (capacity != conn.BufferCapacity)
+            {
+                this.Commands.Execute(new EditConnectionBufferCommand(conn.Key, conn.BufferCapacity, capacity));
+            }
+        }
     }
+
+    /// <summary>⏭️ Plan 09 — the "Carries" option value for a run-after edge.</summary>
+    private const string RunAfterOption = "@after";
+
+    private static string ConnectionTargetValue(DesignerConnection c) => c.IsRunAfter ? RunAfterOption : c.TargetPortName;
+
+    /// <summary>The target's input ports a data edge could use (the current one first if undeclared).</summary>
+    private IReadOnlyList<string> TargetDataPorts(DesignerConnection c)
+    {
+        var ports = this.Document.FindNode(c.TargetNodeId) is { } target
+            ? NodePorts.Inputs(target).Where(p => !RunAfterEdges.IsUndeclaredInput(target, p)).ToList()
+            : new List<string>();
+        if (!c.IsRunAfter && !ports.Contains(c.TargetPortName))
+        {
+            ports.Insert(0, c.TargetPortName);
+        }
+
+        return ports;
+    }
+
+    private void OnConnectionTargetChanged(ChangeEventArgs e)
+    {
+        var conn = this.SelectedConnection;
+        var value = e.Value?.ToString() ?? string.Empty;
+        if (conn is null || value == ConnectionTargetValue(conn))
+        {
+            return;
+        }
+
+        var command = new SetConnectionTargetCommand(conn, runAfter: value == RunAfterOption, port: value);
+        if (this.Document.Connections.Any(c => c.Key == command.AfterKey))
+        {
+            return; // that edge already exists
+        }
+
+        this.Commands.Execute(command);
+        this.Selection.SelectConnection(command.AfterKey);
+    }
+
+    /// <summary>Whether the selected edge carries a stream (drives the buffer editor)~ 🌊.</summary>
+    private bool IsSelectedConnectionStreaming
+        => this.SelectedConnection is { } c && StreamGraph.IsStreamingEdge(this.Document, c);
+
+    /// <summary>
+    /// 🌊 5.1.4 — the per-stage knobs, grouped out of the module's own settings because they
+    /// configure the *engine's* handling of the stage rather than what the module does~ 🎚️.
+    /// </summary>
+    private static readonly HashSet<string> StreamingStageProperties =
+        new(StringComparer.Ordinal) { "maxWorkers", "ordered", "onItemError", "spill" };
+
+    /// <summary>The selected node's streaming knobs, in a stable order~ 🎚️.</summary>
+    private List<ModulePropertyDefinitionDto> StreamingStageKnobs
+        => this.SelectedNode?.Schema?.Properties
+               .Where(p => StreamingStageProperties.Contains(p.Name))
+               .OrderBy(p => Array.IndexOf(new[] { "maxWorkers", "ordered", "onItemError", "spill" }, p.Name))
+               .ToList()
+           ?? new List<ModulePropertyDefinitionDto>();
+
+    /// <summary>Whether the selected node exposes a spill toggle at all~ 💾.</summary>
+    private bool HasSpillKnob
+        => this.SelectedNode?.Schema?.Properties.Any(p => p.Name == "spill") == true;
+
+    /// <summary>Whether the selected node currently has spill switched on~ 💾.</summary>
+    private bool IsSpillEnabled
+        => this.ValueFor("spill") is { ValueKind: System.Text.Json.JsonValueKind.True };
+
+    /// <summary>Whether the selected node currently sits inside a streaming region~ 🗺️.</summary>
+    private bool IsSelectedNodeStreaming
+        => this.SelectedNode is { } n && StreamGraph.RegionIndexByNode(this.Document).ContainsKey(n.Id);
 
     private void DeleteConnection()
     {
@@ -355,8 +1456,8 @@
             tags.Add(t);
         }
 
-        var before = (this.Document.Name, this.Document.Description, new List<string>(this.Document.Tags));
-        var after = (this.wfName, this.wfDescription, tags);
+        var before = (this.Document.Name, this.Document.Description, new List<string>(this.Document.Tags), this.Document.ResumeOnFailover);
+        var after = (this.wfName, this.wfDescription, tags, this.wfResumeOnFailover);
         this.Commands.Execute(new EditWorkflowMetaCommand(before, after));
     }
 }

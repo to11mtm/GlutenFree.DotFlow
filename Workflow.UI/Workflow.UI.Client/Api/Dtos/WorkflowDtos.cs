@@ -26,6 +26,7 @@ using System.Text.Json;
 /// <param name="CreatedAt">Created timestamp.</param>
 /// <param name="UpdatedAt">Updated timestamp.</param>
 /// <param name="Tags">Optional tags.</param>
+/// <param name="ResumeOnFailover">Cluster only: resume on another node if this one fails. Missing means false.</param>
 public sealed record WorkflowDto(
     Guid Id,
     string Name,
@@ -38,7 +39,8 @@ public sealed record WorkflowDto(
     JsonElement? ErrorHandling,
     DateTimeOffset? CreatedAt,
     DateTimeOffset? UpdatedAt,
-    List<string>? Tags);
+    List<string>? Tags,
+    bool ResumeOnFailover = false);
 
 /// <summary>
 /// 🎯 Phase 3.3.a.0 — A graph node (module instance). Properties are raw <see cref="JsonElement"/>
@@ -80,13 +82,21 @@ public sealed record PositionDto(double X, double Y);
 /// <param name="TargetPortName">Target input port.</param>
 /// <param name="Condition">Optional runtime condition expression.</param>
 /// <param name="Priority">Ordering priority (lower first).</param>
+/// <param name="BufferCapacity">Optional bounded-channel capacity for a streaming connection (Phase 5.1). 🌊.</param>
+/// <param name="Kind">
+/// Plan 09 — <c>"RunAfter"</c> for a sequencing-only edge (no target port); null = a data edge.
+/// Omitted when null: the server's <c>ConnectionKind</c> doesn't accept null.
+/// </param>
 public sealed record ConnectionDto(
     string SourceNodeId,
     string SourcePortName,
     string TargetNodeId,
     string TargetPortName,
     string? Condition = null,
-    int Priority = 0);
+    int Priority = 0,
+    int? BufferCapacity = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    string? Kind = null);
 
 /// <summary>
 /// 📋 Phase 3.3.a.0 — Lightweight workflow list row (mirrors <c>WorkflowSummaryDto</c>)~ ✨.

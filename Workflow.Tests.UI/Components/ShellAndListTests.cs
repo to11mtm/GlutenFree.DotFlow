@@ -1,4 +1,4 @@
-﻿// <copyright file="ShellAndListTests.cs" company="GlutenFree">
+// <copyright file="ShellAndListTests.cs" company="GlutenFree">
 // Copyright (c) GlutenFree. All rights reserved.
 // </copyright>
 
@@ -22,7 +22,7 @@ using Workflow.UI.Client.Services;
 using Xunit;
 
 /// <summary>
-/// ðŸ§ª Phase 3.3.a.1 â€” bUnit tests for the app shell, auth pane, and workflow list~ âœ¨.
+/// 🧪 Phase 3.3.a.1 — bUnit tests for the app shell, auth pane, and workflow list~ ✨.
 /// </summary>
 public sealed class ShellAndListTests : TestContext
 {
@@ -45,6 +45,9 @@ public sealed class ShellAndListTests : TestContext
         this.Services.AddSingleton(new WorkflowsClient(client));
         this.Services.AddSingleton(new ExecutionsClient(client));
         this.Services.AddSingleton(new SystemClient(client));
+        this.Services.AddSingleton(new VariablesClient(client));
+        this.Services.AddSingleton(new Workflow.UI.Client.Designer.State.WorkflowImportHandoff());
+        this.Services.AddSingleton<Workflow.UI.Client.Services.IFileDownloader>(new NoopFileDownloader());
     }
 
     [Fact]
@@ -62,6 +65,29 @@ public sealed class ShellAndListTests : TestContext
 
         cut.WaitForAssertion(() => cut.Markup.Should().Contain("order-pipeline"));
         cut.Markup.Should().Contain("DotFlow Designer"); // top bar
+    }
+
+    [Fact]
+    public void TopBar_HasWorkflowsNavigation_BrandAndButton()
+    {
+        var cut = this.RenderComponent<Workflow.UI.Client.Shared.TopBar>();
+        var nav = this.Services.GetRequiredService<Microsoft.AspNetCore.Components.NavigationManager>();
+
+        // Brand is a link home; a dedicated Workflows button navigates to the list (G2).
+        cut.Find("[data-testid=nav-brand]").GetAttribute("href").Should().Be("/");
+        cut.Find("[data-testid=nav-workflows]").Click();
+        nav.Uri.Should().EndWith("/");
+    }
+
+    [Fact]
+    public void TopBar_LinqButton_NavigatesToLinqStudioSandbox()
+    {
+        // L5b: Linq Studio is reachable standalone, like Script Studio~
+        var cut = this.RenderComponent<Workflow.UI.Client.Shared.TopBar>();
+        var nav = this.Services.GetRequiredService<Microsoft.AspNetCore.Components.NavigationManager>();
+
+        cut.Find("[data-testid=nav-linq]").Click();
+        nav.Uri.Should().EndWith("/linq-studio");
     }
 
     [Fact]
@@ -91,11 +117,11 @@ public sealed class ShellAndListTests : TestContext
         var cut = this.RenderComponent<WorkflowList>();
         cut.WaitForAssertion(() => cut.Markup.Should().Contain("wf"));
 
-        // First click â†’ asks to confirm (no DELETE yet).
+        // First click → asks to confirm (no DELETE yet).
         cut.Find("[data-testid=delete]").Click();
         handler.Requests.Should().NotContain(r => r.Method == HttpMethod.Delete);
 
-        // Confirm â†’ DELETE is sent.
+        // Confirm → DELETE is sent.
         cut.Find("[data-testid=confirm-delete]").Click();
         cut.WaitForAssertion(() => handler.Requests.Should().Contain(r => r.Method == HttpMethod.Delete));
     }

@@ -36,6 +36,7 @@ public sealed class ExecutionHistoryTests : TestContext
         this.Services.AddSingleton(new PaletteDragState());
         this.Services.AddSingleton(new DesignerClipboard());
         this.Services.AddSingleton(new Workflow.UI.Client.Scripts.State.ScriptStudioHandoff());
+        this.Services.AddSingleton(new Workflow.UI.Client.Linq.State.LinqStudioHandoff());
         this.Services.AddSingleton(new ApiClientOptions { BaseUrl = "http://localhost" });
         this.Services.AddSingleton(sp => new RealTimeClient(sp.GetRequiredService<ApiClientOptions>(), sp.GetRequiredService<AuthState>()));
     }
@@ -125,6 +126,9 @@ public sealed class ExecutionHistoryTests : TestContext
         var client = handler.CreateClient();
         this.Services.AddSingleton(new WorkflowsClient(client));
         this.Services.AddSingleton(new ModulesClient(client));
+        this.Services.AddSingleton(new VariablesClient(client));
+        this.Services.AddSingleton(new Workflow.UI.Client.Designer.State.WorkflowImportHandoff());
+        this.Services.AddSingleton<Workflow.UI.Client.Services.IFileDownloader>(new NoopFileDownloader());
         this.Services.AddSingleton(new ExecutionsClient(client));
 
         var cut = this.RenderComponent<Designer>(p => p.Add(x => x.Id, WfId.ToString()));

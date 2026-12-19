@@ -18,7 +18,7 @@ A DotFlow module is a .NET class library that implements `IWorkflowModule`. The 
 ## 1. Create Your Module Project
 
 ```bash
-dotnet new classlib -n MyCompany.DotFlow.MyModule -f net8.0
+dotnet new classlib -n MyCompany.DotFlow.MyModule -f net10.0
 cd MyCompany.DotFlow.MyModule
 dotnet add package GlutenFree.DotFlow.Modules  # (future NuGet package)
 ```
@@ -147,7 +147,7 @@ folder**.
 
 ```xml
 <PropertyGroup>
-  <TargetFramework>net8.0</TargetFramework>
+  <TargetFramework>net10.0</TargetFramework>
 
   <!-- REQUIRED for plugin scenarios: copies all dependency DLLs to output folder -->
   <!-- This ensures your deps are available next to your DLL when loaded at runtime -->
@@ -165,7 +165,7 @@ path. The `AssemblyDependencyResolver` then finds them automatically~ ✨
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <TargetFramework>net8.0</TargetFramework>
+    <TargetFramework>net10.0</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
 
@@ -300,6 +300,66 @@ The `ModuleValidator` runs automatically when your module is registered. Here's 
 
 ---
 
+## 7a. Streaming modules (Phase 5.1) 🌊
+
+Most modules process **one payload per run**. A module that can handle a *large* dataset —
+a database result set, a big CSV, a paged API — can additionally run as a **stage inside a
+streaming region**, where items flow one at a time with backpressure and bounded memory.
+
+Implement `IStreamItemProcessor` — the **per-item** shape, and the one to reach for:
+
+```csharp
+public sealed class MyMapModule : IStreamItemProcessor
+{
+    // …the usual IWorkflowModule members…
+
+    public ModuleSchema Schema => new(
+        Arr.create(PortDefinition.CreateStreaming("items")),        // 🌊 streaming in
+        Arr.create(PortDefinition.CreateStreaming("items")),        // 🌊 streaming out
+        Arr<ModulePropertyDefinition>.Empty);
+
+    // The ENGINE owns the loop, so it can run `maxWorkers` of these at once and still emit
+    // in source order. Return 0 items to drop, 1 to transform, N to split.
+    public ValueTask<IReadOnlyList<StreamItem>> ProcessAsync(
+        StreamItem item,
+        ModuleExecutionContext context,
+        CancellationToken cancellationToken = default)
+        => ValueTask.FromResult<IReadOnlyList<StreamItem>>(new[] { item });
+
+    // Per-item stages never use this path.
+    public IAsyncEnumerable<StreamItem> ExecuteStreamAsync(
+        ModuleExecutionContext context,
+        IAsyncEnumerable<StreamItem> input,
+        CancellationToken cancellationToken = default)
+        => throw new NotSupportedException("per-item stage");
+}
+```
+
+**Sources and accumulating stages** own their own loop instead, implementing
+`IStreamingWorkflowModule.ExecuteStreamAsync` directly (a source ignores `input` and yields).
+**Sinks** implement `IStreamTerminalModule.ExecuteTerminalAsync`, which drains the stream and
+returns an ordinary `ModuleResult`. Both shapes always run single-worker.
+
+Rules worth knowing before you start:
+
+| Rule | Why |
+| --- | --- |
+| Prefer **per-item** | It's less code, and it's the only shape the engine can parallelise (`maxWorkers`) |
+| Per-item calls must be **concurrency-safe** | Keep state in locals, not fields — several may run at once |
+| Streaming ports connect **only** to streaming ports | The `builtin.stream.collect` / `builtin.stream.fromitems` bridges convert between the streaming and batch worlds — the designer refuses mismatched wires |
+| **No variable writes inside a region** | Ordering across concurrent items is not defined; variables are a read-only snapshot taken at region start |
+| Payloads are **JSON** in v1 | `StreamItem.Payload` is a union — `BinaryPayload` is reserved so binary support stays additive |
+| Don't try to restore order yourself | Ordering is free: the engine emits in source order unless the author sets `ordered: false` |
+| Set `SourceOffset` if you can seek | Nothing consumes it yet, but it's what future resume support will use |
+
+Stage knobs an author can expose (the engine reads them from node properties):
+`maxWorkers` (default 1), `ordered` (default true), `onItemError` (`fail` default, or `skip`).
+
+Full design: [`new-feature-design/snaplogic-analysis/06-streaming-data-plane-design.md`](../new-feature-design/snaplogic-analysis/06-streaming-data-plane-design.md) ·
+Plan: [`phases/Phase5-1-StreamingDataPlane.md`](../phases/Phase5-1-StreamingDataPlane.md)
+
+---
+
 ## 8. Troubleshooting
 
 ### "Module was skipped — failed validation"
@@ -372,6 +432,9 @@ my-module.wfmod  (ZIP)
   "author": "MyCompany",
   "minEngineVersion": "1.0.0",          // optional — see the engine gate below
   "entryAssembly": "lib/MyCompany.MyModule.dll",
+  "modules": [                          // optional — see "Several modules in one package" below
+    "mycompany.mymodule"
+  ],
   "dependencies": [                     // optional — other modules this one needs
     { "id": "builtin.http.request", "minVersion": "1.0.0", "maxVersion": "2.0.0" }
   ],
@@ -380,6 +443,30 @@ my-module.wfmod  (ZIP)
   }
 }
 ```
+
+### 🧩 Several modules in one package (`modules`)
+
+By default a package provides exactly one module: the one whose `ModuleId` equals the manifest `id`.
+To ship several modules from one assembly, list them in `modules`; `id` then names the **package**
+(it doesn't have to be a module id):
+
+```jsonc
+{
+  "id": "mycompany.toolkit",
+  "version": "1.2.0",
+  "entryAssembly": "lib/MyCompany.Toolkit.dll",
+  "modules": [ "mycompany.toolkit.csv", "mycompany.toolkit.ftp" ]
+}
+```
+
+- **Only declared modules are registered.** Any other `IWorkflowModule` in the assembly is skipped
+  and the install response lists it under `warnings`.
+- **Every declared module must be in the assembly and report the manifest `version`**, or the
+  install fails and nothing is registered.
+- **Disable one module** with `POST /api/v1/modules/{moduleId}/disable` — the rest of the package
+  keeps working, and the setting survives restarts.
+- **Uninstall the package** with `DELETE /api/v1/modules/{packageId}` (removes all its modules).
+  Deleting one module of a multi-module package is refused (`409`) — disable it instead.
 
 ### 🔢 Engine version gate (`minEngineVersion`)
 
@@ -415,9 +502,11 @@ When `Modules:HotReload:Enabled=true`, DotFlow watches the installed-packages ro
 
 ### 🔏 Signing (optional)
 
-Assemblies may be strong-name signed. By default unsigned/untrusted assemblies **load with a
-warning**; set `Modules:Security:RequireSigned=true` (and `Modules:Security:TrustedPublicKeyTokens`)
-to **block** them.
+Sign your **package** so servers can verify who built it: `dotflow-module pack <folder> --cert …`
+hashes every file into `module.json` and signs it (`signature.p7s`). By default unsigned or
+untrusted packages **install with a warning**; servers with `Modules:Security:RequireSigned=true`
+**refuse** them. A strong-name token match (`TrustedPublicKeyTokens`) is still accepted, as "key pin
+only". See [module signing](module-signing.md).
 
 ### Installing over HTTP
 
@@ -429,12 +518,39 @@ disable / uninstall).
 
 ## Property binding expressions 🧮
 
-Input values may embed `{{ ... }}` templates. Beyond plain `{{Variable.X}}` /
+Property values may embed `{{ ... }}` templates — but only where the module's schema opts in with
+`SupportsTemplates: true`. Fields that must stay literal (SQL text, script bodies, connection
+strings) leave the flag off and are never rewritten, and **input ports default to off** so data
+arriving from an upstream node can't reference workflow variables. See
+[Workflow Variables](variables.md) for the full picture. Beyond plain `{{Variable.X}}` /
 `{{NodeId.Output}}` references, a template that contains operators, literals, or calls is
 evaluated as a sandboxed JavaScript expression (e.g. `{{Variable.Count > 5}}`,
 `{{Variable.Name + '!'}}`). Whole-template expressions preserve the evaluated type; mixed
-text interpolates to a string; failures surface as binding errors. Full semantics live in
+text interpolates to a string; failures surface as binding errors and fail the node. Write `\{\{`
+for a literal `{{`. Full semantics live in
 [`scripting.md` › Inline expressions in property bindings](scripting.md#inline-expressions-in-property-bindings).
+
+### The activation-input convention 🔌
+
+A connection is also **sequencing** — the only way to say "run this node after that one". A module
+whose schema declares **zero input ports is impossible to place mid-workflow**: server validation
+(MA004) rejects any incoming connection. So every property-driven data module should declare an
+optional `object` port named **`input`**:
+
+```csharp
+Inputs: Arr.create(
+    new PortDefinition(
+        Name: "input",
+        DisplayName: "Input",
+        DataType: typeof(object),
+        Description: "Optional. Connect a previous step to run this one after it; "
+            + "the value is available to templates as {{input}}~ 🔌",
+        IsRequired: false)),
+```
+
+The value arriving on it is addressable from any template-enabled property as `{{input}}` /
+`{{input.path}}` (`input` is a reserved template root). Only genuinely input-less modules —
+entry-point markers and triggers like `builtin.start` and `builtin.webhook.trigger` — omit it.
 
 ---
 

@@ -15,7 +15,8 @@ using System.Threading.Tasks;
 /// <para>
 /// V1 is <b>manual registration only</b> (Q4/D10) — the one-shot schema import lands in
 /// 2.4.b.4 (D19) and versioned auto-discovery in 2.4.b.P3. The default impl is
-/// <c>InMemoryWorkflowTableCatalog</c>~ 🌸.
+/// <c>InMemoryWorkflowTableCatalog</c>; with the Postgres or SQLite persistence provider the host
+/// stores the catalog in that database~ 🌸.
 /// </para>
 /// <para>
 /// CopilotNote: Phase 2.4.a.0 — this is intentionally a stub-level contract. The
@@ -49,6 +50,15 @@ public interface IWorkflowTableCatalog
     /// <param name="ct">Cancellation token.</param>
     /// <returns><c>true</c> when a registration was removed; <c>false</c> when unknown.</returns>
     public Task<bool> RemoveAsync(string connectionId, string tableName, CancellationToken ct = default);
+
+    /// <summary>
+    /// Removes every table registered for a connection. Called when the connection is deleted, so that a new
+    /// connection with the same id doesn't start with the tables of another database.
+    /// </summary>
+    /// <param name="connectionId">The named connection id (case-insensitive).</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns>The number of registrations removed.</returns>
+    public Task<int> RemoveConnectionAsync(string connectionId, CancellationToken ct = default);
 }
 
 /// <summary>
@@ -74,6 +84,16 @@ public sealed record WorkflowTableMetadata(
 /// <param name="Name">Column name.</param>
 /// <param name="DataType">Provider-reported data type (e.g. "integer", "text").</param>
 /// <param name="Nullable">Whether the column allows NULL.</param>
-public sealed record WorkflowColumnMetadata(string Name, string DataType, bool Nullable);
+/// <param name="IsPrimaryKey">Whether the column participates in the primary key.</param>
+/// <param name="IsIdentity">
+/// Whether the database generates the value (identity/serial/autoincrement). Identity columns are
+/// skipped on insert and enable <c>InsertWithIdentity</c>~ ⚡.
+/// </param>
+public sealed record WorkflowColumnMetadata(
+    string Name,
+    string DataType,
+    bool Nullable,
+    bool IsPrimaryKey = false,
+    bool IsIdentity = false);
 
 

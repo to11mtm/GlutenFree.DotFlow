@@ -52,6 +52,14 @@ public static class DatabaseLinqEndpoints
             .WithSummary("Compile + run a typed linq body against a seeded rollback-only sandbox")
             .Produces<PreviewResponse>(StatusCodes.Status200OK);
 
+        linq.MapPost("/preview-live", PreviewLiveHandler)
+            .WithName("PreviewLinqLive")
+            .WithSummary("Compile + run a typed linq body against the real connection in an always-rolled-back transaction")
+            .Produces<PreviewResponse>(StatusCodes.Status200OK)
+            .Produces(StatusCodes.Status400BadRequest)
+            .Produces(StatusCodes.Status403Forbidden)
+            .Produces(StatusCodes.Status404NotFound);
+
         linq.MapPost("/compile", CompileHandler)
             .WithName("CompileLinq")
             .WithSummary("Compile + cache a typed linq body (trusted-author gated); returns the blob key")
@@ -66,6 +74,27 @@ public static class DatabaseLinqEndpoints
             .Produces<CatalogImportResponse>(StatusCodes.Status200OK)
             .Produces(StatusCodes.Status404NotFound);
 
+        // 📚 Linq Studio L0 — catalog management (list / manual upsert / remove)~
+        app.MapGet("/api/database/catalog/{connectionId}", CatalogListHandler)
+            .WithTags("Database Linq")
+            .WithName("ListCatalog")
+            .WithSummary("List the catalogued tables (with columns) for a named connection")
+            .Produces<CatalogTableDto[]>(StatusCodes.Status200OK);
+
+        app.MapPut("/api/database/catalog/{connectionId}/{tableName}", CatalogUpsertHandler)
+            .WithTags("Database Linq")
+            .WithName("UpsertCatalogTable")
+            .WithSummary("Manually define or update a catalogued table for a named connection")
+            .Produces<CatalogTableDto>(StatusCodes.Status200OK)
+            .Produces(StatusCodes.Status400BadRequest);
+
+        app.MapDelete("/api/database/catalog/{connectionId}/{tableName}", CatalogRemoveHandler)
+            .WithTags("Database Linq")
+            .WithName("RemoveCatalogTable")
+            .WithSummary("Remove a catalogued table")
+            .Produces(StatusCodes.Status204NoContent)
+            .Produces(StatusCodes.Status404NotFound);
+
         return app;
     }
 
@@ -77,7 +106,7 @@ public static class DatabaseLinqEndpoints
     {
         var compileRequest = await BuildCompileRequest(request, catalog, ct).ConfigureAwait(false);
         var result = await compiler.CompileAsync(compileRequest, ct).ConfigureAwait(false);
-        return Results.Ok(new ValidateResponse(result.Success, ToDtos(result.Errors), ToDtos(result.Warnings)));
+        return Results.Ok(ToValidateResponse(result));
     }
 
     private static async Task<IResult> PreviewHandler(
@@ -95,7 +124,87 @@ public static class DatabaseLinqEndpoints
             result.Rows,
             result.RowCount,
             result.DurationMs,
-            ToDtos(result.Diagnostics)));
+            ToDtos(result.Diagnostics),
+            result.Statements));
+    }
+
+    /// <summary>
+    /// ⚠️ Runs the body against the real named connection inside an always-rolled-back transaction.
+    /// Trusted-author gated (same placeholder gate as compile) because it touches real data~ 🗄️.
+    /// </summary>
+    private static async Task<IResult> PreviewLiveHandler(
+        LinqAuthoringRequest request,
+        HttpContext http,
+        IWorkflowLinqPreviewer previewer,
+        IWorkflowTableCatalog catalog,
+        IDbConnectionRegistry connections,
+        IDbProviderRegistry providers,
+        IOptions<LinqEndpointsOptions> options,
+        CancellationToken ct)
+    {
+        var opts = options.Value;
+        if (opts.RequireTrustedAuthorForCompile
+            && !string.Equals(http.Request.Headers[opts.TrustedAuthorHeader], "true", StringComparison.OrdinalIgnoreCase))
+        {
+            return Results.StatusCode(StatusCodes.Status403Forbidden);
+        }
+
+        if (string.IsNullOrWhiteSpace(request.ConnectionId))
+        {
+            return Results.BadRequest(new { error = "A connectionId is required to preview against a live connection." });
+        }
+
+        var descriptor = await connections.GetAsync(request.ConnectionId, ct).ConfigureAwait(false);
+        return await descriptor.Match(
+            Some: async d =>
+            {
+                if (!d.Enabled)
+                {
+                    return Results.BadRequest(new { error = $"Connection '{d.Id}' is disabled." });
+                }
+
+                string providerName;
+                try
+                {
+                    providerName = providers.ResolveLinq2DbProvider(d.ProviderKey);
+                }
+                catch (UnknownProviderException ex)
+                {
+                    return Results.BadRequest(new { error = ex.Message });
+                }
+
+                var compileRequest = await BuildCompileRequest(request, catalog, ct).ConfigureAwait(false);
+                var liveRequest = new LinqLivePreviewRequest(
+                    compileRequest,
+                    providerName,
+                    d.ConnectionString,
+                    CoerceInputs(request));
+
+                try
+                {
+                    var result = await previewer.PreviewLiveAsync(liveRequest, ct).ConfigureAwait(false);
+                    return Results.Ok(new PreviewResponse(
+                        result.Success,
+                        result.Rows,
+                        result.RowCount,
+                        result.DurationMs,
+                        ToDtos(result.Diagnostics),
+                        result.Statements));
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    // Real databases fail in real ways — surface it as a diagnostic, not a 500~
+                    return Results.Ok(new PreviewResponse(
+                        false,
+                        null,
+                        null,
+                        0,
+                        new[] { new LinqDiagnosticDto("WFLINQ022", "Error", ex.Message, 0, 0) },
+                        null));
+                }
+            },
+            None: () => Task.FromResult(Results.NotFound(new { error = $"Connection '{request.ConnectionId}' not found." })))
+            .ConfigureAwait(false);
     }
 
     private static async Task<IResult> CompileHandler(
@@ -119,7 +228,7 @@ public static class DatabaseLinqEndpoints
         var result = await compiler.CompileAsync(compileRequest, ct).ConfigureAwait(false);
         if (!result.Success || result.AssemblyBytes is null)
         {
-            return Results.BadRequest(new ValidateResponse(false, ToDtos(result.Errors), ToDtos(result.Warnings)));
+            return Results.BadRequest(ToValidateResponse(result));
         }
 
         var key = cache.ComputeKey(
@@ -148,6 +257,66 @@ public static class DatabaseLinqEndpoints
             return Results.NotFound(new { error = $"Connection '{connectionId}' not found." });
         }
     }
+
+    private static async Task<IResult> CatalogListHandler(
+        string connectionId,
+        IWorkflowTableCatalog catalog,
+        CancellationToken ct)
+    {
+        var tables = await catalog.ListAsync(connectionId, ct).ConfigureAwait(false);
+        return Results.Ok(tables.Select(ToDto).ToArray());
+    }
+
+    private static async Task<IResult> CatalogUpsertHandler(
+        string connectionId,
+        string tableName,
+        CatalogTableUpsertRequest request,
+        IWorkflowTableCatalog catalog,
+        CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(tableName))
+        {
+            return Results.BadRequest(new { error = "Table name is required." });
+        }
+
+        var hasColumns = request.Columns is { Count: > 0 };
+        var hasClrType = !string.IsNullOrWhiteSpace(request.ClrTypeName);
+        if (!hasColumns && !hasClrType)
+        {
+            return Results.BadRequest(new { error = "Provide either columns (generated POCO) or a clrTypeName (plugin type)." });
+        }
+
+        var table = new WorkflowTableMetadata(
+            connectionId,
+            tableName,
+            string.IsNullOrWhiteSpace(request.Schema) ? null : request.Schema,
+            request.Columns?.Select(c => new WorkflowColumnMetadata(c.Name, c.DataType, c.Nullable, c.IsPrimaryKey, c.IsIdentity)).ToList(),
+            hasClrType ? request.ClrTypeName : null,
+            hasClrType ? request.AssemblyName : null);
+
+        await catalog.UpsertAsync(table, ct).ConfigureAwait(false);
+        return Results.Ok(ToDto(table));
+    }
+
+    private static async Task<IResult> CatalogRemoveHandler(
+        string connectionId,
+        string tableName,
+        IWorkflowTableCatalog catalog,
+        CancellationToken ct)
+    {
+        var removed = await catalog.RemoveAsync(connectionId, tableName, ct).ConfigureAwait(false);
+        return removed
+            ? Results.NoContent()
+            : Results.NotFound(new { error = $"Table '{tableName}' is not catalogued for connection '{connectionId}'." });
+    }
+
+    private static CatalogTableDto ToDto(WorkflowTableMetadata t)
+        => new(
+            t.TableName,
+            t.Schema,
+            t.Columns?.Select(c => new LinqColumnDto(c.Name, c.DataType, c.Nullable, c.IsPrimaryKey, c.IsIdentity)).ToList(),
+            t.ClrTypeName,
+            t.AssemblyName);
 
     // ── Request → domain builders ──────────────────────────────────────────────────────────
 
@@ -179,7 +348,7 @@ public static class DatabaseLinqEndpoints
                 request.ConnectionId ?? "preview",
                 t.TableName,
                 t.Schema,
-                t.Columns?.Select(c => new WorkflowColumnMetadata(c.Name, c.DataType, c.Nullable)).ToList(),
+                t.Columns?.Select(c => new WorkflowColumnMetadata(c.Name, c.DataType, c.Nullable, c.IsPrimaryKey, c.IsIdentity)).ToList(),
                 t.ClrTypeName,
                 t.AssemblyName)).ToList();
         }
@@ -277,6 +446,14 @@ public static class DatabaseLinqEndpoints
 
     private static LinqDiagnosticDto[] ToDtos(IReadOnlyList<LinqDiagnostic> diagnostics)
         => diagnostics.Select(d => new LinqDiagnosticDto(d.Id, d.Severity.ToString(), d.Message, d.Line, d.Column)).ToArray();
+
+    private static ValidateResponse ToValidateResponse(LinqCompileResult result)
+        => new(
+            result.Success,
+            ToDtos(result.Errors),
+            ToDtos(result.Warnings),
+            result.NeedsApproval ? result.SecurityFlags : null,
+            result.NeedsApproval ? result.CodeHash : null);
 }
 
 /// <summary>⚙️ Options for the typed-linq endpoints (trusted-author gate)~ 🔐.</summary>
@@ -330,7 +507,14 @@ public sealed record LinqTableDto(
 /// <param name="Name">Column name.</param>
 /// <param name="DataType">Provider-reported data type.</param>
 /// <param name="Nullable">Whether the column allows NULL.</param>
-public sealed record LinqColumnDto(string Name, string DataType, bool Nullable);
+/// <param name="IsPrimaryKey">Whether the column is part of the primary key.</param>
+/// <param name="IsIdentity">Whether the database generates the value (identity/serial/autoincrement).</param>
+public sealed record LinqColumnDto(
+    string Name,
+    string DataType,
+    bool Nullable,
+    bool IsPrimaryKey = false,
+    bool IsIdentity = false);
 
 /// <summary>🧬 Input property definition~.</summary>
 /// <param name="Name">Property name.</param>
@@ -350,7 +534,14 @@ public sealed record LinqDiagnosticDto(string Id, string Severity, string Messag
 /// <param name="Success">Whether compilation succeeded.</param>
 /// <param name="Errors">Error diagnostics.</param>
 /// <param name="Warnings">Warning diagnostics.</param>
-public sealed record ValidateResponse(bool Success, LinqDiagnosticDto[] Errors, LinqDiagnosticDto[] Warnings);
+/// <param name="SecurityFlags">§9.2: sensitive APIs that need reviewer approval before this body can compile.</param>
+/// <param name="CodeHash">§9.2: the approval hash to request review with.</param>
+public sealed record ValidateResponse(
+    bool Success,
+    LinqDiagnosticDto[] Errors,
+    LinqDiagnosticDto[] Warnings,
+    IReadOnlyList<Workflow.Scripting.Approvals.SensitiveApiFlag>? SecurityFlags = null,
+    string? CodeHash = null);
 
 /// <summary>Response for preview~.</summary>
 /// <param name="Success">Whether compile + run succeeded.</param>
@@ -358,12 +549,14 @@ public sealed record ValidateResponse(bool Success, LinqDiagnosticDto[] Errors, 
 /// <param name="RowCount">Row count.</param>
 /// <param name="DurationMs">Elapsed time.</param>
 /// <param name="Diagnostics">Diagnostics.</param>
+/// <param name="Statements">The SQL the body produced (executed statements / rendered query)~ 🧾.</param>
 public sealed record PreviewResponse(
     bool Success,
     IReadOnlyList<IReadOnlyDictionary<string, object?>>? Rows,
     int? RowCount,
     long DurationMs,
-    LinqDiagnosticDto[] Diagnostics);
+    LinqDiagnosticDto[] Diagnostics,
+    IReadOnlyList<string>? Statements = null);
 
 /// <summary>Response for compile~.</summary>
 /// <param name="CompiledAssemblyKey">The blob key of the cached compiled assembly.</param>
@@ -372,5 +565,29 @@ public sealed record CompileResponse(string CompiledAssemblyKey);
 /// <summary>Response for catalog import~.</summary>
 /// <param name="Imported">Number of tables imported.</param>
 public sealed record CatalogImportResponse(int Imported);
+
+/// <summary>📚 A catalogued table (list/upsert responses)~.</summary>
+/// <param name="TableName">Table name.</param>
+/// <param name="Schema">Optional schema.</param>
+/// <param name="Columns">Column metadata (generated-POCO tables).</param>
+/// <param name="ClrTypeName">Plugin CLR type name (plugin tables).</param>
+/// <param name="AssemblyName">Plugin assembly name.</param>
+public sealed record CatalogTableDto(
+    string TableName,
+    string? Schema,
+    IReadOnlyList<LinqColumnDto>? Columns,
+    string? ClrTypeName,
+    string? AssemblyName);
+
+/// <summary>📚 Manual table upsert request body~.</summary>
+/// <param name="Schema">Optional schema.</param>
+/// <param name="Columns">Column metadata (name/dataType/nullable) for a generated POCO.</param>
+/// <param name="ClrTypeName">Plugin CLR type name (alternative to columns).</param>
+/// <param name="AssemblyName">Plugin assembly name.</param>
+public sealed record CatalogTableUpsertRequest(
+    string? Schema,
+    IReadOnlyList<LinqColumnDto>? Columns,
+    string? ClrTypeName,
+    string? AssemblyName);
 
 

@@ -71,6 +71,74 @@ public sealed class SqliteProviderTests : IAsyncLifetime
         result.ErrorMessage.Should().BeNull();
     }
 
+    // ── Blob Store ────────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task Blobs_PutGet_ShouldRoundTrip()
+    {
+        var key = $"sqlite-blob-{Guid.NewGuid():N}";
+        var payload = "hello from a sqlite blob column~"u8.ToArray();
+
+        var etag = await _provider.Blobs!.PutAsync(key, new System.IO.MemoryStream(payload), "text/plain");
+        etag.Should().NotBeNullOrEmpty();
+
+        await using var stream = await _provider.Blobs.GetAsync(key);
+        stream.Should().NotBeNull();
+        using var ms = new System.IO.MemoryStream();
+        await stream!.CopyToAsync(ms);
+        ms.ToArray().Should().Equal(payload);
+    }
+
+    [Fact]
+    public async Task Blobs_List_ShouldFilterByPrefix_AndReportSizes()
+    {
+        var prefix = $"listing/{Guid.NewGuid():N}/";
+        await _provider.Blobs!.PutAsync(prefix + "a", new System.IO.MemoryStream("aa"u8.ToArray()));
+        await _provider.Blobs.PutAsync(prefix + "b", new System.IO.MemoryStream("bbb"u8.ToArray()));
+        await _provider.Blobs.PutAsync($"other/{Guid.NewGuid():N}", new System.IO.MemoryStream("zz"u8.ToArray()));
+
+        var found = new Dictionary<string, long>();
+        await foreach (var info in _provider.Blobs.ListAsync(prefix))
+        {
+            found[info.Key] = info.SizeBytes;
+            info.LastModified.Should().BeAfter(DateTimeOffset.UtcNow.AddMinutes(-5));
+        }
+
+        found.Should().HaveCount(2);
+        found[prefix + "a"].Should().Be(2);
+        found[prefix + "b"].Should().Be(3);
+    }
+
+    [Fact]
+    public async Task Blobs_List_ShouldReturnEverything_ForEmptyPrefix()
+    {
+        await _provider.Blobs!.PutAsync($"anything-{Guid.NewGuid():N}", new System.IO.MemoryStream("x"u8.ToArray()));
+
+        var count = 0;
+        await foreach (var _ in _provider.Blobs.ListAsync(string.Empty))
+        {
+            count++;
+        }
+
+        count.Should().BeGreaterThan(0, "an empty prefix means 'list everything'~");
+    }
+
+    [Fact]
+    public async Task Blobs_List_ShouldNotSeeDeletedKeys()
+    {
+        var prefix = $"swept/{Guid.NewGuid():N}/";
+        await _provider.Blobs!.PutAsync(prefix + "gone", new System.IO.MemoryStream("x"u8.ToArray()));
+        (await _provider.Blobs.DeleteAsync(prefix + "gone")).Should().BeTrue();
+
+        var found = new List<string>();
+        await foreach (var info in _provider.Blobs.ListAsync(prefix))
+        {
+            found.Add(info.Key);
+        }
+
+        found.Should().BeEmpty();
+    }
+
     // ── Workflow CRUD ─────────────────────────────────────────────────────────
 
     [Fact]
@@ -89,6 +157,37 @@ public sealed class SqliteProviderTests : IAsyncLifetime
         retrieved.Tags.Should().NotBeNull();
         var tagsList = retrieved.Tags!.Value.ToArray();
         tagsList.Should().Contain("orders").And.Contain("finance");
+    }
+
+    [Fact]
+    public async Task Workflow_ResumeOnFailover_RoundTripsThroughCreateAndUpdate()
+    {
+        var id = await _provider.Workflows.CreateAsync(MakeWorkflow("Failover") with { ResumeOnFailover = true });
+        (await _provider.Workflows.GetByIdAsync(id))!.ResumeOnFailover.Should().BeTrue();
+
+        await _provider.Workflows.UpdateAsync(id, MakeWorkflow("Failover") with { Id = id, ResumeOnFailover = false });
+        (await _provider.Workflows.GetByIdAsync(id))!.ResumeOnFailover.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task Workflow_StoredWithoutResumeOnFailover_LoadsAsFalse()
+    {
+        var id = await _provider.Workflows.CreateAsync(MakeWorkflow("Legacy") with { ResumeOnFailover = true });
+
+        // Rewrite the stored JSON the way a row from before the property existed looks.
+        await using var select = _heldConnection.CreateCommand();
+        select.CommandText = "SELECT Definition FROM workflows WHERE Id = @id";
+        select.Parameters.AddWithValue("@id", id.ToString());
+        var json = (string)(await select.ExecuteScalarAsync())!;
+        json.Should().Contain(",\"resumeOnFailover\":true");
+
+        await using var update = _heldConnection.CreateCommand();
+        update.CommandText = "UPDATE workflows SET Definition = @json WHERE Id = @id";
+        update.Parameters.AddWithValue("@json", json.Replace(",\"resumeOnFailover\":true", string.Empty, StringComparison.Ordinal));
+        update.Parameters.AddWithValue("@id", id.ToString());
+        await update.ExecuteNonQueryAsync();
+
+        (await _provider.Workflows.GetByIdAsync(id))!.ResumeOnFailover.Should().BeFalse();
     }
 
     [Fact]
@@ -524,6 +623,48 @@ public sealed class SqliteProviderTests : IAsyncLifetime
         var retrieved = nodes[0];
         retrieved.Metadata.Should().BeNull(
             because: "a record written without metadata must not gain phantom keys on read~ 🛡️");
+    }
+
+    /// <summary>
+    /// A node that runs more than once in an execution — each loop iteration, each retry attempt —
+    /// keeps a row per run with that run's own inputs, iteration, scope metadata, state and error.
+    /// </summary>
+    [Fact]
+    public async Task Execution_RecordNode_SeveralRunsOfOneNode_KeepsARowPerRun()
+    {
+        var workflowId = await _provider.Workflows.CreateAsync(MakeWorkflow());
+        var execId = await _provider.ExecutionHistory.CreateExecutionAsync(
+            new ExecutionRecord(Guid.NewGuid(), workflowId, ExecutionState.Running, DateTimeOffset.UtcNow));
+        var t0 = DateTimeOffset.UtcNow;
+
+        NodeExecutionRecord Run(int iteration, NodeExecutionState state, int second, string? error = null)
+            => new(
+                ExecutionId: execId,
+                NodeId: "body",
+                State: state,
+                StartedAt: t0.AddSeconds(second),
+                CompletedAt: t0.AddSeconds(second),
+                Inputs: new Dictionary<string, object?> { ["item"] = $"item-{iteration}" },
+                Error: error,
+                Duration: TimeSpan.FromMilliseconds(5),
+                LoopId: "loop",
+                LoopIteration: iteration,
+                Metadata: new Dictionary<string, object?> { ["subGraphId"] = $"loop-iter-{iteration}", ["scopePath"] = $"loop#{iteration}" });
+
+        await _provider.ExecutionHistory.RecordNodeExecutionAsync(Run(1, NodeExecutionState.Completed, 1));
+        await _provider.ExecutionHistory.RecordNodeExecutionAsync(Run(2, NodeExecutionState.Failed, 2, "boom"));
+        await _provider.ExecutionHistory.RecordNodeExecutionAsync(Run(2, NodeExecutionState.Completed, 3));
+
+        var nodes = (await _provider.ExecutionHistory.GetNodeExecutionsAsync(execId)).OrderBy(n => n.StartedAt).ToList();
+
+        nodes.Should().HaveCount(3, "every run is its own row (each iteration, each retry attempt)");
+        nodes.Select(n => n.LoopIteration).Should().Equal(1, 2, 2);
+        nodes.Select(n => n.Inputs!["item"]?.ToString()).Should().Equal("item-1", "item-2", "item-2");
+        nodes.Select(n => n.State).Should().Equal(NodeExecutionState.Completed, NodeExecutionState.Failed, NodeExecutionState.Completed);
+        nodes[1].Error.Should().Be("boom", "the failed attempt keeps its error");
+        nodes.Should().OnlyContain(n => n.LoopId == "loop");
+        nodes.Select(n => n.Metadata!["scopePath"]?.ToString()).Should().Equal("loop#1", "loop#2", "loop#2");
+        nodes.Select(n => n.Metadata!["subGraphId"]?.ToString()).Should().Equal("loop-iter-1", "loop-iter-2", "loop-iter-2");
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────

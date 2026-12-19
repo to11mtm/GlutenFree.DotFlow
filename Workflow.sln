@@ -38,6 +38,11 @@ Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "phases", "phases", "{AA4347
 		phases\Phase3-4-ScriptEditor.md = phases\Phase3-4-ScriptEditor.md
 		phases\Phase3-5-ExecutionMonitor.md = phases\Phase3-5-ExecutionMonitor.md
 		phases\Phase3-6-ModuleManager.md = phases\Phase3-6-ModuleManager.md
+		phases\Phase3-7-ClientSDKs.md = phases\Phase3-7-ClientSDKs.md
+		phases\Phase4-4-Clustering.md = phases\Phase4-4-Clustering.md
+		phases\Phase4-2-Observability.md = phases\Phase4-2-Observability.md
+		phases\Phase5-1-StreamingDataPlane.md = phases\Phase5-1-StreamingDataPlane.md
+		phases\Phase5-1-6-SpillMode-Plan.md = phases\Phase5-1-6-SpillMode-Plan.md
 	EndProjectSection
 EndProject
 Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "ignore", "ignore", "{B9EB3407-915D-422B-8BD3-CE0DA7923FF3}"
@@ -185,7 +190,41 @@ Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "use-testing-feedback", "use
 	ProjectSection(SolutionItems) = preProject
 		use-testing-feedback\Designer-and-maybe-output-port-concerns.md = use-testing-feedback\Designer-and-maybe-output-port-concerns.md
 		use-testing-feedback\Designer-UX-Feedback-Plan.md = use-testing-feedback\Designer-UX-Feedback-Plan.md
+		use-testing-feedback\Designer-module-option-editor-concerns.md = use-testing-feedback\Designer-module-option-editor-concerns.md
+		use-testing-feedback\Designer-UX-Feedback-Plan-Round2.md = use-testing-feedback\Designer-UX-Feedback-Plan-Round2.md
+		use-testing-feedback\Designer-LinqStudio-Plan.md = use-testing-feedback\Designer-LinqStudio-Plan.md
+		use-testing-feedback\Designer-F4-F5-SubGraph-Regions.md = use-testing-feedback\Designer-F4-F5-SubGraph-Regions.md
+		use-testing-feedback\Designer-Workflow-Variables.md = use-testing-feedback\Designer-Workflow-Variables.md
+		use-testing-feedback\Designer-Workflow-Variables-Plan.md = use-testing-feedback\Designer-Workflow-Variables-Plan.md
+		use-testing-feedback\Designer-Save-And-Import.md = use-testing-feedback\Designer-Save-And-Import.md
+		use-testing-feedback\Designer-Workflow-Variables-Secrets-Plan.md = use-testing-feedback\Designer-Workflow-Variables-Secrets-Plan.md
+		use-testing-feedback\Designer-Save-And-Import-Plan.md = use-testing-feedback\Designer-Save-And-Import-Plan.md
+		use-testing-feedback\Designer-Start-End-Modules-Plan.md = use-testing-feedback\Designer-Start-End-Modules-Plan.md
+		use-testing-feedback\Designer-Multi-Input-Join-Plan.md = use-testing-feedback\Designer-Multi-Input-Join-Plan.md
+		use-testing-feedback\Designer-Start-And-End-Clarity.md = use-testing-feedback\Designer-Start-And-End-Clarity.md
+		use-testing-feedback\Designer-Start-And-End-Clarity-Plan.md = use-testing-feedback\Designer-Start-And-End-Clarity-Plan.md
+		use-testing-feedback\Designer-FanOut-Clarity-Plan.md = use-testing-feedback\Designer-FanOut-Clarity-Plan.md
+		use-testing-feedback\Designer-Input-Shape-Hinting-Plan.md = use-testing-feedback\Designer-Input-Shape-Hinting-Plan.md
+		use-testing-feedback\Designer-Http-Input-Port-Plan.md = use-testing-feedback\Designer-Http-Input-Port-Plan.md
+		use-testing-feedback\Designer-Split-Preview-Plan.md = use-testing-feedback\Designer-Split-Preview-Plan.md
 	EndProjectSection
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "craplogic", "craplogic", "{A37D1439-8A20-404D-9699-D5D0FF3BA0B4}"
+	ProjectSection(SolutionItems) = preProject
+		new-feature-design\snaplogic-analysis\00-PLAN.md = new-feature-design\snaplogic-analysis\00-PLAN.md
+		new-feature-design\snaplogic-analysis\01-dotflow-architecture.md = new-feature-design\snaplogic-analysis\01-dotflow-architecture.md
+		new-feature-design\snaplogic-analysis\02-snaplogic-comparison.md = new-feature-design\snaplogic-analysis\02-snaplogic-comparison.md
+		new-feature-design\snaplogic-analysis\03-porting-guide.md = new-feature-design\snaplogic-analysis\03-porting-guide.md
+		new-feature-design\snaplogic-analysis\04-future-slp-import.md = new-feature-design\snaplogic-analysis\04-future-slp-import.md
+		new-feature-design\snaplogic-analysis\05-subworkflow-design.md = new-feature-design\snaplogic-analysis\05-subworkflow-design.md
+		new-feature-design\snaplogic-analysis\06-streaming-data-plane-design.md = new-feature-design\snaplogic-analysis\06-streaming-data-plane-design.md
+		new-feature-design\snaplogic-analysis\07-reusable-error-workflow-design.md = new-feature-design\snaplogic-analysis\07-reusable-error-workflow-design.md
+		new-feature-design\snaplogic-analysis\08-always-on-serving-design.md = new-feature-design\snaplogic-analysis\08-always-on-serving-design.md
+		new-feature-design\snaplogic-analysis\09-full-streaming-rewrite-assessment.md = new-feature-design\snaplogic-analysis\09-full-streaming-rewrite-assessment.md
+		new-feature-design\snaplogic-analysis\10-full-streaming-option-assessment-plan.md = new-feature-design\snaplogic-analysis\10-full-streaming-option-assessment-plan.md
+	EndProjectSection
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Workflow.Tools.ModulePack", "Workflow.Tools.ModulePack\Workflow.Tools.ModulePack.csproj", "{7D32830A-517E-414A-AEA3-1B5055006D4E}"
 EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
@@ -473,6 +512,18 @@ Global
 		{0D1AA6E5-771D-4B84-A0F9-6293A09EA206}.Release|x64.Build.0 = Release|Any CPU
 		{0D1AA6E5-771D-4B84-A0F9-6293A09EA206}.Release|x86.ActiveCfg = Release|Any CPU
 		{0D1AA6E5-771D-4B84-A0F9-6293A09EA206}.Release|x86.Build.0 = Release|Any CPU
+		{7D32830A-517E-414A-AEA3-1B5055006D4E}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{7D32830A-517E-414A-AEA3-1B5055006D4E}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{7D32830A-517E-414A-AEA3-1B5055006D4E}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{7D32830A-517E-414A-AEA3-1B5055006D4E}.Debug|x64.Build.0 = Debug|Any CPU
+		{7D32830A-517E-414A-AEA3-1B5055006D4E}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{7D32830A-517E-414A-AEA3-1B5055006D4E}.Debug|x86.Build.0 = Debug|Any CPU
+		{7D32830A-517E-414A-AEA3-1B5055006D4E}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{7D32830A-517E-414A-AEA3-1B5055006D4E}.Release|Any CPU.Build.0 = Release|Any CPU
+		{7D32830A-517E-414A-AEA3-1B5055006D4E}.Release|x64.ActiveCfg = Release|Any CPU
+		{7D32830A-517E-414A-AEA3-1B5055006D4E}.Release|x64.Build.0 = Release|Any CPU
+		{7D32830A-517E-414A-AEA3-1B5055006D4E}.Release|x86.ActiveCfg = Release|Any CPU
+		{7D32830A-517E-414A-AEA3-1B5055006D4E}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
@@ -491,5 +542,6 @@ Global
 		{B1C9ADDD-0456-43A1-BD8B-BB4322D9A8FA} = {969AD7F6-3DDB-4827-8C22-1FD170A9D92B}
 		{44ADFF90-B3F6-4957-B8FA-08229D6CECE8} = {969AD7F6-3DDB-4827-8C22-1FD170A9D92B}
 		{C29A0EB2-E8E4-457C-9EF0-D3203A14F63B} = {969AD7F6-3DDB-4827-8C22-1FD170A9D92B}
+		{A37D1439-8A20-404D-9699-D5D0FF3BA0B4} = {969AD7F6-3DDB-4827-8C22-1FD170A9D92B}
 	EndGlobalSection
 EndGlobal

@@ -37,6 +37,14 @@ public sealed record ExecutionCompletedEvent(Guid ExecutionId, Guid? WorkflowId,
 /// <param name="Timestamp">When failure occurred.</param>
 public sealed record ExecutionFailedEvent(Guid ExecutionId, Guid? WorkflowId, string Error, double DurationMs, DateTimeOffset Timestamp);
 
+/// <summary>🛑 An execution was cancelled by a user (until this event, cancels arrived as <c>ExecutionFailed</c>).</summary>
+/// <param name="ExecutionId">The execution id.</param>
+/// <param name="WorkflowId">The workflow id, when known.</param>
+/// <param name="Reason">Why (e.g. "Workflow execution was cancelled").</param>
+/// <param name="DurationMs">How long it ran before it was cancelled, in milliseconds.</param>
+/// <param name="Timestamp">When it was cancelled.</param>
+public sealed record ExecutionCancelledEvent(Guid ExecutionId, Guid? WorkflowId, string Reason, double DurationMs, DateTimeOffset Timestamp);
+
 /// <summary>⚡ A node began executing.</summary>
 /// <param name="ExecutionId">The parent execution id.</param>
 /// <param name="NodeId">The node id.</param>
@@ -66,6 +74,15 @@ public sealed record NodeFailedEvent(Guid ExecutionId, string NodeId, string Err
 /// <param name="TotalNodes">Total number of nodes.</param>
 /// <param name="Timestamp">When the update occurred.</param>
 public sealed record ExecutionProgressEvent(Guid ExecutionId, int Percentage, string? CurrentNode, int CompletedNodes, int TotalNodes, DateTimeOffset Timestamp);
+
+/// <summary>📡 Stage 7.6 — item counts for a streaming region, live or final.</summary>
+/// <param name="ExecutionId">The execution id.</param>
+/// <param name="RegionIndex">Which streaming region of the workflow.</param>
+/// <param name="ItemCounts">Items each stage (node id) has emitted so far.</param>
+/// <param name="ElapsedMs">Time since the region started, in milliseconds.</param>
+/// <param name="Completed">False while it runs; true for the final counts.</param>
+/// <param name="Timestamp">When the counts were taken.</param>
+public sealed record StreamProgressEvent(Guid ExecutionId, int RegionIndex, IReadOnlyDictionary<string, long> ItemCounts, double ElapsedMs, bool Completed, DateTimeOffset Timestamp);
 
 /// <summary>
 /// 📸 A point-in-time status snapshot pushed to a client immediately after it subscribes to an

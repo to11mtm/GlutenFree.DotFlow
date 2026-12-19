@@ -6,6 +6,7 @@ namespace Workflow.Persistence.Postgres;
 
 using System.Diagnostics;
 using Npgsql;
+using Workflow.Modules.Database.Abstractions;
 using Workflow.Persistence.Abstractions;
 using Workflow.Persistence.Models;
 using Workflow.Persistence.Postgres.Data;
@@ -37,6 +38,10 @@ public sealed class PostgresPersistenceProvider : IPersistenceProvider
         Workflows = new PostgresWorkflowRepository(_factory);
         ExecutionHistory = new PostgresExecutionHistoryRepository(_factory);
         Variables = new PostgresVariableStore(_factory);
+        Blobs = new PostgresBlobStore(_factory);
+        Webhooks = new PostgresWebhookRegistrationRepository(connectionString);
+        Locks = new PostgresDistributedLock(connectionString);
+        ExecutionOwnership = new PostgresExecutionOwnershipStore(connectionString);
     }
 
     /// <inheritdoc/>
@@ -55,14 +60,37 @@ public sealed class PostgresPersistenceProvider : IPersistenceProvider
     public IVariableStore Variables { get; }
 
     /// <inheritdoc/>
-    public IBlobStore? Blobs => null;
+    public IBlobStore? Blobs { get; }
 
     /// <inheritdoc />
-    /// <remarks>CopilotNote: Postgres webhook repo is not implemented in V1 — deferred to Phase 4~ </remarks>
-    public IWebhookRegistrationRepository? Webhooks => null;
+    public IWebhookRegistrationRepository? Webhooks { get; }
+
+    /// <inheritdoc/>
+    public IDistributedLock? Locks { get; }
+
+    /// <inheritdoc />
+    public IExecutionOwnershipStore? ExecutionOwnership { get; }
 
     /// <summary>Gets the connection string used by this provider~ .</summary>
     public string ConnectionString { get; }
+
+    /// <summary>
+    /// Creates the registry of named database connections stored in this database, shared by every node.
+    /// </summary>
+    /// <param name="protector">Encrypts the stored connection strings.</param>
+    /// <returns>The registry. Its table is created by <see cref="InitializeAsync"/>.</returns>
+    /// <remarks>
+    /// Kept out of <see cref="IPersistenceProvider"/> so that the abstraction doesn't depend on the modules
+    /// layer; the host calls it once its protector is available.
+    /// </remarks>
+    public IDbConnectionRegistry CreateDbConnectionRegistry(IConnectionStringProtector protector)
+        => new PostgresDbConnectionRegistry(ConnectionString, protector);
+
+    /// <summary>
+    /// Creates the catalog of table definitions (Linq Studio) stored in this database, shared by every node.
+    /// </summary>
+    /// <returns>The catalog. Its table is created by <see cref="InitializeAsync"/>.</returns>
+    public IWorkflowTableCatalog CreateTableCatalog() => new PostgresWorkflowTableCatalog(ConnectionString);
 
     /// <inheritdoc/>
     public async Task InitializeAsync(CancellationToken ct = default)

@@ -16,13 +16,23 @@ using System.Collections.Generic;
 /// Aggregated loop outputs: <c>results</c> (list), <c>count</c> (int), <c>errors</c> (list).
 /// Stored in <c>WorkflowExecutor._nodeOutputs[loopNodeId]</c> and forwarded as done-port payload~ 📦.
 /// </param>
+/// <param name="LoopBodyPort">
+/// The loop's body port (<c>LoopRequest.LoopBodyPort</c>). WorkflowExecutor uses it to compute the
+/// body scope from body-port targets only, so done-port successors are not swallowed into it (§12.9).
+/// </param>
 /// <remarks>
 /// CopilotNote: Phase 2.2.2 — WorkflowExecutor handles this by firing the <c>done</c> port
 /// successors of the loop node (activePorts = [loop.DonePort])~ 💖.
 /// </remarks>
+/// <param name="VariableUpdates">
+/// §10.3: variable writes made inside the construct body (last write per variable), applied by
+/// the parent like a node's own updates. Null when the body wrote nothing.
+/// </param>
 public record LoopCompleted(
     string LoopNodeId,
-    IReadOnlyDictionary<string, object?> Outputs);
+    IReadOnlyDictionary<string, object?> Outputs,
+    string LoopBodyPort = "loopBody",
+    IReadOnlyDictionary<string, object?>? VariableUpdates = null);
 
 /// <summary>
 /// Sent by <see cref="Workflow.Engine.Actors.LoopExecutorActor"/> to its parent
@@ -36,10 +46,15 @@ public record LoopCompleted(
 /// CopilotNote: Phase 2.2.2 — WorkflowExecutor handles this the same as a regular
 /// NodeExecutionFailed: route to ErrorBoundary or fail the workflow~ 💔.
 /// </remarks>
+/// <param name="VariableUpdates">
+/// §10.3: variable writes made inside the construct body (last write per variable), applied by
+/// the parent like a node's own updates. Null when the body wrote nothing.
+/// </param>
 public record LoopFailed(
     string LoopNodeId,
     Exception Error,
-    string? FailedNodeId = null);
+    string? FailedNodeId = null,
+    IReadOnlyDictionary<string, object?>? VariableUpdates = null);
 
 /// <summary>
 /// Sent by <see cref="Workflow.Engine.Actors.WorkflowExecutor"/> to

@@ -6,10 +6,12 @@ namespace Workflow.Modules.Database.Internal;
 
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using LinqToDB.Data;
 using Workflow.Core.Models;
+using Workflow.Modules.Abstractions;
 using Workflow.Modules.Database.Abstractions;
 
 /// <summary>
@@ -128,5 +130,48 @@ public static class DbModuleSupport
         return string.IsNullOrWhiteSpace(connectionId)
             ? factory.CreateAsync(GetString(props, "provider")!, GetString(props, "connectionString")!, ct)
             : factory.CreateAsync(connectionId, ct);
+    }
+
+    /// <summary>
+    /// Gets an ambient transaction connection for the named connection, when one is active~ 💼
+    /// Raw connection strings intentionally do not auto-enlist; V1 matches by connectionId only.
+    /// </summary>
+    /// <param name="context">The module execution context.</param>
+    /// <returns>The ambient <see cref="DataConnection"/>, or <see langword="null"/>.</returns>
+    public static DataConnection? TryGetAmbientConnection(ModuleExecutionContext context)
+    {
+        var connectionId = GetString(context.Properties, "connectionId");
+        if (string.IsNullOrWhiteSpace(connectionId))
+        {
+            return null;
+        }
+
+        var ambient = context.Services.GetService(typeof(IAmbientDbTransactions)) as IAmbientDbTransactions;
+        var connection = ambient?.TryGet(context.ExecutionId, connectionId) as DataConnection;
+        if (connection is null)
+        {
+            ThrowIfInsideTransactionOn(context, connectionId);
+        }
+
+        return connection;
+    }
+
+    /// <summary>
+    /// Fails loudly when this node runs in a transaction body on <paramref name="connectionId"/> but the
+    /// transaction's connection is not available here: opening its own connection would do the work
+    /// outside the transaction, where a rollback would not undo it~ 💼
+    /// </summary>
+    /// <param name="context">The module execution context.</param>
+    /// <param name="connectionId">The node's named connection id.</param>
+    public static void ThrowIfInsideTransactionOn(ModuleExecutionContext context, string connectionId)
+    {
+        var inside = context.TransactionConnectionIds;
+        if (inside is not null && inside.Any(id => string.Equals(id, connectionId, StringComparison.OrdinalIgnoreCase)))
+        {
+            throw new InvalidOperationException(
+                $"Refused to run node '{context.NodeId}': it is inside a transaction on connection '{connectionId}', "
+                + "but that transaction's connection is not available here, so the work would have run outside the transaction "
+                + "(an execution and its transaction bodies must run on a single node)~ 💔");
+        }
     }
 }

@@ -75,9 +75,15 @@ public sealed class ForEachModule : IWorkflowModule
             PortDefinition.Create<object>("errors", isRequired: false),
             PortDefinition.Create<object>("done", isRequired: false)),
         Properties: Arr.create(
-            ModulePropertyDefinition.Create<object>("collection", isRequired: false),
-            ModulePropertyDefinition.Create<int>("maxIterations", isRequired: false),
-            ModulePropertyDefinition.Create<bool>("continueOnError", isRequired: false)));
+            new ModulePropertyDefinition("collection", "Collection", typeof(object), "The items to iterate (input port wins; single value is wrapped)~ 📦", false, null, PropertyEditorType.Json),
+            new ModulePropertyDefinition("maxIterations", "Max Iterations", typeof(int), "Safety cap on iterations~ 🧯", false, null, PropertyEditorType.Number),
+            new ModulePropertyDefinition("continueOnError", "Continue On Error", typeof(bool), "Keep iterating when a body iteration fails (default false)~ 🛟", false, false, PropertyEditorType.Boolean)));
+
+    // ── Validation ─────────────────────────────────────────────────────────────────────
+
+    /// <inheritdoc/>
+    public ValidationResult ValidateConfiguration(IReadOnlyDictionary<string, object?> configuration)
+        => LoopIterationCap.Validate(configuration);
 
     // ── Execution ──────────────────────────────────────────────────────────────────────
 
@@ -142,11 +148,21 @@ public sealed class ForEachModule : IWorkflowModule
     /// </summary>
     private static IReadOnlyList<object?> CoerceToList(object raw)
     {
-        if (raw is IReadOnlyList<object?> readOnly) return readOnly;
+        if (raw is IReadOnlyList<object?> readOnly)
+        {
+            return readOnly;
+        }
+
         if (raw is System.Collections.IEnumerable enumerable and not string)
+        {
             return enumerable.Cast<object?>().ToList();
+        }
+
         if (raw is JsonElement je && je.ValueKind == JsonValueKind.Array)
+        {
             return je.EnumerateArray().Select(e => (object?)ConvertJsonElement(e)).ToList();
+        }
+
         if (raw is string s && s.TrimStart().StartsWith('['))
         {
             return JsonSerializer.Deserialize<List<JsonElement>>(s)
@@ -172,15 +188,31 @@ public sealed class ForEachModule : IWorkflowModule
 
     private static int? ResolveInt(ModuleExecutionContext ctx, string key)
     {
-        if (ctx.Inputs.TryGetValue(key, out var v) && v != null) return Convert.ToInt32(v);
-        if (ctx.Properties.TryGetValue(key, out v) && v != null) return Convert.ToInt32(v);
+        if (ctx.Inputs.TryGetValue(key, out var v) && v != null)
+        {
+            return Convert.ToInt32(v);
+        }
+
+        if (ctx.Properties.TryGetValue(key, out v) && v != null)
+        {
+            return Convert.ToInt32(v);
+        }
+
         return null;
     }
 
     private static bool? ResolveBool(ModuleExecutionContext ctx, string key)
     {
-        if (ctx.Inputs.TryGetValue(key, out var v) && v != null) return Convert.ToBoolean(v);
-        if (ctx.Properties.TryGetValue(key, out v) && v != null) return Convert.ToBoolean(v);
+        if (ctx.Inputs.TryGetValue(key, out var v) && v != null)
+        {
+            return Convert.ToBoolean(v);
+        }
+
+        if (ctx.Properties.TryGetValue(key, out v) && v != null)
+        {
+            return Convert.ToBoolean(v);
+        }
+
         return null;
     }
 }

@@ -2,9 +2,11 @@ using Akka.Actor;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 using Workflow.Api.Auth;
+using Workflow.Api.Cluster;
 using Workflow.Api.Database;
 using Workflow.Api.Observability;
 using Workflow.Api.RealTime;
+using Workflow.Api.Streaming;
 using Workflow.Api.V1;
 using Workflow.Api.Webhooks;
 using Workflow.Core.Abstractions;
@@ -29,6 +31,7 @@ using Workflow.Persistence.Abstractions;
 using Workflow.Persistence.Composite;
 using Workflow.Persistence.Nats;
 using Workflow.Persistence.Postgres;
+using Workflow.Persistence.Postgres.Repositories;
 using Workflow.Persistence.Sqlite;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -44,6 +47,12 @@ builder.Services.ConfigureHttpJsonOptions(o =>
 {
     o.SerializerOptions.Converters.Add(new Workflow.Persistence.Sqlite.Serialization.ArrJsonConverterFactory());
     o.SerializerOptions.Converters.Add(new Workflow.Persistence.Sqlite.Serialization.HashMapStringJsonConverterFactory());
+
+    // 🔤 Phase 3.6 (E3) — enums cross the wire as *names*, not ordinals. Definitions are exported
+    // to files and reviewed in diffs, where `"type": 1` is unreadable; it also stops enum ordinals
+    // being a load-bearing contract. Reads accept both names and numbers, so stored definitions
+    // written before this change still deserialize~
+    o.SerializerOptions.Converters.Add(new System.Text.Json.Serialization.JsonStringEnumConverter());
 });
 
 // 🛡️ Phase 2.7.1 — Module-aware workflow validator (validates POST/PUT definitions → 422)~
@@ -56,11 +65,19 @@ builder.Services.AddSingleton<Workflow.Core.Abstractions.WorkflowValidator>();
 
 // 📈 Phase 2.7.5 — Execution metrics seam + health checks (persistence + actor-system liveness)~
 builder.Services.AddSingleton<Workflow.Api.Observability.IWorkflowMetrics, Workflow.Api.Observability.InMemoryWorkflowMetrics>();
+
+// 📈 §9.3 — terminal outcomes for every run (async, sync, webhook) from the engine's EventStream~
+builder.Services.AddHostedService<Workflow.Api.Observability.ExecutionMetricsRecorder>();
 builder.Services.AddHealthChecks()
     .AddCheck<Workflow.Api.Observability.PersistenceHealthCheck>(
         "persistence", tags: new[] { Workflow.Api.V1.MonitoringEndpoints.ReadyTag })
     .AddCheck<Workflow.Api.Observability.ActorSystemHealthCheck>(
         "actor-system", tags: new[] { Workflow.Api.V1.MonitoringEndpoints.LiveTag });
+if (builder.Configuration.GetValue<bool>(Workflow.Engine.Cluster.ClusterOptions.SectionName + ":Enabled"))
+{
+    // Phase 4.4.7 — a clustered node is ready only while it is Up and reaches a majority~
+    builder.Services.AddHealthChecks().AddCheck<ClusterReadinessHealthCheck>("cluster", tags: new[] { Workflow.Api.V1.MonitoringEndpoints.ReadyTag });
+}
 
 // 📦 Phase 2.7.0 — Register the module registry (D5) — the one API-DI gap. Seed builtins + the
 // host-wired families (database/cloud/transform-script modules resolved from DI as IWorkflowModule)~
@@ -123,6 +140,26 @@ builder.Services.AddSingleton<Workflow.Modules.Loading.IModuleLoader>(sp =>
     new Workflow.Modules.Loading.AssemblyModuleLoader(
         sp.GetRequiredService<IModuleRegistry>(),
         logger: sp.GetService<Microsoft.Extensions.Logging.ILogger<Workflow.Modules.Loading.AssemblyModuleLoader>>()));
+// 🔏 Stage 7.4 — trusted publishers for signed module packages: the server's configuration (locked)
+// plus the ones saved from Settings → Trusted publishers (blob-persisted, audited)~
+builder.Services.AddSingleton(sp =>
+{
+    var publishers = new Workflow.Modules.Security.TrustedPublisherOptions();
+    builder.Configuration.GetSection(Workflow.Modules.Security.TrustedPublisherOptions.SectionName).Bind(publishers);
+    var blobs = sp.GetService<IBlobStore>();
+    return new Workflow.Api.Modules.TrustedPublisherService(
+        publishers,
+        builder.Configuration.GetValue<bool?>(Workflow.Modules.Security.TrustedPublisherOptions.SectionName + ":CheckRevocation"),
+        sp.GetRequiredService<Workflow.Modules.Packaging.ModulePackagingOptions>().RequireSigned,
+        blobs is not null
+            ? new Workflow.Api.Modules.BlobTrustedPublisherPersistence(blobs)
+            : new Workflow.Api.Modules.InMemoryTrustedPublisherPersistence());
+});
+builder.Services.TryAddSingleton<Workflow.Modules.Security.ITrustedPublisherProvider>(
+    sp => sp.GetRequiredService<Workflow.Api.Modules.TrustedPublisherService>());
+builder.Services.AddHostedService<Workflow.Api.Modules.TrustedPublisherHostedService>();
+builder.Services.AddSingleton(sp => new Workflow.Modules.Security.PackageSignatureVerifier(
+    sp.GetRequiredService<Workflow.Modules.Security.ITrustedPublisherProvider>()));
 builder.Services.AddSingleton<Workflow.Modules.Packaging.ModulePackageInstaller>(sp =>
     new Workflow.Modules.Packaging.ModulePackageInstaller(
         sp.GetRequiredService<Workflow.Modules.Loading.IModuleLoader>(),
@@ -131,7 +168,8 @@ builder.Services.AddSingleton<Workflow.Modules.Packaging.ModulePackageInstaller>
         sp.GetRequiredService<Workflow.Modules.Packaging.ModulePackageReader>(),
         sp.GetService<Workflow.Modules.Packaging.IModulePackageArchive>(),
         sp.GetService<Workflow.Modules.Security.IAssemblyVerifier>(),
-        sp.GetService<Microsoft.Extensions.Logging.ILogger<Workflow.Modules.Packaging.ModulePackageInstaller>>()));
+        sp.GetService<Microsoft.Extensions.Logging.ILogger<Workflow.Modules.Packaging.ModulePackageInstaller>>(),
+        sp.GetRequiredService<Workflow.Modules.Security.PackageSignatureVerifier>()));
 builder.Services.AddSingleton<Workflow.Modules.Loading.IActiveExecutionTracker, Workflow.Api.Modules.MetricsActiveExecutionTracker>();
 
 // 🗂️ Phase 2.8.2 — Module state store (file default; repository when Modules:StateStore=repository + provider, Q2)~
@@ -157,6 +195,20 @@ builder.Services.AddSingleton<IExpressionEvaluatorFactory, KeyedExpressionEvalua
 builder.Services.AddSingleton<Workflow.Modules.Binding.IPropertyBinder>(sp =>
     new Workflow.Modules.Binding.PropertyBinder(sp.GetService<IExpressionEvaluator>()));
 
+// 🌐 Stage 7.3 — outbound HTTP policy (SSRF): host settings (Http:Outbound, locked) merged over the
+// policy saved from Settings → Outbound HTTP. Registered BEFORE the HTTP modules so their fail-closed
+// fallback (TryAdd) defers to this one. Unconfigured channels run as PublicOnly and warn at startup~
+var outboundHttpHost = builder.Configuration.GetSection(Workflow.Core.Http.OutboundHttpOptions.SectionName)
+    .Get<Workflow.Core.Http.OutboundHttpOptions>();
+builder.Services.AddSingleton(sp => new Workflow.Api.Http.OutboundHttpPolicyService(
+    outboundHttpHost,
+    sp.GetService<IBlobStore>() is { } outboundBlobs
+        ? new Workflow.Api.Http.BlobOutboundHttpPolicyPersistence(outboundBlobs)
+        : new Workflow.Api.Http.InMemoryOutboundHttpPolicyPersistence()));
+builder.Services.AddSingleton<Workflow.Core.Http.IOutboundHttpPolicyProvider>(
+    sp => sp.GetRequiredService<Workflow.Api.Http.OutboundHttpPolicyService>());
+builder.Services.AddHostedService<Workflow.Api.Http.OutboundHttpPolicyHostedService>();
+
 //  HTTP built-in modules (Phase 2.3.0)~ — IHttpClientFactory named client "dotflow.http"
 // (was: builder.Services.AddHttpModules(); — now aggregated under AddWorkflowModules)
 builder.Services.AddWorkflowModules();
@@ -176,10 +228,24 @@ builder.Services.AddDatabaseModules();
 builder.Services.Configure<DatabaseConnectionsOptions>(
     builder.Configuration.GetSection(DatabaseConnectionsOptions.SectionName));
 
+// 💾 Persisted connection store — when enabled, UI-defined connections live in a purpose-built
+// SQLite file instead of process memory, so they survive restarts~
+builder.Services.Configure<ConnectionStoreOptions>(
+    builder.Configuration.GetSection(ConnectionStoreOptions.SectionName));
+
 // 🔒 Data-Protection-backed connection-string encryption (replaces the no-op default from
 // AddDatabaseModules) so persisted connection strings are encrypted at rest~
-builder.Services.AddDataProtection();
+// 🔑 Plan 08 — where the Data Protection keys live: DataProtection:KeyStorage = PersistenceStore
+// (default, shared by every server) / Folder / Default (dangerous: lost on restart)~
+Workflow.Api.Security.DataProtectionKeys.AddDotFlowDataProtection(builder.Services, builder.Configuration);
 builder.Services.AddSingleton<IConnectionStringProtector, DataProtectionConnectionStringProtector>();
+
+// 🔒 Plan 08 — which stored variables are secret (mode, follow-mode state, who/when trail)~
+builder.Services.AddSingleton(sp => new Workflow.Api.Variables.SecretVariableService(
+    sp.GetService<IBlobStore>(),
+    () => sp.GetService<Workflow.Persistence.Abstractions.IWorkflowRepository>()));
+builder.Services.AddSingleton<Workflow.Persistence.Abstractions.ISecretVariableCatalog>(sp => sp.GetRequiredService<Workflow.Api.Variables.SecretVariableService>());
+builder.Services.AddHostedService<Workflow.Api.Variables.SecretVariableHostedService>();
 
 // ☁️ Cloud storage module family (Phase 2.5.b)~ — S3 + Azure Blob modules.
 // CopilotNote: host-wired (not in AddWorkflowModules) — Workflow.Modules.Cloud references
@@ -197,7 +263,7 @@ builder.Services.Configure<LinqEndpointsOptions>(
 //  Akka actor system + WorkflowSupervisor (Phase 2.3.9)~
 // CopilotNote: The factory runs lazily on first IWorkflowLauncher resolution so the full DI
 // container (including IWorkflowRepository) is available at that point~
-builder.Services.AddSingleton(sp => ActorSystem.Create("dotflow"));
+builder.Services.AddDotFlowActorSystem(builder.Configuration);
 builder.Services.AddSingleton(sp =>
 {
     var system = sp.GetRequiredService<ActorSystem>();
@@ -220,7 +286,11 @@ if (persistenceProvider is not null)
     // Repositories are resolved through the provider so late-init providers (like NATS) remain safe.
     builder.Services.AddSingleton(sp => sp.GetRequiredService<IPersistenceProvider>().Workflows);
     builder.Services.AddSingleton(sp => sp.GetRequiredService<IPersistenceProvider>().ExecutionHistory);
-    builder.Services.AddSingleton(sp => sp.GetRequiredService<IPersistenceProvider>().Variables);
+    // 🔒 Plan 08 — secret variables are stored encrypted, write-only, with no earlier values~
+    builder.Services.AddSingleton<IVariableStore>(sp => new Workflow.Api.Variables.SecretVariableStore(
+        sp.GetRequiredService<IPersistenceProvider>().Variables,
+        sp.GetRequiredService<Workflow.Api.Variables.SecretVariableService>(),
+        sp.GetRequiredService<Microsoft.AspNetCore.DataProtection.IDataProtectionProvider>()));
 
     // 🚀 Phase 2.7.2 — General execution service (start/status/cancel) — needs the repos above~
     builder.Services.AddSingleton<Workflow.Api.Execution.IWorkflowExecutionService, Workflow.Api.Execution.ActorWorkflowExecutionService>();
@@ -240,12 +310,18 @@ if (persistenceProvider is not null)
         builder.Services.AddSingleton<IBlobStore>(sp => sp.GetRequiredService<IPersistenceProvider>().Blobs!);
     }
 
+    // Phase 4.4.5 — the provider's database lock, else a process-local one
+    builder.Services.AddSingleton<IDistributedLock>(persistenceProvider.Locks ?? new InProcessDistributedLock());
+
     //  Phase 2.3.9 — If the persistence provider supports webhook persistence, use it~
     // CopilotNote: Swap out the InMemory default registered above with the provider's repo.
     // This keeps the DI registration order clean and avoids requiring providers to register themselves~
     if (persistenceProvider.Webhooks is not null)
     {
-        builder.Services.AddSingleton<IWebhookRegistrationRepository>(persistenceProvider.Webhooks);
+        // Signing secrets are stored encrypted, whichever provider it is~
+        builder.Services.AddSingleton<IWebhookRegistrationRepository>(sp => new SecretWebhookRegistrationRepository(
+            persistenceProvider.Webhooks,
+            sp.GetRequiredService<Microsoft.AspNetCore.DataProtection.IDataProtectionProvider>()));
     }
 
     // 📇 Phase 2.4.a.5 — When SQLite persistence is configured, override the in-memory
@@ -256,12 +332,26 @@ if (persistenceProvider is not null)
     {
         builder.Services.AddSingleton<IDbConnectionRegistry>(sp =>
             sqliteProvider.CreateDbConnectionRegistry(sp.GetRequiredService<IConnectionStringProtector>()));
+        builder.Services.AddSingleton(sqliteProvider.CreateTableCatalog());
+    }
+
+    // Phase 4.4 — with Postgres the connections and the table catalog live in the shared database, also when
+    // Postgres is only a part of a composite provider. This wins over Workflow:Database:ConnectionStore: that
+    // file exists on one node only, and a run can execute on any of them.
+    var postgresProvider = persistenceProvider as PostgresPersistenceProvider
+        ?? (persistenceProvider as CompositePersistenceProvider)?.SubProviders.OfType<PostgresPersistenceProvider>().FirstOrDefault();
+    if (postgresProvider is not null)
+    {
+        builder.Services.AddSingleton<IDbConnectionRegistry>(sp =>
+            postgresProvider.CreateDbConnectionRegistry(sp.GetRequiredService<IConnectionStringProtector>()));
+        builder.Services.AddSingleton(postgresProvider.CreateTableCatalog());
     }
 }
 
 // 🗃️ Phase 2.4.b.5 — Fallback blob store for the compiled-assembly cache when no persistence
 // provider supplies one (dev/tests). A persistence-backed IBlobStore (registered above) wins via TryAdd~
 builder.Services.TryAddSingleton<IBlobStore, InMemoryBlobStore>();
+builder.Services.TryAddSingleton<IDistributedLock>(_ => new InProcessDistributedLock());
 
 // 🌟 Phase 2.6.b — Typed transform-script family (opt-in Roslyn; uses the IBlobStore above for the
 // compiled-assembly cache). Host-wired, NOT in AddWorkflowModules() (Roslyn quarantine, D4)~
@@ -286,6 +376,17 @@ builder.Services.AddSingleton<Workflow.Scripting.Libraries.IScriptLibraryStore>(
         : new Workflow.Scripting.Libraries.InMemoryScriptLibraryStore();
 });
 
+// 🛡️ §9.2 — script approval catalog. The same instance is the compilers' approval gate (C# script,
+// transform and LINQ compilers deny flagged code unless it's approved here)~
+builder.Services.AddSingleton<Workflow.Scripting.Approvals.IScriptApprovalStore>(sp =>
+{
+    var blob = sp.GetService<IBlobStore>();
+    return new Workflow.Scripting.Approvals.ScriptApprovalStore(
+        blob is not null ? new Workflow.Api.Modules.BlobScriptApprovalPersistence(blob) : null);
+});
+builder.Services.AddSingleton<Workflow.Scripting.Approvals.IScriptApprovalGate>(
+    sp => sp.GetRequiredService<Workflow.Scripting.Approvals.IScriptApprovalStore>());
+
 // 🔐 Phase 2.7.7 — API authentication (API-key + JWT bearer) + named authorization policies~
 builder.Services.AddWorkflowApiAuth(builder.Configuration);
 
@@ -296,8 +397,31 @@ builder.Services.AddRealTime(builder.Configuration);
 // 🚦 Phase 2.7.8 — Rate-limiting seam (disabled unless Api:RateLimit:Enabled)~
 builder.Services.AddWorkflowRateLimiting(builder.Configuration);
 
+// 💾 Phase 5.1.6 — Streaming spill. No implicit default: without Streaming:Spill:Store a node with
+// spill enabled fails loudly rather than landing scratch somewhere nobody provisioned~
+builder.Services.AddStreamingSpill(builder.Configuration);
+
+// ⏱️ Stage 7.5 — streaming region stall / overall limits (0 = off, the default; a region's source
+// node can override them)~
+builder.Services.AddSingleton(new Workflow.Engine.Messages.StreamingTimeoutOptions(
+    builder.Configuration.GetValue("Streaming:RegionStallTimeoutMs", 0),
+    builder.Configuration.GetValue("Streaming:RegionTimeoutMs", 0)));
+
+// 📡 Stage 7.6 — how often a running streaming region pushes live item counts (0 = final only)~
+builder.Services.AddSingleton(new Workflow.Engine.Messages.StreamingProgressOptions(
+    builder.Configuration.GetValue("Streaming:ProgressIntervalMs", Workflow.Engine.Messages.StreamingProgressOptions.DefaultIntervalMs)));
+
 var app = builder.Build();
 
+// 📢 Phase 5.1.6 (Q-D) — first of the three required spill warnings: startup, per-execution,
+// designer. Disabling spill encryption is allowed, never quiet~
+Workflow.Api.Streaming.SpillServiceCollectionExtensions.LogSpillConfiguration(app.Services);
+
+// 🔑 Plan 08 — say loudly when the keys that decrypt stored secrets can be lost~
+if (app.Services.GetService<Workflow.Api.Security.DataProtectionKeyStatus>() is { Warning: { } keyWarning })
+{
+    app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("Workflow.Api.Security").LogWarning("🔑 {Warning}", keyWarning);
+}
 // 📖 Phase 2.7.8 — Serve the OpenAPI document + UI (docs are useful in every environment)~
 app.UseSwagger();
 if (app.Environment.IsDevelopment())
@@ -352,6 +476,13 @@ app.MapVariableEndpoints();
 // 📜 Phase 3.1.6 — Script test + language + library endpoints (/api/v1/scripts)~
 app.MapScriptEndpoints();
 
+// 🛡️ §9.2 — review/approval of C# code that uses sensitive APIs~
+app.MapScriptApprovalEndpoints();
+
+// 🌐 Stage 7.3 — outbound HTTP setup screen API~
+app.MapOutboundHttpEndpoints();
+app.MapTrustedPublisherEndpoints();
+
 // 📊 Phase 2.7.5 — Monitoring endpoints (/api/v1/health, /status, /metrics)~
 app.MapMonitoringEndpoints();
 
@@ -364,9 +495,12 @@ if (persistenceProvider is not null)
     await persistenceProvider.InitializeAsync().ConfigureAwait(false);
 }
 
+// Before anything is encrypted: seeding the connections below would otherwise create the first key on several
+// nodes at once~
+await Workflow.Api.Security.DataProtectionKeys.EnsureKeysAsync(app.Services).ConfigureAwait(false);
+
 // 📇 Phase 2.4.a.5 — Seed config-declared connections into the active registry (so the
-// SQLite-persisted registry still honours appsettings Workflow:Database:Connections). Idempotent:
-// only inserts ids that aren't already present~
+// persisted registries still honour appsettings Workflow:Database:Connections). Idempotent~
 await SeedConfiguredConnectionsAsync(app.Services).ConfigureAwait(false);
 
 // 🔁 Phase 2.8 — Rehydrate previously-installed module packages + apply persisted enabled state~
@@ -421,22 +555,30 @@ static IPersistenceProvider? BuildPersistenceProvider(IConfiguration configurati
 
 // 📇 Phase 2.4.a.5 — Seeds appsettings-declared connections into the active IDbConnectionRegistry.
 // No-op for the in-memory registry (it hydrates from config at construction); meaningful for the
-// SQLite-persisted registry which starts empty. Idempotent — only inserts absent ids~
+// persisted registries, which start empty. SQLite only gets absent ids. In the shared Postgres store the
+// configuration wins, so that a password changed there takes effect at the next start~
 static async Task SeedConfiguredConnectionsAsync(IServiceProvider services)
 {
-    var options = services.GetRequiredService<IOptions<DatabaseConnectionsOptions>>().Value;
-    if (options.Connections.Count == 0)
+    var registry = services.GetRequiredService<IDbConnectionRegistry>();
+    var configurationWins = registry is PostgresDbConnectionRegistry;
+
+    var fileStore = services.GetRequiredService<IOptions<ConnectionStoreOptions>>().Value;
+    if (configurationWins && fileStore.Enabled)
     {
-        return;
+        services.GetRequiredService<ILoggerFactory>().CreateLogger("Workflow.Api.Database").LogWarning(
+            "{Setting}:Enabled is ignored: database connections are stored in the shared Postgres database. Connections in {Path} are not used",
+            ConnectionStoreOptions.SectionName,
+            fileStore.Path);
     }
 
-    var registry = services.GetRequiredService<IDbConnectionRegistry>();
+    var options = services.GetRequiredService<IOptions<DatabaseConnectionsOptions>>().Value;
     foreach (var (key, descriptor) in options.Connections)
     {
+        var configured = descriptor with { Id = key };
         var existing = await registry.GetAsync(key).ConfigureAwait(false);
-        if (existing.IsNone)
+        if (existing.IsNone || (configurationWins && existing != configured))
         {
-            await registry.UpsertAsync(descriptor with { Id = key }).ConfigureAwait(false);
+            await registry.UpsertAsync(configured).ConfigureAwait(false);
         }
     }
 }
@@ -529,7 +671,11 @@ static string NormalizeSqliteConnectionString(string? connectionString)
 {
     if (string.Equals(connectionString, ":memory:", StringComparison.OrdinalIgnoreCase))
     {
-        return "Data Source=:memory:;Cache=Shared;Mode=Memory";
+        // A uniquely NAMED shared-cache in-memory database per provider. A bare shared-cache
+        // ":memory:" is one database per *process*, so every host in a process (test hosts,
+        // composite roles) shared it and raced each other's migrations ("table VersionInfo already
+        // exists"). Shared cache still lets this provider's connections see one database~
+        return $"Data Source=file:dotflow-{Guid.NewGuid():N};Mode=Memory;Cache=Shared";
     }
 
     if (string.IsNullOrWhiteSpace(connectionString))

@@ -1,13 +1,18 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
     <PropertyGroup>
-        <TargetFramework>net8.0</TargetFramework>
+        <TargetFramework>net10.0</TargetFramework>
         <ImplicitUsings>enable</ImplicitUsings>
         <Nullable>enable</Nullable>
 
         <IsPackable>false</IsPackable>
         <IsTestProject>true</IsTestProject>
     </PropertyGroup>
+
+    <ItemGroup>
+        <!-- 🧪 Bounded parallelism so heavyweight host/actor tests don't starve each other~ -->
+        <Content Include="xunit.runner.json" CopyToOutputDirectory="PreserveNewest" />
+    </ItemGroup>
 
     <ItemGroup>
         <PackageReference Include="coverlet.collector" />
@@ -59,6 +64,8 @@
              need the DLL to exist on disk before running. We resolve the path at test time
              via typeof(SampleLogModule).Assembly.Location so no hardcoded paths~  -->
         <ProjectReference Include="..\Workflow.Tests.SampleModules\Workflow.Tests.SampleModules.csproj" />
+        <!-- Stage 7.4: the dotflow-module pack/sign CLI -->
+        <ProjectReference Include="..\Workflow.Tools.ModulePack\Workflow.Tools.ModulePack.csproj" />
     </ItemGroup>
 
 </Project>

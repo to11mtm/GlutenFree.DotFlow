@@ -13,7 +13,7 @@ using Microsoft.CodeAnalysis;
 /// </summary>
 /// <remarks>
 /// <para>
-/// The reference set is the deterministic .NET 8 portable ref assemblies (Basic.Reference.Assemblies,
+/// The reference set is the deterministic .NET 10 portable ref assemblies (Basic.Reference.Assemblies,
 /// mitigates C8) + linq2db + the resolved plugin assemblies. Because that covers the whole BCL, the
 /// real security gate is the <see cref="Usings"/> allowlist (codegen provides ONLY these usings) plus
 /// the <see cref="ForbiddenSyntaxWalker"/> — a fully-qualified <c>System.IO.*</c> reach is blocked by
@@ -42,8 +42,8 @@ public static class ReferenceWhitelist
     {
         var refs = new List<MetadataReference>();
 
-        // 📚 Deterministic .NET 8 BCL reference assemblies (mitigates C8)~
-        refs.AddRange(Basic.Reference.Assemblies.Net80.References.All);
+        // 📚 Deterministic .NET 10 BCL reference assemblies (mitigates C8)~
+        refs.AddRange(Basic.Reference.Assemblies.Net100.References.All);
 
         // 🗄️ linq2db (DataConnection, ITable<T>, DataOptions, mapping attributes)~
         refs.Add(MetadataReference.CreateFromFile(typeof(LinqToDB.Data.DataConnection).Assembly.Location));

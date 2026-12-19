@@ -23,6 +23,9 @@ public sealed record ExecutionCompletedEvent(Guid ExecutionId, Guid? WorkflowId,
 /// <summary>😿 Execution failed.</summary>
 public sealed record ExecutionFailedEvent(Guid ExecutionId, Guid? WorkflowId, string Error, double DurationMs, DateTimeOffset Timestamp);
 
+/// <summary>🛑 Execution cancelled by a user.</summary>
+public sealed record ExecutionCancelledEvent(Guid ExecutionId, Guid? WorkflowId, string Reason, double DurationMs, DateTimeOffset Timestamp);
+
 /// <summary>⚡ Node started.</summary>
 public sealed record NodeStartedEvent(Guid ExecutionId, string NodeId, DateTimeOffset Timestamp);
 
@@ -34,6 +37,9 @@ public sealed record NodeFailedEvent(Guid ExecutionId, string NodeId, string Err
 
 /// <summary>💫 Execution progress.</summary>
 public sealed record ExecutionProgressEvent(Guid ExecutionId, int Percentage, string? CurrentNode, int CompletedNodes, int TotalNodes, DateTimeOffset Timestamp);
+
+/// <summary>📡 Stage 7.6 — item counts for a streaming region: live (Completed = false) or final.</summary>
+public sealed record StreamProgressEvent(Guid ExecutionId, int RegionIndex, IReadOnlyDictionary<string, long> ItemCounts, double ElapsedMs, bool Completed, DateTimeOffset Timestamp);
 
 /// <summary>📸 Snapshot pushed after subscribing to an execution.</summary>
 public sealed record ExecutionSnapshotEvent(

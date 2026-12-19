@@ -44,6 +44,15 @@ public interface IPersistenceProvider : IAsyncDisposable
     /// </remarks>
     IWebhookRegistrationRepository? Webhooks { get; }
 
+    /// <summary>Gets the cluster execution ownership store, or <c>null</c> if this provider doesn't support it.</summary>
+    IExecutionOwnershipStore? ExecutionOwnership { get; }
+
+    /// <summary>
+    /// Gets the distributed lock backed by this provider's database, or <c>null</c> if unsupported (Phase 4.4.5).
+    /// When <c>null</c>, the API falls back to <see cref="InProcessDistributedLock"/>.
+    /// </summary>
+    IDistributedLock? Locks => null;
+
     /// <summary>
     /// Initializes the provider: runs migrations, creates buckets, verifies connectivity~ .
     /// Must be called before using any repository.

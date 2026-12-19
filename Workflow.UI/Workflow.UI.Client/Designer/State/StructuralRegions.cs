@@ -42,8 +42,10 @@ public static class StructuralRegions
         var regions = new List<Region>();
 
         // Group structural edges by (owner, port) — one region per wired structural port.
+        // Module-aware (F3): fanout's 'branch' / parallel's branch ports are structural for
+        // builtin.fanout / builtin.parallel only, so an unrelated port named 'branch' stays plain.
         var structuralEdges = document.Connections
-            .Where(c => NodePorts.IsStructuralPort(c.SourcePortName))
+            .Where(c => NodePorts.IsStructuralEdge(document.FindNode(c.SourceNodeId), c.SourcePortName))
             .GroupBy(c => (c.SourceNodeId, c.SourcePortName));
 
         foreach (var group in structuralEdges)
@@ -61,10 +63,32 @@ public static class StructuralRegions
                 continue;
             }
 
-            regions.Add(new Region(ownerId, port, LabelFor(port), KindFor(port), bounds.Value, bodyIds));
+            var ownerModuleId = document.FindNode(ownerId)?.ModuleId;
+            regions.Add(new Region(ownerId, port, LabelFor(port, ownerModuleId), KindFor(port, ownerModuleId), bounds.Value, bodyIds));
         }
 
         return regions;
+    }
+
+    /// <summary>
+    /// The nodes that make up a structural body — the downstream closure from an owner's port~ 🔎.
+    /// </summary>
+    /// <param name="document">The document.</param>
+    /// <param name="ownerNodeId">The structural node.</param>
+    /// <param name="portName">The structural port (e.g. <c>transactionBody</c>).</param>
+    /// <returns>The body node ids (empty when the port has no connections).</returns>
+    public static IReadOnlyList<string> BodyScope(DesignerDocument document, string ownerNodeId, string portName)
+    {
+        if (document is null)
+        {
+            throw new ArgumentNullException(nameof(document));
+        }
+
+        var seeds = document.Connections
+            .Where(c => c.SourceNodeId == ownerNodeId && c.SourcePortName == portName)
+            .Select(c => c.TargetNodeId);
+
+        return DownstreamClosure(document, seeds, ownerNodeId);
     }
 
     private static IReadOnlyList<string> DownstreamClosure(DesignerDocument document, IEnumerable<string> seeds, string ownerId)
@@ -94,7 +118,14 @@ public static class StructuralRegions
         return visited.ToList();
     }
 
-    private static Rect? UnionBounds(DesignerDocument document, IReadOnlyList<string> nodeIds)
+    /// <summary>
+    /// The padded union of a set of nodes' bounds in canvas space — the geometry every region
+    /// halo is drawn from (structural bodies and, since 5.1.2, streaming regions)~ 📐.
+    /// </summary>
+    /// <param name="document">The document.</param>
+    /// <param name="nodeIds">The node ids to enclose.</param>
+    /// <returns>The padded bounds, or null when no id resolves to a node.</returns>
+    public static Rect? UnionBounds(DesignerDocument document, IReadOnlyList<string> nodeIds)
     {
         double minX = double.MaxValue, minY = double.MaxValue, maxX = double.MinValue, maxY = double.MinValue;
         var any = false;
@@ -119,21 +150,49 @@ public static class StructuralRegions
             : null;
     }
 
-    private static string LabelFor(string port) => port switch
+    private static string LabelFor(string port, string? ownerModuleId = null)
     {
-        "loopBody" => "🔁 loop body",
-        "try" => "🛡️ try",
-        "catch" => "catch",
-        "finally" => "finally",
-        _ => port,
-    };
+        if (ownerModuleId == "builtin.fanout" && port == "branch")
+        {
+            return "🌟 per item (parallel)";
+        }
 
-    private static string KindFor(string port) => port switch
+        if (ownerModuleId == "builtin.parallel")
+        {
+            return $"🌐 branch: {port}";
+        }
+
+        return port switch
+        {
+            "loopBody" => "🔁 loop body",
+            "try" => "🛡️ try",
+            "catch" => "catch",
+            "finally" => "finally",
+            "transactionBody" => "💼 transaction",
+            _ => port,
+        };
+    }
+
+    private static string KindFor(string port, string? ownerModuleId = null)
     {
-        "loopBody" => "loop",
-        "try" => "try",
-        "catch" => "catch",
-        "finally" => "finally",
-        _ => "loop",
-    };
+        if (ownerModuleId == "builtin.fanout" && port == "branch")
+        {
+            return "fanout";
+        }
+
+        if (ownerModuleId == "builtin.parallel")
+        {
+            return "parallel";
+        }
+
+        return port switch
+        {
+            "loopBody" => "loop",
+            "try" => "try",
+            "catch" => "catch",
+            "finally" => "finally",
+            "transactionBody" => "transaction",
+            _ => "loop",
+        };
+    }
 }

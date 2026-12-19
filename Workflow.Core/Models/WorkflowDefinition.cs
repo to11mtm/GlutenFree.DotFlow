@@ -28,6 +28,10 @@ namespace Workflow.Core.Models;
 /// Think of it as a blueprint - it defines the structure but doesn't contain runtime state.
 /// When executed, an instance is created with its own state, nya~! 💖✨.
 /// </remarks>
+/// <param name="ResumeOnFailover">
+/// If the cluster node running it dies, continue on another node instead of failing. The step in flight
+/// may run twice, so only set it when the nodes are safe to repeat.
+/// </param>
 public record WorkflowDefinition(
     Guid Id,
     string Name,
@@ -40,7 +44,8 @@ public record WorkflowDefinition(
     ErrorHandling? ErrorHandling = null,
     DateTimeOffset? CreatedAt = null,
     DateTimeOffset? UpdatedAt = null,
-    Arr<string>? Tags = null)
+    Arr<string>? Tags = null,
+    bool ResumeOnFailover = false)
 {
     /// <summary>
     /// Returns a string representation of this workflow definition. 📝.

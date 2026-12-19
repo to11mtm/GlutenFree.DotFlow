@@ -39,7 +39,7 @@ DotFlow lets you build **workflows** — directed graphs of **nodes** (each back
 
 ## Prerequisites
 
-- **.NET 8 SDK** (the whole solution targets `net8.0`).
+- **.NET 10 SDK** (the whole solution targets `net10.0`).
 - Optional, only for non-default persistence: **PostgreSQL**, a **NATS** server, or an **S3**-compatible
   store. The default configuration uses **in-memory SQLite** and needs nothing extra.
 
@@ -161,8 +161,17 @@ phases/                  the phased build roadmap (design breakdowns + status)
 
 **The web UI**
 - [Visual Designer](designer.md) — building workflows on the canvas
+- [Workflow Variables](variables.md) — scopes, precedence, bindings, and what expands templates
+- [Error Handling](error-handling.md) — Fail / Continue / Retry / error handler, with diagrams and the alternatives we could switch to
+- [Secrets](secrets.md) — how secret variables, connection strings and spill are protected at rest, and where the encryption keys live
+- [Module signing](module-signing.md) — signed module packages, trusted publishers, the `dotflow-module` pack/sign tool, and the alternatives
+- [Clustering](clustering.md) — running on several nodes: what you need, configuration, what happens when a node dies
+- [Outbound HTTP](outbound-http.md) — which addresses HTTP Request and script HTTP may call (SSRF protection), the setup screen, and the alternatives
+- [Conditional Edges](conditional-edges.md) — conditions on connections, `value`, and Priority if / else-if / else chains (plus the alternatives)
+- [Import & Export](import-export.md) — saving workflows to files and loading them back
 - [Designer Architecture & React-Port Guide](designer-architecture.md) — the framework-free boundary
 - [Script Studio](script-studio.md) — writing/testing/managing scripts
+- [Linq Studio](linq-studio.md) — typed LINQ query authoring with a table catalog
 - [Execution Monitor](execution-monitor.md) — watching runs live + replay
 - [Module Manager](module-manager.md) — browse/upload/enable/uninstall modules
 

@@ -41,6 +41,8 @@ public sealed class ActorWorkflowLauncher : IWorkflowLauncher
     private readonly WorkflowSupervisorActorRef _supervisorRef;
     private readonly IWorkflowRepository _workflowRepo;
     private readonly ILogger<ActorWorkflowLauncher> _logger;
+    private readonly Workflow.Api.Observability.IWorkflowMetrics? _metrics;
+    private readonly bool _clustered;
 
     /// <summary>
     /// Initialises the launcher~ .
@@ -48,14 +50,23 @@ public sealed class ActorWorkflowLauncher : IWorkflowLauncher
     /// <param name="supervisorRef">DI wrapper around the supervisor actor reference.</param>
     /// <param name="workflowRepo">Repository used to load the workflow definition by ID.</param>
     /// <param name="logger">Logger for operation traces and error details.</param>
+    /// <param name="metrics">
+    /// §9.3: execution metrics — a launched run counts as started here; its terminal outcome is
+    /// recorded by <see cref="Workflow.Api.Observability.ExecutionMetricsRecorder"/>.
+    /// </param>
+    /// <param name="cluster">The cluster options; with clustering enabled the executing node counts the run, not this one.</param>
     public ActorWorkflowLauncher(
         WorkflowSupervisorActorRef supervisorRef,
         IWorkflowRepository workflowRepo,
-        ILogger<ActorWorkflowLauncher> logger)
+        ILogger<ActorWorkflowLauncher> logger,
+        Workflow.Api.Observability.IWorkflowMetrics? metrics = null,
+        Workflow.Engine.Cluster.ClusterOptions? cluster = null)
     {
+        _clustered = cluster is { Enabled: true };
         _supervisorRef = supervisorRef ?? throw new ArgumentNullException(nameof(supervisorRef));
         _workflowRepo = workflowRepo ?? throw new ArgumentNullException(nameof(workflowRepo));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+        _metrics = metrics;
     }
 
     /// <inheritdoc />
@@ -117,6 +128,7 @@ public sealed class ActorWorkflowLauncher : IWorkflowLauncher
             response = await _supervisorRef.ActorRef
                 .Ask<IWorkflowMessage>(
                     new CreateWorkflowInstance(definition.Id, definition, inputMap),
+                    Timeout.InfiniteTimeSpan, // the linked token is the timeout (Akka 1.6 defaults to 5s)~
                     cancellationToken: linkedCts.Token)
                 .ConfigureAwait(false);
         }
@@ -152,6 +164,11 @@ public sealed class ActorWorkflowLauncher : IWorkflowLauncher
                 _logger.LogInformation(
                     " Workflow {DefinitionId} launched as execution {ExecutionId} via webhook '{WebhookId}'~",
                     registration.WorkflowDefinitionId, created.ExecutionId, registration.WebhookId);
+                if (!_clustered)
+                {
+                    _metrics?.RecordStarted();
+                }
+
                 return created.ExecutionId;
 
             case WorkflowInstanceCreationFailed failed:

@@ -57,7 +57,12 @@ public class NodeExecutor : ReceiveActor
     /// </summary>
     private readonly CancellationToken _parentToken;
 
+    private readonly IReadOnlyList<string>? _transactionConnectionIds;
+
     private HashMap<string, object?> _workflowVariables;
+
+    // §10.1 — ancestors' outputs for {{nodeId.port}} binding (null = direct predecessors only).
+    private UpstreamView? _upstream;
     private CancellationTokenSource? _cancellationTokenSource;
     private bool _isExecuting;
 
@@ -80,7 +85,8 @@ public class NodeExecutor : ReceiveActor
         Dictionary<string, object?> inputs,
         Guid executionId,
         IServiceProvider serviceProvider,
-        CancellationToken parentToken = default)
+        CancellationToken parentToken = default,
+        IReadOnlyList<string>? transactionConnectionIds = null)
     {
         _log = Context.GetLogger();
         _nodeId = nodeId;
@@ -89,6 +95,7 @@ public class NodeExecutor : ReceiveActor
         _executionId = executionId;
         _serviceProvider = serviceProvider;
         _parentToken = parentToken;
+        _transactionConnectionIds = transactionConnectionIds;
         _lifecycleHooks = serviceProvider.GetService(typeof(IActorLifecycleHooks)) as IActorLifecycleHooks
             ?? NullActorLifecycleHooks.Instance;
 
@@ -130,6 +137,7 @@ public class NodeExecutor : ReceiveActor
     /// <param name="executionId">The execution ID.</param>
     /// <param name="serviceProvider">Service provider.</param>
     /// <param name="parentToken">Parent CTS token — when cancelled the module observes it cooperatively~ 🔗🛑</param>
+    /// <param name="transactionConnectionIds">Connections whose ambient transaction this node runs inside (null = none).</param>
     /// <returns>Props for actor creation.</returns>
     public static Props Props(
         string nodeId,
@@ -137,10 +145,11 @@ public class NodeExecutor : ReceiveActor
         Dictionary<string, object?> inputs,
         Guid executionId,
         IServiceProvider serviceProvider,
-        CancellationToken parentToken)
+        CancellationToken parentToken,
+        IReadOnlyList<string>? transactionConnectionIds = null)
     {
         return Akka.Actor.Props.Create(
-            () => new NodeExecutor(nodeId, nodeDefinition, inputs, executionId, serviceProvider, parentToken));
+            () => new NodeExecutor(nodeId, nodeDefinition, inputs, executionId, serviceProvider, parentToken, transactionConnectionIds));
     }
 
     /// <summary>
@@ -164,6 +173,7 @@ public class NodeExecutor : ReceiveActor
             : new CancellationTokenSource();
 
         _workflowVariables = message.Variables;
+        _upstream = message.Upstream;
 
         _log.Info("⚡ Executing node {NodeId} (module: {ModuleId})", _nodeId, _nodeDefinition.ModuleId);
 
@@ -174,52 +184,30 @@ public class NodeExecutor : ReceiveActor
 
         try
         {
-            // Look up the module (honouring an optional pinned version — Phase 2.8.2 / D6).
-            var moduleRegistry = _serviceProvider.GetService<IModuleRegistry>();
-            var pinnedVersion = ResolvePinnedVersion(_nodeDefinition);
-            var module = pinnedVersion is not null
-                ? moduleRegistry?.GetModule(_nodeDefinition.ModuleId, pinnedVersion)
-                : moduleRegistry?.GetModule(_nodeDefinition.ModuleId);
-
-            if (module == null && pinnedVersion is not null && moduleRegistry?.HasModule(_nodeDefinition.ModuleId) == true)
-            {
-                // The module exists but the pinned version is missing/disabled — fail clearly.
-                var msg = $"Module '{_nodeDefinition.ModuleId}' version {pinnedVersion} is not available (missing or disabled).";
-                _log.Error("❌ {Error}", msg);
-                SendFailure(new InvalidOperationException(msg));
-                return;
-            }
-
+            // Look up the module, honouring an optional pinned version (Phase 2.8.2 / D6) — shared with
+            // streaming regions + validation via ModuleResolution (§9.4). A pinned-but-unavailable
+            // version or an unregistered module (§12.5) fails the node; never fabricate a success.
+            var resolution = Workflow.Modules.ModuleResolution.Resolve(_serviceProvider.GetService<IModuleRegistry>(), _nodeDefinition);
+            var module = resolution.Module;
             if (module == null)
             {
-                // Module not found - use fallback stub behavior for testing
-                _log.Warning(
-                    "⚠️ Module '{ModuleId}' not found in registry, using fallback stub execution",
-                    _nodeDefinition.ModuleId);
-                ExecuteStubFallback();
+                _log.Error("❌ {Error}", resolution.Error);
+                SendFailure(new InvalidOperationException(resolution.Error));
                 return;
             }
 
             _log.Debug(" Found module: {ModuleName} ({ModuleId})", module.DisplayName, module.ModuleId);
 
             // Bind inputs via PropertyBinder (resolves references, converts types, applies defaults).
+            // ⏱️ Stage 7.9 — binding can evaluate expressions, so it runs in the node's execution
+            // task, not here on the actor thread: the node's timeout covers it, and a cancel is
+            // handled while it runs. Only the cheap, actor-state parts are gathered here~
             var binder = _serviceProvider.GetService<IPropertyBinder>() ?? new PropertyBinder();
             var bindingContext = BuildBindingContext();
-            var bindingResult = binder.BindProperties(_inputs, module.Schema.Inputs, bindingContext);
-
-            if (!bindingResult.Success)
-            {
-                var errorMessage = $"Input binding failed: {string.Join(", ", bindingResult.Errors)}";
-                _log.Error("❌ {Error}", errorMessage);
-                SendFailure(new InvalidOperationException(errorMessage));
-                return;
-            }
-
-            // Build execution context using bound inputs. ✨
-            var context = BuildExecutionContext(module, bindingResult.BoundValues);
+            var plan = PrepareExecution(module, binder, bindingContext);
 
             // Execute the module asynchronously
-            ExecuteModuleAsync(module, context, _cancellationTokenSource.Token);
+            ExecuteModuleAsync(module, plan, _cancellationTokenSource.Token);
         }
         catch (Exception ex)
         {
@@ -231,16 +219,19 @@ public class NodeExecutor : ReceiveActor
     /// <summary>
     /// Executes the module asynchronously and pipes result back to self.
     /// </summary>
-    private void ExecuteModuleAsync(IWorkflowModule module, ModuleExecutionContext context, CancellationToken cancellationToken)
+    private void ExecuteModuleAsync(IWorkflowModule module, ExecutionPlan plan, CancellationToken cancellationToken)
     {
         var self = Self;
-        var parent = Context.Parent;
 
         Task.Run(
             async () =>
             {
                 try
                 {
+                    // ⏱️ Stage 7.9 — bind off the actor thread (see HandleExecute)~
+                    var context = await BindAndBuildContextAsync(module, plan, cancellationToken).ConfigureAwait(false);
+                    cancellationToken.ThrowIfCancellationRequested();
+
                     var result = await module.ExecuteAsync(
                         context,
                         cancellationToken);
@@ -264,7 +255,11 @@ public class NodeExecutor : ReceiveActor
                         ex);
                 }
             },
-            cancellationToken).PipeTo(self);
+
+            // Not the node's token: a task started with an already-cancelled token never runs, so
+            // nothing would turn the cancel into a result and the node would never report. The body
+            // checks the token itself (binding, then before the module)~
+            CancellationToken.None).PipeTo(self);
     }
 
     /// <summary>
@@ -272,6 +267,14 @@ public class NodeExecutor : ReceiveActor
     /// </summary>
     private void HandleExecutionResult(ExecutionResult result)
     {
+        // ⏱️ Stage 7.9 — the node already timed out or was cancelled and reported that; a result
+        // arriving afterwards (e.g. binding that finished late) must not report a second time~
+        if (!_isExecuting)
+        {
+            _log.Debug("Node {NodeId}: ignoring a result that arrived after the node had already finished", _nodeId);
+            return;
+        }
+
         Context.SetReceiveTimeout(null); // Clear timeout
         _timer.Stop();
 
@@ -304,7 +307,8 @@ public class NodeExecutor : ReceiveActor
                     enrichedResult.ActivePorts,
                     enrichedResult.Loop,
                     enrichedResult.Parallel,
-                    enrichedResult.TryCatch);
+                    enrichedResult.TryCatch,
+                    enrichedResult.Transaction);
             }
             else
             {
@@ -505,8 +509,15 @@ public class NodeExecutor : ReceiveActor
     /// </remarks>
     private PropertyBindingContext BuildBindingContext()
     {
-        // Extract workflow variables (everything that's not a prefixed node output)
-        var variables = new Dictionary<string, object?>();
+        // The execution's actual variables — and only those (§10.2). 💾
+        // CopilotNote: Phase 3.5 (V4) moved the variable map off _inputs; the plain _inputs keys were
+        // still overlaid as variables for compatibility, so an input PORT named like a declared
+        // variable silently hid it. Run inputs are already a variable layer (InitialVariables), and
+        // construct-body values (item / index / error) are seeded as body variables, so the overlay
+        // only ever added port values — reach those with {{input…}} or {{nodeId.port}}~ ✨
+        var variables = ConvertHashMapToDictionary(_workflowVariables) is { } seeded
+            ? new Dictionary<string, object?>(seeded)
+            : new Dictionary<string, object?>();
         var nodeOutputs = new Dictionary<string, IReadOnlyDictionary<string, object?>>();
 
         foreach (var (key, value) in _inputs)
@@ -527,48 +538,56 @@ public class NodeExecutor : ReceiveActor
 
                 ((Dictionary<string, object?>)outputs)[portName] = value;
             }
-            else
+        }
+
+        // 🧬 §10.1 — any ancestor that has run is bindable, not just direct predecessors (whose
+        // values, carried in the inputs, win). Bodies see ancestors outside their construct too.
+        if (_upstream is { } upstream)
+        {
+            foreach (var (nodeId, outputs) in upstream.Outputs)
             {
-                // Plain key — treat as a variable.
-                variables[key] = value;
+                nodeOutputs.TryAdd(nodeId, outputs);
             }
         }
 
-        return new PropertyBindingContext(variables, nodeOutputs, _serviceProvider);
+        // 🔌 HTTP-input plan D4 — the node's own gathered inputs power the {{input}} /
+        // {{input.path}} template root (and the "that's an input, not a variable" hint, §10.2).
+        return new PropertyBindingContext(variables, nodeOutputs, _serviceProvider, _inputs)
+        {
+            ExplainMissingNode = this.ExplainMissingNode,
+        };
     }
 
-    /// <summary>
-    /// 🔢 Phase 2.8.2 — Reads an optional pinned module version from the node's metadata
-    /// (<c>Metadata["moduleVersion"]</c>). Returns <c>null</c> when unset or unparseable (falls back
-    /// to latest-enabled resolution)~ ✨.
-    /// </summary>
-    /// <param name="node">The node definition.</param>
-    /// <returns>The pinned version, or <c>null</c>.</returns>
-    private static Version? ResolvePinnedVersion(NodeDefinition node)
+    /// <summary>§10.1 — why <c>{{nodeId.port}}</c> can't resolve: not upstream, or didn't run.</summary>
+    private string? ExplainMissingNode(string nodeId)
     {
-        if (node.Metadata is null)
+        if (_upstream is not { } upstream)
         {
             return null;
         }
 
-        var metadata = node.Metadata.Value;
-        if (!metadata.ContainsKey("moduleVersion"))
-        {
-            return null;
-        }
-
-        var pin = metadata["moduleVersion"];
-        return Version.TryParse(pin, out var parsed) ? parsed : null;
+        return upstream.Ancestors.Any(a => string.Equals(a, nodeId, StringComparison.OrdinalIgnoreCase))
+            ? $"node '{nodeId}' is upstream of this node but hasn't produced output in this run "
+              + "(it was skipped, or failed and the run continued past it)."
+            : $"node '{nodeId}' isn't upstream of this node — no connection path leads from it to here, so "
+              + "its output isn't guaranteed to exist when this node runs. Wire it in, or pass the value "
+              + "through a variable.";
     }
 
     /// <summary>
-    /// Builds the module execution context using bound input values. ✨.
+    /// ⏱️ Stage 7.9 — everything binding needs, gathered from actor state on the actor thread (cheap),
+    /// so the binding itself can run in the execution task.
     /// </summary>
-    /// <param name="module">The module being executed.</param>
-    /// <param name="boundInputs">The inputs after PropertyBinder processing.</param>
-    private ModuleExecutionContext BuildExecutionContext(
-        IWorkflowModule module,
-        IReadOnlyDictionary<string, object?> boundInputs)
+    private sealed record ExecutionPlan(
+        IPropertyBinder Binder,
+        PropertyBindingContext BindingContext,
+        IReadOnlyDictionary<string, object?> RawInputs,
+        Dictionary<string, object?> RawProperties,
+        Dictionary<string, object?> Variables,
+        Microsoft.Extensions.Logging.ILogger Logger);
+
+    /// <summary>Gathers the binding inputs from actor state (runs on the actor thread).</summary>
+    private ExecutionPlan PrepareExecution(IWorkflowModule module, IPropertyBinder binder, PropertyBindingContext bindingContext)
     {
         // Extract and convert properties from node definition. ⚙️
         var properties = new Dictionary<string, object?>();
@@ -582,15 +601,48 @@ public class NodeExecutor : ReceiveActor
         var logger = loggerFactory?.CreateLogger($"Module.{module.ModuleId}.{_nodeId}")
             ?? Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance;
 
+        return new ExecutionPlan(
+            binder,
+            bindingContext,
+            new Dictionary<string, object?>(_inputs),
+            properties,
+            ConvertHashMapToDictionary(_workflowVariables),
+            logger);
+    }
+
+    /// <summary>
+    /// Binds the node's inputs and properties and builds the module context. ✨ Runs in the execution
+    /// task (Stage 7.9), so it touches no actor state; a binding failure throws and fails the node.
+    /// Expressions are awaited, not waited on, and a cancel stops them (it throws
+    /// <see cref="OperationCanceledException"/>, so the node reports cancelled).
+    /// </summary>
+    private async Task<ModuleExecutionContext> BindAndBuildContextAsync(IWorkflowModule module, ExecutionPlan plan, CancellationToken cancellationToken)
+    {
+        var bindingResult = await plan.Binder.BindPropertiesAsync(plan.RawInputs, module.Schema.Inputs, plan.BindingContext, cancellationToken).ConfigureAwait(false);
+        if (!bindingResult.Success)
+        {
+            throw new InvalidOperationException($"Input binding failed: {string.Join(", ", bindingResult.Errors)}");
+        }
+
+        // 🔗 V4 — resolve {{…}} in template-enabled properties. Properties are the designer's
+        // whole editing surface, so without this every token inserted by the {{x}} picker or the
+        // ƒx builder reached the module as literal text.
+        var propertyBinding = await plan.Binder.BindModulePropertiesAsync(plan.RawProperties, module.Schema.Properties, plan.BindingContext, cancellationToken).ConfigureAwait(false);
+        if (!propertyBinding.Success)
+        {
+            throw new InvalidOperationException("Property binding failed: " + string.Join(", ", propertyBinding.Errors));
+        }
+
         return new ModuleExecutionContext
         {
-            Inputs = boundInputs,
-            Properties = properties,
-            Variables = ConvertHashMapToDictionary(_workflowVariables),
-            Logger = logger,
+            Inputs = bindingResult.BoundValues,
+            Properties = new Dictionary<string, object?>(propertyBinding.BoundValues),
+            Variables = plan.Variables,
+            Logger = plan.Logger,
             Services = _serviceProvider,
             ExecutionId = _executionId,
             NodeId = _nodeId,
+            TransactionConnectionIds = _transactionConnectionIds,
         };
     }
 
@@ -629,32 +681,6 @@ public class NodeExecutor : ReceiveActor
     }
 
     /// <summary>
-    /// Fallback stub execution when module is not found.
-    /// Allows the workflow engine to work even without registered modules~ .
-    /// </summary>
-    private void ExecuteStubFallback()
-    {
-        _log.Info(" Using stub execution fallback for node {NodeId}", _nodeId);
-
-        var outputs = new Dictionary<string, object?>
-        {
-            ["result"] = $"Executed {_nodeId} (stub)",
-            ["success"] = true,
-            ["timestamp"] = DateTimeOffset.UtcNow,
-            ["moduleId"] = _nodeDefinition.ModuleId,
-        };
-
-        // Copy inputs to outputs for data flow testing
-        foreach (var (key, value) in _inputs)
-        {
-            outputs[$"input_{key}"] = value;
-        }
-
-        _timer.Stop();
-        SendSuccess(outputs);
-    }
-
-    /// <summary>
     /// Sends success message to parent.
     /// </summary>
     private void SendSuccess(
@@ -664,7 +690,8 @@ public class NodeExecutor : ReceiveActor
         IReadOnlyList<string>? activePorts = null,
         Workflow.Core.Models.LoopRequest? loop = null,
         Workflow.Core.Models.ParallelRequest? parallel = null,
-        Workflow.Core.Models.TryCatchRequest? tryCatch = null)
+        Workflow.Core.Models.TryCatchRequest? tryCatch = null,
+        Workflow.Core.Models.TransactionRequest? transaction = null)
     {
         _isExecuting = false;
         Context.SetReceiveTimeout(null);
@@ -688,6 +715,13 @@ public class NodeExecutor : ReceiveActor
         if (tryCatch != null)
         {
             Context.Parent.Tell(new NodeTryCatchExecutionRequested { NodeId = _nodeId, TryCatch = tryCatch });
+        }
+
+        // Same FIFO trick for TransactionRequest — sent before completion so
+        // WorkflowExecutor populates _pendingTransactions in time~ 💼
+        if (transaction != null)
+        {
+            Context.Parent.Tell(new NodeTransactionExecutionRequested { NodeId = _nodeId, Transaction = transaction });
         }
 
         // Convert variable updates to HashMap if present~

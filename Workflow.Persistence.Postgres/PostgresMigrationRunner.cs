@@ -6,6 +6,7 @@ namespace Workflow.Persistence.Postgres;
 
 using FluentMigrator.Runner;
 using Microsoft.Extensions.DependencyInjection;
+using Npgsql;
 using Workflow.Persistence.Postgres.Migrations;
 
 /// <summary>
@@ -13,17 +14,36 @@ using Workflow.Persistence.Postgres.Migrations;
 /// </summary>
 public static class PostgresMigrationRunner
 {
+    // Arbitrary but fixed: every version of the app must use the same key.
+    private const long MigrationLockKey = 0x446F74466C6F77; // "DotFlow"
+
     /// <summary>
     /// Runs all pending migrations against the given connection string~ 🚀.
     /// </summary>
+    /// <remarks>
+    /// Holds a Postgres advisory lock meanwhile: cluster nodes that start together would otherwise apply
+    /// the same migration twice, and all but one would crash. The lock belongs to the session, so it is
+    /// freed even if this process dies.
+    /// </remarks>
     /// <param name="connectionString">The Postgres connection string.</param>
     /// <param name="ct">Cancellation token.</param>
-    public static Task RunMigrationsAsync(string connectionString, CancellationToken ct = default)
+    public static async Task RunMigrationsAsync(string connectionString, CancellationToken ct = default)
     {
+        // Unpooled, so closing it ends the session and frees the lock.
+        var lockConnectionString = new NpgsqlConnectionStringBuilder(connectionString) { Pooling = false }.ConnectionString;
+        await using var lockConnection = new NpgsqlConnection(lockConnectionString);
+        await lockConnection.OpenAsync(ct).ConfigureAwait(false);
+        await using (var acquire = lockConnection.CreateCommand())
+        {
+            acquire.CommandText = "SELECT pg_advisory_lock(@key)";
+            acquire.CommandTimeout = 0; // another node may be running a long migration
+            acquire.Parameters.AddWithValue("key", MigrationLockKey);
+            await acquire.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        }
+
         using var serviceProvider = BuildMigratorServices(connectionString);
         var runner = serviceProvider.GetRequiredService<IMigrationRunner>();
         runner.MigrateUp();
-        return Task.CompletedTask;
     }
 
     /// <summary>

@@ -77,9 +77,15 @@ public sealed class WhileModule : IWorkflowModule
             PortDefinition.Create<object>("errors", isRequired: false),
             PortDefinition.Create<object>("done", isRequired: false)),
         Properties: Arr.create(
-            ModulePropertyDefinition.Create<object>("condition", isRequired: false),
-            ModulePropertyDefinition.Create<int>("maxIterations", isRequired: false),
-            ModulePropertyDefinition.Create<bool>("continueOnError", isRequired: false)));
+            new ModulePropertyDefinition("condition", "Condition", typeof(object), "Expression re-evaluated before each iteration; loops while truthy (input port wins)~ 🌀", false, null, PropertyEditorType.Expression),
+            new ModulePropertyDefinition("maxIterations", "Max Iterations", typeof(int), "Safety cap on iterations~ 🧯", false, null, PropertyEditorType.Number),
+            new ModulePropertyDefinition("continueOnError", "Continue On Error", typeof(bool), "Keep iterating when a body iteration fails (default false)~ 🛟", false, false, PropertyEditorType.Boolean)));
+
+    // ── Validation ─────────────────────────────────────────────────────────────────────
+
+    /// <inheritdoc/>
+    public ValidationResult ValidateConfiguration(IReadOnlyDictionary<string, object?> configuration)
+        => LoopIterationCap.Validate(configuration);
 
     // ── Execution ──────────────────────────────────────────────────────────────────────
 
@@ -199,15 +205,31 @@ public sealed class WhileModule : IWorkflowModule
 
     private static int? ResolveInt(ModuleExecutionContext ctx, string key)
     {
-        if (ctx.Inputs.TryGetValue(key, out var v) && v != null) return Convert.ToInt32(v);
-        if (ctx.Properties.TryGetValue(key, out v) && v != null) return Convert.ToInt32(v);
+        if (ctx.Inputs.TryGetValue(key, out var v) && v != null)
+        {
+            return Convert.ToInt32(v);
+        }
+
+        if (ctx.Properties.TryGetValue(key, out v) && v != null)
+        {
+            return Convert.ToInt32(v);
+        }
+
         return null;
     }
 
     private static bool? ResolveBool(ModuleExecutionContext ctx, string key)
     {
-        if (ctx.Inputs.TryGetValue(key, out var v) && v != null) return Convert.ToBoolean(v);
-        if (ctx.Properties.TryGetValue(key, out v) && v != null) return Convert.ToBoolean(v);
+        if (ctx.Inputs.TryGetValue(key, out var v) && v != null)
+        {
+            return Convert.ToBoolean(v);
+        }
+
+        if (ctx.Properties.TryGetValue(key, out v) && v != null)
+        {
+            return Convert.ToBoolean(v);
+        }
+
         return null;
     }
 }

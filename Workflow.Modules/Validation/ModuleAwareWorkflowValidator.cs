@@ -43,6 +43,12 @@ using Workflow.Modules.Abstractions;
 /// </remarks>
 public sealed class ModuleAwareWorkflowValidator
 {
+    /// <summary>
+    /// The legacy "run after" port: a data edge into an undeclared <c>input</c> port is read as a
+    /// run-after edge on any module (plan 09 Q2; stored workflows and engine tests use it).
+    /// </summary>
+    private const string ImplicitInputPortName = "input";
+
     private readonly WorkflowValidator inner;
     private readonly IModuleRegistry registry;
 
@@ -114,7 +120,7 @@ public sealed class ModuleAwareWorkflowValidator
             else
             {
                 // 🔢 Phase 2.8.2 — When the node pins a module version, that version must exist and be enabled~
-                var pinned = ResolvePinnedVersion(node);
+                var pinned = ModuleResolution.PinnedVersion(node);
                 if (pinned is not null)
                 {
                     var pinnedModule = this.registry.GetModule(node.ModuleId, pinned);
@@ -136,6 +142,22 @@ public sealed class ModuleAwareWorkflowValidator
 
                 // ✅ Check 2: Configured property keys must be known to the module schema~
                 ValidateNodeProperties(node, module, errors);
+
+                // ⚠️ Check 2b (§9.4): the module's own configuration rules. Warnings on save so
+                //    half-built workflows stay saveable; the supervisor blocks a RUN on them~
+                foreach (var e in ModuleConfigurationChecker.Check(node, module, atRunTime: false))
+                {
+                    warnings.Add(new ValidationWarning(
+                        e.Code,
+                        e.PropertyName is { } property ? $"'{property}': {e.Message}" : e.Message,
+                        node.Id));
+                }
+
+                // ⚠️ Check 2c (§10.2): {{Variable.x}} where 'x' is also a wired input port~
+                warnings.AddRange(VariableClashChecker.Check(workflow, node, module));
+
+                // ⚠️ Check 2d (§10.1): {{nodeId.port}} to a node that isn't upstream of this one~
+                warnings.AddRange(NodeReferenceChecker.Check(workflow, node, module));
             }
         }
 
@@ -143,28 +165,6 @@ public sealed class ModuleAwareWorkflowValidator
         ValidateConnectionPorts(workflow, nodeModules, errors);
 
         return ValidationResult.WithErrorsAndWarnings(errors, warnings);
-    }
-
-    /// <summary>
-    /// 🔢 Phase 2.8.2 — Reads an optional pinned module version from a node's metadata
-    /// (<c>Metadata["moduleVersion"]</c>)~ ✨.
-    /// </summary>
-    /// <param name="node">The node definition.</param>
-    /// <returns>The pinned version, or <c>null</c> when unset/unparseable.</returns>
-    private static Version? ResolvePinnedVersion(NodeDefinition node)
-    {
-        if (node.Metadata is null)
-        {
-            return null;
-        }
-
-        var metadata = node.Metadata.Value;
-        if (!metadata.ContainsKey("moduleVersion"))
-        {
-            return null;
-        }
-
-        return Version.TryParse(metadata["moduleVersion"], out var parsed) ? parsed : null;
     }
 
     /// <summary>
@@ -240,7 +240,9 @@ public sealed class ModuleAwareWorkflowValidator
                 var mergedOk = string.Equals(connection.SourcePortName, OutputShaping.MergedPortName, StringComparison.OrdinalIgnoreCase)
                     && IsMergedOutputNode(workflow, connection.SourceNodeId);
 
-                if (!mergedOk && !outputPortNames.Contains(connection.SourcePortName))
+                // Dynamic-port modules (switch/partition/parallel…) declare no outputs — skip,
+                // mirroring the engine's ValidateConnectionPorts~ 🔗
+                if (outputPortNames.Count > 0 && !mergedOk && !outputPortNames.Contains(connection.SourcePortName))
                 {
                     errors.Add(new ValidationError(
                         "MA003",
@@ -252,15 +254,21 @@ public sealed class ModuleAwareWorkflowValidator
                 }
             }
 
-            // 🔍 Validate target port — must exist in target module's Inputs~
-            if (nodeModules.TryGetValue(connection.TargetNodeId, out var targetModule) &&
+            // 🔍 Validate target port — must exist in target module's Inputs (a run-after edge has
+            // none, plan 09)~
+            if (!connection.IsRunAfter &&
+                nodeModules.TryGetValue(connection.TargetNodeId, out var targetModule) &&
                 !string.IsNullOrWhiteSpace(connection.TargetPortName))
             {
                 var inputPortNames = targetModule.Schema.Inputs
                     .Select(p => p.Name)
                     .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
-                if (!inputPortNames.Contains(connection.TargetPortName))
+                // A legacy edge into an undeclared 'input' port is read as run-after (plan 09 Q2):
+                // the engine has always run it, and the designer shows it as an "after" edge~
+                var implicitInput = string.Equals(connection.TargetPortName, ImplicitInputPortName, StringComparison.OrdinalIgnoreCase);
+
+                if (!implicitInput && !inputPortNames.Contains(connection.TargetPortName))
                 {
                     errors.Add(new ValidationError(
                         "MA004",

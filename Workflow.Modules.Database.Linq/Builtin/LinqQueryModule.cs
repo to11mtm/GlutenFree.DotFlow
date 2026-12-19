@@ -10,9 +10,12 @@ using System.Diagnostics;
 using System.Threading;
 using System.Threading.Tasks;
 using LanguageExt;
+using LinqToDB;
+using LinqToDB.Data;
 using Workflow.Core.Models;
 using Workflow.Modules.Abstractions;
 using Workflow.Modules.Database.Abstractions;
+using Workflow.Modules.Database.Internal;
 using Workflow.Modules.Database.Linq.Abstractions;
 using Workflow.Modules.Database.Linq.Execution;
 
@@ -64,7 +67,8 @@ public sealed class LinqQueryModule : IWorkflowModule
                 "Named connection id (required — the typed path never takes a raw connection string, C3)~ 📇",
                 IsRequired: true,
                 DefaultValue: null,
-                EditorType: PropertyEditorType.Text),
+                EditorType: PropertyEditorType.Text,
+                SupportsTemplates: true),
             new ModulePropertyDefinition(
                 "compiledAssemblyKey",
                 "Compiled Assembly Key",
@@ -73,6 +77,30 @@ public sealed class LinqQueryModule : IWorkflowModule
                 IsRequired: true,
                 DefaultValue: null,
                 EditorType: PropertyEditorType.Text),
+            new ModulePropertyDefinition(
+                "userCode",
+                "Query Code",
+                typeof(string),
+                "The linq method body (authored in Linq Studio; the compiled assembly is authoritative at runtime)~ 🧬",
+                IsRequired: false,
+                DefaultValue: null,
+                EditorType: PropertyEditorType.Code),
+            new ModulePropertyDefinition(
+                "tableNames",
+                "Tables",
+                typeof(List<string>),
+                "Catalogued table names this query uses (resolved from the connection's table catalog)~ 📚",
+                IsRequired: false,
+                DefaultValue: null,
+                EditorType: PropertyEditorType.Json),
+            new ModulePropertyDefinition(
+                "inputDefs",
+                "Input Definitions",
+                typeof(List<Dictionary<string, object?>>),
+                "Typed input definitions (name/type/required) used by Linq Studio authoring~ 🧬",
+                IsRequired: false,
+                DefaultValue: null,
+                EditorType: PropertyEditorType.Json),
             new ModulePropertyDefinition(
                 "inputs",
                 "Inputs",
@@ -151,6 +179,12 @@ public sealed class LinqQueryModule : IWorkflowModule
             }
 
             var options = await factory.CreateOptionsAsync(connectionId, cancellationToken).ConfigureAwait(false);
+
+            // 💼 When this node sits inside a structural transaction body on the SAME connection,
+            // run against that open connection + transaction so the linq step is atomic with the
+            // rest of the body (the scope owns the connection — we never dispose it here)~
+            options = ApplyAmbientTransaction(context, connectionId, options);
+
             var run = await runner.RunAsync(key, bytes, options, inputs, timeoutSeconds, cancellationToken).ConfigureAwait(false);
             sw.Stop();
 
@@ -194,8 +228,47 @@ public sealed class LinqQueryModule : IWorkflowModule
 #pragma warning restore CA1031
     }
 
-    private static string? GetString(IReadOnlyDictionary<string, object?> config, string key)
-        => config.TryGetValue(key, out var v) && v is not null ? v.ToString() : null;
+    /// <summary>
+    /// 💼 Re-points the compiled query at an ambient transaction's open connection when this node
+    /// runs inside a <c>builtin.database.transaction</c> body on the same named connection. The
+    /// generated context is then built over that connection + transaction, so the linq step commits
+    /// or rolls back with the rest of the body. Returns the options unchanged when there's no
+    /// ambient transaction (the ordinary path)~ ✨.
+    /// </summary>
+    /// <param name="context">The module execution context.</param>
+    /// <param name="connectionId">The node's named connection id.</param>
+    /// <param name="options">The options built from the named connection.</param>
+    /// <returns>The options to run with.</returns>
+    private static DataOptions ApplyAmbientTransaction(
+        ModuleExecutionContext context,
+        string connectionId,
+        DataOptions options)
+    {
+        if (context.Services.GetService(typeof(IAmbientDbTransactions)) is not IAmbientDbTransactions ambient)
+        {
+            DbModuleSupport.ThrowIfInsideTransactionOn(context, connectionId);
+            return options;
+        }
+
+        if (ambient.TryGet(context.ExecutionId, connectionId) is not DataConnection open)
+        {
+            DbModuleSupport.ThrowIfInsideTransactionOn(context, connectionId);
+            return options;
+        }
+
+        var transaction = open.Transaction;
+        if (transaction is not null)
+        {
+            // Shares the connection AND the open transaction — linq2db won't dispose either~ 🔒
+            return options.UseTransaction(open.DataProvider, transaction);
+        }
+
+        return open.Connection is { } dbConnection
+            ? options.UseConnection(open.DataProvider, dbConnection, false)
+            : options;
+    }
+
+    private static string? GetString(IReadOnlyDictionary<string, object?> config, string key)        => config.TryGetValue(key, out var v) && v is not null ? v.ToString() : null;
 
     private static int? TryGetInt(IReadOnlyDictionary<string, object?> config, string key)
     {

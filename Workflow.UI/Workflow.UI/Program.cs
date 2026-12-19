@@ -22,9 +22,10 @@ else
 
 app.UseHttpsRedirection();
 
-app.UseStaticFiles();
 app.UseAntiforgery();
 
+// .NET 10 serves blazor.web.js as a static asset, so this must come before MapRazorComponents.
+app.MapStaticAssets();
 app.MapRazorComponents<App>()
     .AddInteractiveWebAssemblyRenderMode()
     .AddAdditionalAssemblies(typeof(Workflow.UI.Client._Imports).Assembly);

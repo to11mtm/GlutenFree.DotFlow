@@ -52,6 +52,7 @@ Configuration properties:
 | `code`           | code    | the script source |
 | `timeoutSeconds` | number  | clamped to the host ceiling |
 | `allowNetwork`   | boolean | default **false** |
+| `allowedHosts`   | string[] | optional — the only hosts this script's HTTP may call; narrows the server's [outbound HTTP policy](outbound-http.md), never widens it |
 | `allowFileSystem`| boolean | default **false** |
 | `allowedPaths`   | json    | file paths the script may touch when file access is on |
 
@@ -176,6 +177,9 @@ See [REST API › Scripts](rest-api.md#scripts--apiv1scripts) for the full contr
 
 ## Inline expressions in property bindings
 
+> See [Workflow Variables](variables.md) for where values come from and which fields expand
+> templates; this section covers the expression semantics.
+
 Phase 3.1.7 extends the property binder beyond plain references. Any `{{ ... }}` template
 that is **not** a pure `Variable.X` / `NodeId.Output` reference is evaluated as a
 JavaScript expression through the same sandboxed `IExpressionEvaluator` (Jint, 250 ms /
@@ -191,6 +195,11 @@ JavaScript expression through the same sandboxed `IExpressionEvaluator` (Jint, 2
 
 Semantics:
 
+- **Where they apply** — templates are resolved in node **properties** whose module schema sets
+  `SupportsTemplates: true`, and in input ports that opt in the same way. Everything else is left
+  byte-for-byte as authored, which is what keeps SQL text, script bodies and connection strings
+  safe. Input ports default to **off**: an input's value is upstream data, not authored text, so
+  expanding it would let a database row or an HTTP response reference your workflow variables.
 - **Pure references keep their fast path** — `{{Variable.User.Name}}` and
   `{{nodeId.output}}` resolve exactly as before (no evaluator involved), so existing
   bindings are unchanged.
@@ -200,8 +209,9 @@ Semantics:
 - **Whole-template** expressions preserve the raw evaluated **type** (a `bool` stays a
   `bool`); **mixed** templates like `Total is {{Variable.Count + 1}}!` interpolate to a
   string.
-- **Failure is never silent** — a parse error, runtime error, or timeout becomes a
-  binding error that names the offending expression.
+- **Failure is never silent** — a parse error, runtime error, unresolvable reference, or timeout
+  becomes a binding error that names the offending expression and **fails the node**. Write
+  `\{\{` when you want a literal `{{` in a template-enabled field.
 - Expression evaluation can be disabled per binder (`enableExpressions: false`), and a
   binder constructed without an evaluator falls back to reference-only (pre-3.1) behavior.
 

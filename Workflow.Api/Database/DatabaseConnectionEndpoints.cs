@@ -64,7 +64,7 @@ public static class DatabaseConnectionEndpoints
 
         group.MapDelete("/{id}", DeleteConnectionHandler)
             .WithName("DeleteDatabaseConnection")
-            .WithSummary("Delete a named database connection")
+            .WithSummary("Delete a named database connection and its catalogued tables")
             .Produces(StatusCodes.Status204NoContent)
             .Produces(StatusCodes.Status403Forbidden)
             .Produces(StatusCodes.Status404NotFound);
@@ -133,6 +133,7 @@ public static class DatabaseConnectionEndpoints
     private static async Task<IResult> DeleteConnectionHandler(
         string id,
         IDbConnectionRegistry registry,
+        IWorkflowTableCatalog catalog,
         IOptions<DatabaseConnectionsOptions> options,
         CancellationToken ct)
     {
@@ -142,9 +143,15 @@ public static class DatabaseConnectionEndpoints
         }
 
         var deleted = await registry.DeleteAsync(id, ct).ConfigureAwait(false);
-        return deleted
-            ? Results.NoContent()
-            : Results.NotFound(new { error = $"Connection '{id}' not found." });
+        if (!deleted)
+        {
+            return Results.NotFound(new { error = $"Connection '{id}' not found." });
+        }
+
+        // The table definitions describe the database behind this connection, so they go with it. Not
+        // cancelled with the request: the connection is already gone, and a retry would only get a 404.
+        await catalog.RemoveConnectionAsync(id, CancellationToken.None).ConfigureAwait(false);
+        return Results.NoContent();
     }
 
     private static DbConnectionResponse ToResponse(DbConnectionDescriptor d, bool reveal) =>

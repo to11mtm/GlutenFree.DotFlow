@@ -83,7 +83,8 @@ public sealed class DatabaseExecuteModule : IWorkflowModule
                 Description: "Named connection id (preferred). Mutually exclusive with connectionString~ 📇",
                 IsRequired: false,
                 DefaultValue: null,
-                EditorType: PropertyEditorType.Text),
+                EditorType: PropertyEditorType.Text,
+                SupportsTemplates: true),
             new ModulePropertyDefinition(
                 Name: "connectionString",
                 DisplayName: "Connection String",
@@ -193,8 +194,13 @@ public sealed class DatabaseExecuteModule : IWorkflowModule
         DataParameter[] parameters;
         try
         {
+            // 🔗 Resolve {{Variable.x}} / {{nodeId.port}} bindings in parameter VALUES, then bind
+            // as DataParameters — never concatenated into the SQL (D7)~
             parameters = SqlParameterBinder.Bind(
-                SqlParameterBinder.Normalize(context.Properties.TryGetValue("parameters", out var p) ? p : null));
+                SqlParameterTemplateResolver.Resolve(
+                    SqlParameterBinder.Normalize(context.Properties.TryGetValue("parameters", out var p) ? p : null),
+                    context.Inputs,
+                    context.Variables));
         }
         catch (SqlParameterBindingException ex)
         {
@@ -202,11 +208,19 @@ public sealed class DatabaseExecuteModule : IWorkflowModule
         }
 
         var sw = Stopwatch.StartNew();
+        DataConnection? db = null;
+        var ownsConnection = false;
         try
         {
-            using var db = await DbModuleSupport
-                .CreateConnectionAsync(factory, context.Properties, cancellationToken)
-                .ConfigureAwait(false);
+            // Reuse an ambient transaction connection when the engine opened one for this connectionId~ 💼
+            db = DbModuleSupport.TryGetAmbientConnection(context);
+            if (db is null)
+            {
+                db = await DbModuleSupport
+                    .CreateConnectionAsync(factory, context.Properties, cancellationToken)
+                    .ConfigureAwait(false);
+                ownsConnection = true;
+            }
 
             db.CommandTimeout = timeoutSeconds;
 
@@ -241,5 +255,12 @@ public sealed class DatabaseExecuteModule : IWorkflowModule
             return ModuleResult.Fail($"Database execute failed: {DbErrorContext.Describe(ex)}~ 💔", ex);
         }
 #pragma warning restore CA1031
+        finally
+        {
+            if (ownsConnection && db is not null)
+            {
+                await db.DisposeAsync().ConfigureAwait(false);
+            }
+        }
     }
 }

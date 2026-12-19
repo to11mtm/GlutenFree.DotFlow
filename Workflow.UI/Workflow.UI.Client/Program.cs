@@ -38,13 +38,26 @@ builder.Services.AddScoped(sp =>
     new SystemClient(sp.GetRequiredService<IHttpClientFactory>().CreateClient("api")));
 builder.Services.AddScoped(sp =>
     new ScriptsClient(sp.GetRequiredService<IHttpClientFactory>().CreateClient("api")));
+builder.Services.AddScoped(sp =>
+    new DatabaseLinqClient(sp.GetRequiredService<IHttpClientFactory>().CreateClient("api")));
+builder.Services.AddScoped(sp =>
+    new VariablesClient(sp.GetRequiredService<IHttpClientFactory>().CreateClient("api")));
+builder.Services.AddScoped(sp =>
+    new ScriptApprovalsClient(sp.GetRequiredService<IHttpClientFactory>().CreateClient("api")));
+builder.Services.AddScoped(sp =>
+    new OutboundHttpClient(sp.GetRequiredService<IHttpClientFactory>().CreateClient("api")));
+builder.Services.AddScoped(sp =>
+    new TrustedPublishersClient(sp.GetRequiredService<IHttpClientFactory>().CreateClient("api")));
 
 // 🔔 App services: toasts + localStorage~
 builder.Services.AddScoped<Workflow.UI.Client.Services.ToastService>();
 builder.Services.AddScoped<Workflow.UI.Client.Services.ILocalStorage, Workflow.UI.Client.Services.BrowserLocalStorage>();
+builder.Services.AddScoped<Workflow.UI.Client.Services.IFileDownloader, Workflow.UI.Client.Services.BrowserFileDownloader>();
 builder.Services.AddScoped<Workflow.UI.Client.Services.PaletteDragState>();
 builder.Services.AddScoped<Workflow.UI.Client.Designer.State.DesignerClipboard>();
 builder.Services.AddScoped<Workflow.UI.Client.Scripts.State.ScriptStudioHandoff>();
+builder.Services.AddScoped<Workflow.UI.Client.Linq.State.LinqStudioHandoff>();
+builder.Services.AddScoped<Workflow.UI.Client.Designer.State.WorkflowImportHandoff>();
 builder.Services.AddScoped<Workflow.UI.Client.Execution.State.MonitorState>();
 
 // 📡 Real-time hub client (SignalR)~

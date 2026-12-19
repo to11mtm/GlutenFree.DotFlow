@@ -30,6 +30,7 @@ public sealed class ActorWorkflowExecutionService : IWorkflowExecutionService
     private readonly IWorkflowRepository workflows;
     private readonly IExecutionHistoryRepository history;
     private readonly IWorkflowMetrics metrics;
+    private readonly bool clustered;
     private readonly ILogger<ActorWorkflowExecutionService> logger;
 
     /// <summary>Initializes a new instance of the <see cref="ActorWorkflowExecutionService"/> class~ 🚀.</summary>
@@ -38,17 +39,20 @@ public sealed class ActorWorkflowExecutionService : IWorkflowExecutionService
     /// <param name="history">The execution history repository.</param>
     /// <param name="metrics">The execution metrics seam.</param>
     /// <param name="logger">The logger.</param>
+    /// <param name="cluster">The cluster options; with clustering enabled the executing node counts the run, not this one.</param>
     public ActorWorkflowExecutionService(
         WorkflowSupervisorActorRef supervisor,
         IWorkflowRepository workflows,
         IExecutionHistoryRepository history,
         IWorkflowMetrics metrics,
-        ILogger<ActorWorkflowExecutionService> logger)
+        ILogger<ActorWorkflowExecutionService> logger,
+        Workflow.Engine.Cluster.ClusterOptions? cluster = null)
     {
         this.supervisor = supervisor;
         this.workflows = workflows;
         this.history = history;
         this.metrics = metrics;
+        this.clustered = cluster is { Enabled: true };
         this.logger = logger;
     }
 
@@ -77,6 +81,7 @@ public sealed class ActorWorkflowExecutionService : IWorkflowExecutionService
             var response = await this.supervisor.ActorRef
                 .Ask<IWorkflowMessage>(
                     new CreateWorkflowInstance(definition.Id, definition, inputMap, options),
+                    Timeout.InfiniteTimeSpan, // the linked token is the timeout (Akka 1.6 defaults to 5s)~
                     cancellationToken: linkedCts.Token)
                 .ConfigureAwait(false);
 
@@ -104,7 +109,7 @@ public sealed class ActorWorkflowExecutionService : IWorkflowExecutionService
             try
             {
                 var status = await this.supervisor.ActorRef
-                    .Ask<WorkflowStatusResponse>(new GetWorkflowStatus(executionId), cancellationToken: linkedCts.Token)
+                    .Ask<WorkflowStatusResponse>(new GetWorkflowStatus(executionId), Timeout.InfiniteTimeSpan, cancellationToken: linkedCts.Token)
                     .ConfigureAwait(false);
 
                 return FromLiveStatus(status);
@@ -118,7 +123,15 @@ public sealed class ActorWorkflowExecutionService : IWorkflowExecutionService
 
         // 2️⃣ Fall back to persisted history~
         var record = await this.history.GetExecutionAsync(executionId, ct).ConfigureAwait(false);
-        return record is null ? null : FromHistory(record);
+        if (record is null)
+        {
+            return null;
+        }
+
+        // §12.2: finished executors stop, so history is the normal source for done runs — include
+        // per-node states (latest record per node; loop bodies record one per iteration)~
+        var nodes = await this.history.GetNodeExecutionsAsync(executionId, ct).ConfigureAwait(false);
+        return FromHistory(record, nodes);
     }
 
     /// <inheritdoc/>
@@ -158,7 +171,6 @@ public sealed class ActorWorkflowExecutionService : IWorkflowExecutionService
             var status = await this.GetStatusAsync(start.ExecutionId, ct).ConfigureAwait(false);
             if (status is not null && IsTerminal(status.State))
             {
-                this.RecordTerminal(status.State);
                 return (start, status, false);
             }
 
@@ -169,7 +181,6 @@ public sealed class ActorWorkflowExecutionService : IWorkflowExecutionService
         var last = await this.GetStatusAsync(start.ExecutionId, ct).ConfigureAwait(false);
         if (last is not null && IsTerminal(last.State))
         {
-            this.RecordTerminal(last.State);
             return (start, last, false);
         }
 
@@ -181,24 +192,15 @@ public sealed class ActorWorkflowExecutionService : IWorkflowExecutionService
 
     private StartResult OnStarted(Guid executionId)
     {
-        this.metrics.RecordStarted();
-        return new StartResult(true, executionId, Array.Empty<string>());
-    }
-
-    private void RecordTerminal(ExecutionState state)
-    {
-        switch (state)
+        // Terminal outcomes are recorded for every run by ExecutionMetricsRecorder (§9.3), not here —
+        // recording them on the wait path too would double-count sync runs~
+        // With clustering the run may execute on another node, which counts it (ExecutionMetricsRecorder)~
+        if (!this.clustered)
         {
-            case ExecutionState.Completed:
-                this.metrics.RecordCompleted();
-                break;
-            case ExecutionState.Failed:
-                this.metrics.RecordFailed();
-                break;
-            case ExecutionState.Cancelled:
-                this.metrics.RecordCancelled();
-                break;
+            this.metrics.RecordStarted();
         }
+
+        return new StartResult(true, executionId, Array.Empty<string>());
     }
 
     private static ExecutionStatusResult FromLiveStatus(WorkflowStatusResponse s)
@@ -220,12 +222,19 @@ public sealed class ActorWorkflowExecutionService : IWorkflowExecutionService
             null);
     }
 
-    private static ExecutionStatusResult FromHistory(Workflow.Persistence.Models.ExecutionRecord r)
+    private static ExecutionStatusResult FromHistory(
+        Workflow.Persistence.Models.ExecutionRecord r,
+        IReadOnlyList<Workflow.Persistence.Models.NodeExecutionRecord> nodes)
         => new(
             r.ExecutionId,
             r.State,
             r.State is ExecutionState.Completed ? 100 : 0,
-            new Dictionary<string, string>(),
+            nodes
+                .GroupBy(n => n.NodeId, StringComparer.Ordinal)
+                .ToDictionary(
+                    g => g.Key,
+                    g => g.OrderBy(n => n.StartedAt).ThenBy(n => n.CompletedAt).Last().State.ToString(),
+                    StringComparer.Ordinal),
             r.StartedAt,
             r.CompletedAt,
             r.Error,

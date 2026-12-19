@@ -13,6 +13,8 @@ using System.Linq;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using System.Threading;
+using System.Threading.Tasks;
 using LanguageExt;
 using Workflow.Core.Models;
 
@@ -31,6 +33,13 @@ using Workflow.Core.Models;
 /// 5. Validate the final value type matches schema.
 /// 6. Accumulate errors, never short-circuit! UwU ✨.
 /// </para>
+/// <para>
+/// Binding is asynchronous all the way down (the "Async binding" follow-up to Stage 7.9): an inline
+/// expression awaits the <see cref="Workflow.Core.Abstractions.IExpressionEvaluator"/> and never
+/// blocks on it. A caller on an actor thread must still start binding off that thread
+/// (<c>Task.Run</c>): an evaluator may finish synchronously (DynamicExpresso does; Jint offloads,
+/// but the contract doesn't promise it), and token resolution always runs on the caller's thread.
+/// </para>
 /// </remarks>
 public class PropertyBinder : IPropertyBinder
 {
@@ -47,10 +56,30 @@ public class PropertyBinder : IPropertyBinder
     /// CopilotNote: The inner group captures everything between {{ and }},
     /// trimmed of whitespace during processing. Supports dots for nested access!
     /// E.g., <c>{{Variable.User.Name}}</c> → inner = "Variable.User.Name". 💫.
+    /// <para>
+    /// Phase 3.5 (V4): the negative lookbehind lets an author write a **literal** <c>{{</c> by
+    /// escaping it as <c>\{\{</c> — needed now that an unresolvable reference fails the node
+    /// rather than passing through untouched.
+    /// </para>
     /// </remarks>
     private static readonly Regex ReferencePattern = new(
-        @"\{\{\s*(.+?)\s*\}\}",
+        @"(?<!\\)\{\{\s*(.+?)\s*\}\}",
         RegexOptions.Compiled);
+
+    /// <summary>The escape sequence for a literal <c>{{</c>~ 🚪.</summary>
+    private const string EscapedOpenBrace = @"\{\{";
+
+    /// <summary>
+    /// 🔌 Reserved template root addressing the executing node's own <c>input</c> port:
+    /// <c>{{input}}</c> is the whole value, <c>{{input.Thing.Id}}</c> traverses into it.
+    /// </summary>
+    private const string SelfInputRoot = "input";
+
+    /// <summary>The dotted prefix form of <see cref="SelfInputRoot"/>~ 🔌.</summary>
+    private const string SelfInputPrefix = "input.";
+
+    /// <summary>The label used in error messages for node properties (vs. "Input" for ports).</summary>
+    private const string PropertyKind = "Property";
 
     /// <summary>
     /// 🧮 Phase 3.1.7 — Matches a *pure* reference (dotted identifier path, no operators/literals),
@@ -92,10 +121,11 @@ public class PropertyBinder : IPropertyBinder
     }
 
     /// <inheritdoc />
-    public PropertyBindingResult BindProperties(
+    public async ValueTask<PropertyBindingResult> BindPropertiesAsync(
         IReadOnlyDictionary<string, object?> rawValues,
         Arr<PortDefinition> schema,
-        PropertyBindingContext context)
+        PropertyBindingContext context,
+        CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(rawValues);
         ArgumentNullException.ThrowIfNull(context);
@@ -131,18 +161,26 @@ public class PropertyBinder : IPropertyBinder
                 continue;
             }
 
-            // Step 3: Resolve references if the raw value is a string with {{...}} patterns. 🔗
+            // Step 3: Resolve references — only when the port opts in (V4). An input's value is
+            // produced by an upstream node or supplied as a run input; it is never text an author
+            // typed, so expanding it by default would let untrusted data reference workflow
+            // variables (and would mangle any payload that legitimately contains "{{"). 🔗
             var resolvedValue = rawValue;
-            if (rawValue is string stringValue && ReferencePattern.IsMatch(stringValue))
+            if (port.SupportsTemplates && rawValue is string stringValue)
             {
-                var resolution = ResolveReferences(stringValue, context, portName);
-                if (resolution.HasErrors)
+                if (ReferencePattern.IsMatch(stringValue))
                 {
-                    errors.AddRange(resolution.Errors);
-                    continue;
+                    var resolution = await ResolveReferencesAsync(stringValue, context, portName, cancellationToken: cancellationToken).ConfigureAwait(false);
+                    if (resolution.HasErrors)
+                    {
+                        errors.AddRange(resolution.Errors);
+                        continue;
+                    }
+
+                    resolvedValue = resolution.ResolvedValue;
                 }
 
-                resolvedValue = resolution.ResolvedValue;
+                resolvedValue = UnescapeBraces(resolvedValue);
             }
 
             // Step 4: Convert to expected data type. 🔄
@@ -179,6 +217,62 @@ public class PropertyBinder : IPropertyBinder
             ? new PropertyBindingResult(false, boundValues, errors.ToArr())
             : PropertyBindingResult.Ok(boundValues);
     }
+
+    /// <inheritdoc />
+    public async ValueTask<PropertyBindingResult> BindModulePropertiesAsync(
+        IReadOnlyDictionary<string, object?> rawValues,
+        Arr<ModulePropertyDefinition> schema,
+        PropertyBindingContext context,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(rawValues);
+        ArgumentNullException.ThrowIfNull(context);
+
+        var bound = new Dictionary<string, object?>(rawValues.Count);
+        var errors = new List<string>();
+
+        var templated = new System.Collections.Generic.HashSet<string>(
+            schema.Where(p => p.SupportsTemplates).Select(p => p.Name),
+            StringComparer.OrdinalIgnoreCase);
+
+        foreach (var (name, rawValue) in rawValues)
+        {
+            // Anything the schema doesn't mark as template-enabled passes through verbatim —
+            // SQL text, script bodies and connection strings must stay exactly as authored.
+            if (rawValue is not string stringValue || !templated.Contains(name))
+            {
+                bound[name] = rawValue;
+                continue;
+            }
+
+            object? resolvedValue = stringValue;
+            if (ReferencePattern.IsMatch(stringValue))
+            {
+                var resolution = await ResolveReferencesAsync(stringValue, context, name, PropertyKind, cancellationToken).ConfigureAwait(false);
+                if (resolution.HasErrors)
+                {
+                    errors.AddRange(resolution.Errors);
+                    continue;
+                }
+
+                resolvedValue = resolution.ResolvedValue;
+            }
+
+            bound[name] = UnescapeBraces(resolvedValue);
+        }
+
+        return errors.Count > 0
+            ? new PropertyBindingResult(false, bound, errors.ToArr())
+            : PropertyBindingResult.Ok(bound);
+    }
+
+    /// <summary>
+    /// Turns the <c>\{\{</c> escape back into a literal <c>{{</c>, once resolution is done~ 🚪.
+    /// </summary>
+    private static object? UnescapeBraces(object? value)
+        => value is string text && text.Contains(EscapedOpenBrace, StringComparison.Ordinal)
+            ? text.Replace(EscapedOpenBrace, "{{", StringComparison.Ordinal)
+            : value;
 
     /// <summary>
     /// Attempts to find a raw value by port name (exact match, then case-insensitive fallback).
@@ -217,10 +311,12 @@ public class PropertyBinder : IPropertyBinder
     /// references mixed with text (e.g., <c>"Hello {{Variable.Name}}!"</c>), the result
     /// is always a string with interpolated values. Smart and kawaii. 💖.
     /// </remarks>
-    private ReferenceResolution ResolveReferences(
+    private async ValueTask<ReferenceResolution> ResolveReferencesAsync(
         string stringValue,
         PropertyBindingContext context,
-        string portName)
+        string portName,
+        string kind = "Input",
+        CancellationToken cancellationToken = default)
     {
         var matches = ReferencePattern.Matches(stringValue);
         if (matches.Count == 0)
@@ -232,48 +328,103 @@ public class PropertyBinder : IPropertyBinder
         if (matches.Count == 1 && matches[0].Value == stringValue.Trim())
         {
             var innerExpr = matches[0].Groups[1].Value.Trim();
-            var resolution = ResolveSingleReference(innerExpr, context, portName);
-            return resolution;
+            var resolution = await ResolveSingleReferenceAsync(innerExpr, context, portName, cancellationToken).ConfigureAwait(false);
+            return Relabel(resolution, kind);
         }
 
-        // Multiple references or mixed text — interpolate as string. 📝
+        // Multiple references or mixed text — interpolate as string, one match at a time (a match
+        // may await an expression, so Regex.Replace's callback won't do). 📝
         var errors = new List<string>();
-        var result = ReferencePattern.Replace(stringValue, match =>
+        var result = new StringBuilder(stringValue.Length);
+        var cursor = 0;
+        foreach (Match match in matches)
         {
+            result.Append(stringValue, cursor, match.Index - cursor);
             var innerExpr = match.Groups[1].Value.Trim();
-            var resolution = ResolveSingleReference(innerExpr, context, portName);
+            var resolution = await ResolveSingleReferenceAsync(innerExpr, context, portName, cancellationToken).ConfigureAwait(false);
             if (resolution.HasErrors)
             {
                 errors.AddRange(resolution.Errors);
-                return match.Value; // Leave unresolved in output
+                result.Append(match.Value); // Leave unresolved in output
+            }
+            else
+            {
+                result.Append(resolution.ResolvedValue?.ToString() ?? string.Empty);
             }
 
-            return resolution.ResolvedValue?.ToString() ?? string.Empty;
-        });
+            cursor = match.Index + match.Length;
+        }
+
+        result.Append(stringValue, cursor, stringValue.Length - cursor);
 
         return errors.Count > 0
-            ? ReferenceResolution.Failed(errors)
-            : ReferenceResolution.Resolved(result);
+            ? Relabel(ReferenceResolution.Failed(errors), kind)
+            : ReferenceResolution.Resolved(result.ToString());
+    }
+
+    /// <summary>
+    /// Rewrites the "Input" prefix the resolution chain produces so a node-property failure reads
+    /// as one. Done here rather than threaded through five private methods — the chain is shared
+    /// verbatim between ports and properties, and only the label differs~ 🏷️.
+    /// </summary>
+    private static ReferenceResolution Relabel(ReferenceResolution resolution, string kind)
+    {
+        if (!resolution.HasErrors || kind == "Input")
+        {
+            return resolution;
+        }
+
+        const string original = "Input '";
+        return ReferenceResolution.Failed(resolution.Errors
+            .Select(e => e.StartsWith(original, StringComparison.Ordinal)
+                ? kind + " '" + e[original.Length..]
+                : e)
+            .ToList());
     }
 
     /// <summary>
     /// Resolves a single reference expression (the part inside <c>{{ }}</c>).
     /// Routes to variable resolution or node output resolution. 🔀.
     /// </summary>
-    private ReferenceResolution ResolveSingleReference(
+    private ValueTask<ReferenceResolution> ResolveSingleReferenceAsync(
+        string expression,
+        PropertyBindingContext context,
+        string portName,
+        CancellationToken cancellationToken)
+    {
+        // 🧮 Phase 3.1.7 — Non-pure-reference templates are evaluated as expressions when enabled
+        // (the only part that awaits; everything else resolves synchronously)~
+        if (_enableExpressions
+            && _evaluator is not null
+            && !PureReferencePattern.IsMatch(expression)
+            && !IsBareSelfInput(expression, context))
+        {
+            return EvaluateExpressionAsync(expression, context, portName, cancellationToken);
+        }
+
+        return new ValueTask<ReferenceResolution>(ResolveReference(expression, context, portName));
+    }
+
+    /// <summary>Whether the expression is the bare <c>{{input}}</c> root (resolved, never evaluated)~ 🔌.</summary>
+    private static bool IsBareSelfInput(string expression, PropertyBindingContext context)
+        => context.SelfInputs is not null
+           && string.Equals(expression, SelfInputRoot, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Resolves a reference that isn't evaluated as an expression: <c>{{input…}}</c>,
+    /// <c>{{Variable.X}}</c> or <c>{{NodeId.Output}}</c>. 🔀.
+    /// </summary>
+    private static ReferenceResolution ResolveReference(
         string expression,
         PropertyBindingContext context,
         string portName)
     {
-        // 🧮 Phase 3.1.7 — Non-pure-reference templates are evaluated as expressions when enabled~
-        if (!PureReferencePattern.IsMatch(expression))
+        // 🔌 Bare {{input}} — the node's own 'input' port value. Checked before the pure-reference
+        // gate because a single undotted identifier isn't a "pure reference" and would otherwise
+        // fall into expression evaluation (where 'input' is an unknown identifier)~
+        if (IsBareSelfInput(expression, context))
         {
-            if (_enableExpressions && _evaluator is not null)
-            {
-                return EvaluateExpression(expression, context, portName);
-            }
-
-            // No evaluator → fall through to the reference error below (pre-3.1 behavior).
+            return ResolveSelfInputReference(string.Empty, context, portName);
         }
 
         // Check for Variable.X pattern. 💾
@@ -281,6 +432,15 @@ public class PropertyBinder : IPropertyBinder
         {
             var variablePath = expression.Substring(VariablePrefix.Length);
             return ResolveVariableReference(variablePath, context, portName);
+        }
+
+        // 🔌 {{input.path}} — the node's own input, dot-path below the port value. 'input' is a
+        // reserved root (D5 of the HTTP-input plan): it wins over a node that happens to be named
+        // 'input', which generated ids ('module-N') can never produce.
+        if (context.SelfInputs is not null
+            && expression.StartsWith(SelfInputPrefix, StringComparison.OrdinalIgnoreCase))
+        {
+            return ResolveSelfInputReference(expression.Substring(SelfInputPrefix.Length), context, portName);
         }
 
         // Otherwise, treat as NodeId.OutputName pattern. 📤
@@ -307,10 +467,11 @@ public class PropertyBinder : IPropertyBinder
     /// variables; tokens that don't resolve (e.g. <c>Math.max</c>, <c>JSON.parse</c>) are left intact
     /// for the evaluator to interpret~ ✨.
     /// </summary>
-    private ReferenceResolution EvaluateExpression(
+    private async ValueTask<ReferenceResolution> EvaluateExpressionAsync(
         string expression,
         PropertyBindingContext context,
-        string portName)
+        string portName,
+        CancellationToken cancellationToken)
     {
         var tokens = _tokenCache.GetOrAdd(expression, PrepareTokenSpans);
         var scope = new Dictionary<string, object?>(StringComparer.Ordinal);
@@ -328,7 +489,7 @@ public class PropertyBinder : IPropertyBinder
             {
                 builder.Append(expression, cursor, token.Start - cursor);
 
-                var resolution = ResolveSingleReference(token.Text, context, portName);
+                var resolution = await ResolveSingleReferenceAsync(token.Text, context, portName, cancellationToken).ConfigureAwait(false);
                 if (resolution.HasErrors)
                 {
                     // Not a workflow reference (e.g. Math.max, JSON.parse) — leave for the evaluator. 🔧
@@ -350,17 +511,109 @@ public class PropertyBinder : IPropertyBinder
 
         try
         {
-            var value = _evaluator!.EvaluateAsync(rewritten, scope).AsTask().GetAwaiter().GetResult();
+            var value = await _evaluator!.EvaluateAsync(rewritten, scope, cancellationToken).ConfigureAwait(false);
             return ReferenceResolution.Resolved(value);
         }
         catch (Exception ex)
         {
+            cancellationToken.ThrowIfCancellationRequested(); // a cancel isn't a bad expression~
             return ReferenceResolution.Failed(new List<string>
             {
                 $"Input '{portName}': expression '{{{{{expression}}}}}' failed to evaluate: {ex.Message}",
             });
         }
     }
+
+    /// <inheritdoc/>
+    public async ValueTask<ConditionResult> EvaluateConditionAsync(
+        string expression,
+        PropertyBindingContext context,
+        object? value,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        if (_evaluator is null)
+        {
+            return ConditionResult.Error("no expression evaluator is registered");
+        }
+
+        var text = (expression ?? string.Empty).Trim();
+        if (text.StartsWith("{{", StringComparison.Ordinal) && text.EndsWith("}}", StringComparison.Ordinal))
+        {
+            text = text[2..^2].Trim(); // braces are optional~
+        }
+
+        if (text.Length == 0)
+        {
+            return ConditionResult.Error("the condition is empty");
+        }
+
+        // Same rewrite as template expressions, except `value…` stays for the evaluator: it's in scope.
+        var scope = new Dictionary<string, object?>(StringComparer.Ordinal) { ["value"] = ToScriptValue(value) };
+        var builder = new StringBuilder(text.Length + 16);
+        var cursor = 0;
+        foreach (var token in _tokenCache.GetOrAdd(text, PrepareTokenSpans))
+        {
+            builder.Append(text, cursor, token.Start - cursor);
+            var root = token.Text[..token.Text.IndexOf('.', StringComparison.Ordinal)];
+            ReferenceResolution? resolution = root == "value" ? null : await ResolveSingleReferenceAsync(token.Text, context, "condition", cancellationToken).ConfigureAwait(false);
+            if (resolution is { HasErrors: false } resolved)
+            {
+                var safeName = "__ref_" + token.Text.Replace('.', '_');
+                scope[safeName] = ToScriptValue(resolved.ResolvedValue);
+                builder.Append(safeName);
+            }
+            else
+            {
+                builder.Append(token.Text); // value…, Math.max, JSON.parse — or a typo the evaluator reports~
+            }
+
+            cursor = token.Start + token.Length;
+        }
+
+        builder.Append(text, cursor, text.Length - cursor);
+
+        object? result;
+        try
+        {
+            result = await _evaluator.EvaluateAsync(builder.ToString(), scope, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            cancellationToken.ThrowIfCancellationRequested(); // a cancel isn't a bad condition~
+            return ConditionResult.Error($"'{text}' failed to evaluate: {ex.Message}");
+        }
+
+        return result is bool b
+            ? ConditionResult.Of(b)
+            : ConditionResult.Error($"'{text}' must be true or false, but it gave {(result is null ? "null" : $"'{result}'")}");
+    }
+
+    /// <summary>
+    /// JSON and other shapes become plain dictionaries / lists / primitives, so <c>value.status</c>
+    /// works in the evaluator whatever the upstream module returned~ 🔀.
+    /// </summary>
+    private static object? ToScriptValue(object? value) => value switch
+    {
+        null => null,
+        JsonElement json => FromJson(json),
+        string or bool or int or long or double or decimal or float => value,
+        IReadOnlyDictionary<string, object?> map => map.ToDictionary(kv => kv.Key, kv => ToScriptValue(kv.Value)),
+        IDictionary<string, object?> map => map.ToDictionary(kv => kv.Key, kv => ToScriptValue(kv.Value)),
+        System.Collections.IEnumerable list and not byte[] => list.Cast<object?>().Select(ToScriptValue).ToList(),
+        _ => value,
+    };
+
+    private static object? FromJson(JsonElement json) => json.ValueKind switch
+    {
+        JsonValueKind.Object => json.EnumerateObject().ToDictionary(p => p.Name, p => FromJson(p.Value)),
+        JsonValueKind.Array => json.EnumerateArray().Select(FromJson).ToList(),
+        JsonValueKind.String => json.GetString(),
+        JsonValueKind.Number => json.TryGetInt64(out var l) ? l : json.GetDouble(),
+        JsonValueKind.True => true,
+        JsonValueKind.False => false,
+        _ => null,
+    };
 
     /// <summary>
     /// 🧮 Phase 3.1.7 — Scans an expression for dotted reference tokens (context-independent),
@@ -406,9 +659,16 @@ public class PropertyBinder : IPropertyBinder
                 k.Equals(rootName, StringComparison.OrdinalIgnoreCase));
             if (match == null)
             {
+                // §10.2: port values used to double as variables. Point at the right syntax when
+                // the name is one of this node's incoming values~
+                var hint = context.SelfInputs is { } self
+                    && self.Keys.Any(k => k.Equals(rootName, StringComparison.OrdinalIgnoreCase))
+                    ? $" '{rootName}' is a value arriving on this node's input, not a variable — use "
+                      + "{{input…}} for the 'input' port or {{nodeId.port}} for an upstream output."
+                    : string.Empty;
                 return ReferenceResolution.Failed(new List<string>
                 {
-                    $"Input '{portName}': variable '{rootName}' not found in binding context.",
+                    $"Input '{portName}': variable '{rootName}' not found in binding context.{hint}",
                 });
             }
 
@@ -442,6 +702,58 @@ public class PropertyBinder : IPropertyBinder
     }
 
     /// <summary>
+    /// 🔌 Resolves <c>{{input}}</c> / <c>{{input.path}}</c> against the executing node's own
+    /// gathered inputs (<see cref="PropertyBindingContext.SelfInputs"/>). The root value is the
+    /// node's <c>input</c> port; dot-path segments traverse below it like every other reference~.
+    /// </summary>
+    private static ReferenceResolution ResolveSelfInputReference(
+        string path,
+        PropertyBindingContext context,
+        string portName)
+    {
+        var inputs = context.SelfInputs!;
+        if (!inputs.TryGetValue(SelfInputRoot, out var current))
+        {
+            // Case-insensitive fallback. ✨
+            var match = inputs.Keys.FirstOrDefault(k =>
+                k.Equals(SelfInputRoot, StringComparison.OrdinalIgnoreCase));
+            if (match is null)
+            {
+                return ReferenceResolution.Failed(new List<string>
+                {
+                    $"Input '{portName}': '{{{{input}}}}' has no value — connect a previous " +
+                    "step to this node's 'input' port.",
+                });
+            }
+
+            current = inputs[match];
+        }
+
+        if (path.Length == 0)
+        {
+            return ReferenceResolution.Resolved(current);
+        }
+
+        var segments = path.Split('.');
+        for (int i = 0; i < segments.Length; i++)
+        {
+            if (current == null)
+            {
+                return ReferenceResolution.Failed(new List<string>
+                {
+                    $"Input '{portName}': cannot traverse into null at " +
+                    $"'input{(i == 0 ? string.Empty : "." + string.Join(".", segments.Take(i)))}' " +
+                    $"while resolving '{{{{input.{path}}}}}'.",
+                });
+            }
+
+            current = TraverseProperty(current, segments[i]);
+        }
+
+        return ReferenceResolution.Resolved(current);
+    }
+
+    /// <summary>
     /// Resolves a <c>{{NodeId.OutputName}}</c> reference from predecessor node outputs. 📤.
     /// </summary>
     private static ReferenceResolution ResolveNodeOutputReference(
@@ -458,9 +770,13 @@ public class PropertyBinder : IPropertyBinder
                 k.Equals(nodeId, StringComparison.OrdinalIgnoreCase));
             if (match == null)
             {
+                // §10.1: say *why* — not upstream of this node, or upstream but it didn't run~
+                var why = context.ExplainMissingNode?.Invoke(nodeId);
                 return ReferenceResolution.Failed(new List<string>
                 {
-                    $"Input '{portName}': node '{nodeId}' not found in binding context node outputs.",
+                    why is null
+                        ? $"Input '{portName}': node '{nodeId}' not found in binding context node outputs."
+                        : $"Input '{portName}': {why}",
                 });
             }
 

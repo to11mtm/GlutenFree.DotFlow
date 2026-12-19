@@ -47,6 +47,8 @@ public sealed class SqlitePersistenceProvider : IPersistenceProvider
         Variables = new SqliteVariableStore(_factory);
         Blobs = new SqliteBlobStore(_factory);
         Webhooks = new SqliteWebhookRegistrationRepository(_factory);
+        Locks = new SqliteDistributedLock(connectionString);
+        ExecutionOwnership = new SqliteExecutionOwnershipStore(connectionString);
     }
 
     /// <inheritdoc/>
@@ -71,6 +73,12 @@ public sealed class SqlitePersistenceProvider : IPersistenceProvider
     /// <remarks>Phase 2.3.9 — backed by <see cref="SqliteWebhookRegistrationRepository"/>~ ✨.</remarks>
     public IWebhookRegistrationRepository? Webhooks { get; }
 
+    /// <inheritdoc/>
+    public IDistributedLock? Locks { get; }
+
+    /// <inheritdoc />
+    public IExecutionOwnershipStore? ExecutionOwnership { get; }
+
     /// <summary>Gets the connection string used by this provider~ .</summary>
     public string ConnectionString { get; }
 
@@ -87,6 +95,10 @@ public sealed class SqlitePersistenceProvider : IPersistenceProvider
     /// </remarks>
     public IDbConnectionRegistry CreateDbConnectionRegistry(IConnectionStringProtector protector)
         => new SqliteDbConnectionRegistry(_factory, protector);
+
+    /// <summary>Creates the catalog of table definitions (Linq Studio) stored in this database.</summary>
+    /// <returns>The catalog. Its table is created by <see cref="InitializeAsync"/>.</returns>
+    public IWorkflowTableCatalog CreateTableCatalog() => new SqliteWorkflowTableCatalog(ConnectionString);
 
     /// <inheritdoc/>
     public async Task InitializeAsync(CancellationToken ct = default)

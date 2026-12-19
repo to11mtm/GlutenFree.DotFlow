@@ -43,6 +43,9 @@ using Workflow.Modules.Builtin.Transform;
 /// <para>
 /// Phase 2.3.6: Added webhook trigger module — <c>builtin.http.webhook</c>~ 🪝
 /// </para>
+/// <para>
+/// Added explicit graph endpoint modules — <c>builtin.start</c> and <c>builtin.end</c>~ 🚀🏁
+/// </para>
 /// </remarks>
 public static class BuiltinModules
 {
@@ -51,16 +54,22 @@ public static class BuiltinModules
     /// </summary>
     public static IReadOnlyList<IWorkflowModule> GetAll() => new IWorkflowModule[]
     {
+        // Explicit graph endpoints — make where a workflow starts and ends legible~ 🚀🏁
+        new StartModule(),
+        new EndModule(),
+
         // Core utility modules~ 🛠️
         new PassThroughModule(),
         new LogModule(),
         new DelayModule(),
         new SetVariableModule(),
         new GetVariableModule(),
+        new JsonValueModule(),
 
         // Phase 2.2.1 — Conditional branching modules~ 🔀
         new ConditionalModule(),
         new SwitchModule(),
+        new PartitionModule(),
 
         // Phase 2.2.2 — Loop control modules~ 🔁
         new ForEachModule(),
@@ -111,6 +120,7 @@ public static class BuiltinModules
         new JsonTransformModule(),
         new ValidateDataModule(),
         new StringTransformModule(),
+        new SplitModule(),
 
         // Phase 3.1.4 — General-purpose script module~ 📜
         new Script.ScriptModule(),
