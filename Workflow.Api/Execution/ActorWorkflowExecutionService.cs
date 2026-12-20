@@ -61,12 +61,29 @@ public sealed class ActorWorkflowExecutionService : IWorkflowExecutionService
         Guid definitionId,
         IReadOnlyDictionary<string, object?> inputs,
         ExecutionStartOptions options,
+        int? revision = null,
         CancellationToken ct = default)
     {
         var definition = await this.workflows.GetByIdAsync(definitionId, ct).ConfigureAwait(false);
         if (definition is null)
         {
             return new StartResult(false, Guid.Empty, new[] { $"Workflow '{definitionId}' was not found." });
+        }
+
+        if (revision is { } number)
+        {
+            if (!this.workflows.SupportsRevisions)
+            {
+                return new StartResult(false, Guid.Empty, new[] { "This server's store keeps no workflow revisions, so it can't run a particular one." });
+            }
+
+            // Checked here for a clear answer; the supervisor loads it again and starts nothing if it can't.
+            if (await this.workflows.GetRevisionAsync(definitionId, number, ct).ConfigureAwait(false) is not { } requested)
+            {
+                return new StartResult(false, Guid.Empty, new[] { $"Workflow '{definitionId}' has no revision {number}." }) { RevisionMissing = true };
+            }
+
+            definition = requested;
         }
 
         var inputMap = inputs.Aggregate(
@@ -80,7 +97,7 @@ public sealed class ActorWorkflowExecutionService : IWorkflowExecutionService
         {
             var response = await this.supervisor.ActorRef
                 .Ask<IWorkflowMessage>(
-                    new CreateWorkflowInstance(definition.Id, definition, inputMap, options),
+                    new CreateWorkflowInstance(definition.Id, definition, inputMap, options, revision),
                     Timeout.InfiniteTimeSpan, // the linked token is the timeout (Akka 1.6 defaults to 5s)~
                     cancellationToken: linkedCts.Token)
                 .ConfigureAwait(false);
@@ -154,9 +171,10 @@ public sealed class ActorWorkflowExecutionService : IWorkflowExecutionService
         IReadOnlyDictionary<string, object?> inputs,
         ExecutionStartOptions options,
         TimeSpan timeout,
+        int? revision = null,
         CancellationToken ct = default)
     {
-        var start = await this.StartAsync(definitionId, inputs, options, ct).ConfigureAwait(false);
+        var start = await this.StartAsync(definitionId, inputs, options, revision, ct).ConfigureAwait(false);
         if (!start.Success)
         {
             return (start, null, false);

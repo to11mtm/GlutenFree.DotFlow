@@ -224,10 +224,18 @@ starts the execution and enters **run mode**
 completed/failed, with a progress bar and a run log. **⏹ Cancel** stops it; **✖ Close**
 returns to editing. If the hub can't connect, the designer falls back to polling.
 
+### Revisions and conflicts
+
+The status bar shows the workflow's **revision**: each save is kept and gets the next number. If someone else saved the
+workflow after you opened it, your save is refused and nothing is overwritten. You can then **save yours as a new
+workflow**, **discard yours and reload** theirs, or cancel and keep editing.
+
 ## Execution history (S5)
 
 **🕘 History** lists past executions for the workflow. Selecting one enters a read-only
 history view: the canvas paints the final node states, and the panel shows outputs/errors.
+The canvas shows the **revision that ran**, with a note when that isn't the one you have open. Module versions,
+script libraries, stored variables and connections may have changed since.
 **↻ Re-run** starts a fresh execution. Share a failure with
 `/designer/{id}?execution={executionId}`.
 

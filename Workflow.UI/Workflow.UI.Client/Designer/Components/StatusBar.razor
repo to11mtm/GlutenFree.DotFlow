@@ -23,6 +23,11 @@
                 title="@(topo.EndNodeIds.Count == 1 ? "Click to jump to the end node" : "Multiple end points — each contributes to the result. Click to cycle through them.")"
                 @onclick="() => CycleEnd(topo)">⏹ @topo.EndNodeIds.Count end@(topo.EndNodeIds.Count == 1 ? "" : "s")</button>
     }
+    @if (Document.Revision is { } revision)
+    {
+        <span class="df-statusbar__sep">·</span>
+        <span data-testid="status-revision" title="Every save of this workflow is kept as a numbered revision">revision @revision</span>
+    }
     @if (ExtraInfo is not null)
     {
         <span class="df-statusbar__sep">·</span>

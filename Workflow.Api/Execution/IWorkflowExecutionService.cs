@@ -39,7 +39,11 @@ public record ExecutionStatusResult(
 /// <param name="Success">Whether the instance was created.</param>
 /// <param name="ExecutionId">The new execution id (when successful).</param>
 /// <param name="Errors">Failure reasons (when not successful).</param>
-public record StartResult(bool Success, Guid ExecutionId, IReadOnlyList<string> Errors);
+public record StartResult(bool Success, Guid ExecutionId, IReadOnlyList<string> Errors)
+{
+    /// <summary>Gets a value indicating whether the start was refused because the requested revision doesn't exist.</summary>
+    public bool RevisionMissing { get; init; }
+}
 
 /// <summary>
 /// 🚀 General execution service wrapping the Akka <c>WorkflowSupervisor</c> for start / status /
@@ -51,12 +55,14 @@ public interface IWorkflowExecutionService
     /// <param name="definitionId">The workflow definition id.</param>
     /// <param name="inputs">The initial inputs.</param>
     /// <param name="options">Execution start options (caller id, variable write mode).</param>
+    /// <param name="revision">The saved revision to run; <c>null</c> runs the current one.</param>
     /// <param name="ct">Cancellation token.</param>
     /// <returns>The start result.</returns>
     Task<StartResult> StartAsync(
         Guid definitionId,
         IReadOnlyDictionary<string, object?> inputs,
         ExecutionStartOptions options,
+        int? revision = null,
         CancellationToken ct = default);
 
     /// <summary>Gets the current status of an execution (live actor, else persisted history)~ 📊.</summary>
@@ -76,6 +82,7 @@ public interface IWorkflowExecutionService
     /// <param name="inputs">The initial inputs.</param>
     /// <param name="options">Execution start options.</param>
     /// <param name="timeout">The wait timeout.</param>
+    /// <param name="revision">The saved revision to run; <c>null</c> runs the current one.</param>
     /// <param name="ct">Cancellation token.</param>
     /// <returns>The start result + final status (null when it timed out before terminal) + timedOut flag.</returns>
     Task<(StartResult Start, ExecutionStatusResult? Final, bool TimedOut)> StartAndWaitAsync(
@@ -83,5 +90,6 @@ public interface IWorkflowExecutionService
         IReadOnlyDictionary<string, object?> inputs,
         ExecutionStartOptions options,
         TimeSpan timeout,
+        int? revision = null,
         CancellationToken ct = default);
 }

@@ -48,6 +48,7 @@ public sealed class PostgresExecutionHistoryRepository : IExecutionHistoryReposi
             Outputs = record.Outputs is not null ? JsonSerializer.Serialize(record.Outputs, JsonOptions) : null,
             Error = record.Error,
             TriggeredBy = record.TriggeredBy,
+            WorkflowRevision = record.WorkflowRevision,
         };
 
         await using var db = _factory.Create();
@@ -179,7 +180,8 @@ public sealed class PostgresExecutionHistoryRepository : IExecutionHistoryReposi
             Inputs: e.Inputs is not null ? JsonSerializer.Deserialize<Dictionary<string, object?>>(e.Inputs, JsonOptions) : null,
             Outputs: e.Outputs is not null ? JsonSerializer.Deserialize<Dictionary<string, object?>>(e.Outputs, JsonOptions) : null,
             Error: e.Error,
-            TriggeredBy: e.TriggeredBy);
+            TriggeredBy: e.TriggeredBy,
+            WorkflowRevision: e.WorkflowRevision);
 
     private static NodeExecutionRecord MapToNodeRecord(ExecutionNodeEntity n) =>
         new NodeExecutionRecord(

@@ -100,7 +100,7 @@ public static class WorkflowExport
             CurrentFormat,
             DateTimeOffset.UtcNow,
             engineVersion,
-            workflow);
+            workflow with { Revision = null }); // only means something on the server it came from
 
         return JsonSerializer.Serialize(envelope, Options);
     }
@@ -295,6 +295,7 @@ public static class WorkflowExport
         // missing "nodes" key produces a clear message instead of a NullReferenceException later.
         workflow = workflow with
         {
+            Revision = null, // another server's, or an old one: an import is not based on it
             Nodes = workflow.Nodes ?? new List<NodeDto>(),
             Connections = workflow.Connections ?? new List<ConnectionDto>(),
         };

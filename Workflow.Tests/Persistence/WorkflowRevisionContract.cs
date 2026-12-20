@@ -1,0 +1,151 @@
+﻿// <copyright file="WorkflowRevisionContract.cs" company="GlutenFree">
+// Copyright (c) GlutenFree. All rights reserved.
+// </copyright>
+
+namespace Workflow.Tests.Persistence;
+
+using System;
+using System.Linq;
+using System.Text.Json;
+using System.Threading.Tasks;
+using FluentAssertions;
+using LanguageExt;
+using Workflow.Core.Models;
+using Workflow.Persistence.Abstractions;
+using Workflow.Persistence.Models;
+using Xunit;
+
+/// <summary>What every store that keeps workflow revisions must do. Run against SQLite here and Postgres in the integration tests.</summary>
+public abstract class WorkflowRevisionContract
+{
+    protected abstract IPersistenceProvider Provider { get; }
+
+    private IWorkflowRepository Workflows => this.Provider.Workflows;
+
+    /// <summary>Runs SQL on the store, to set up what the repository can't.</summary>
+    protected abstract Task ExecuteSqlAsync(string sql);
+
+    private static WorkflowDefinition Make(string name) => new(
+        Guid.Empty,
+        name,
+        null,
+        new Version(1, 0, 0),
+        Arr.create(new NodeDefinition("n1", "builtin.passthrough", "N1", HashMap<string, JsonElement>.Empty)),
+        Arr<ConnectionDefinition>.Empty,
+        HashMap<string, VariableDefinition>.Empty);
+
+    [Fact]
+    public async Task Every_save_is_kept()
+    {
+        this.Workflows.SupportsRevisions.Should().BeTrue();
+        var id = await this.Workflows.CreateAsync(Make("one") with { Revision = 99 }, "ann");
+        (await this.Workflows.GetByIdAsync(id))!.Revision.Should().Be(1, "the store assigns revisions, not the client");
+
+        var second = await this.Workflows.UpdateAsync(id, Make("two") with { Revision = 1 }, "bob");
+        var third = await this.Workflows.UpdateAsync(id, Make("three"), null);
+
+        (second.Revision, second.Name, third.Revision).Should().Be((2, "two", 3));
+        var current = await this.Workflows.GetByIdAsync(id);
+        (current!.Name, current.Revision).Should().Be(("three", 3));
+        var names = new[] { "one", "two", "three" };
+        for (var n = 1; n <= 3; n++)
+        {
+            var kept = await this.Workflows.GetRevisionAsync(id, n);
+            (kept!.Id, kept.Name, kept.Revision, kept.Nodes.Count).Should().Be((id, names[n - 1], n, 1));
+        }
+
+        (await this.Workflows.GetRevisionAsync(id, 4)).Should().BeNull();
+        (await this.Workflows.GetRevisionAsync(Guid.NewGuid(), 1)).Should().BeNull();
+
+        var list = await this.Workflows.ListRevisionsAsync(id, new Pagination(1, 2));
+        list.TotalCount.Should().Be(3);
+        list.Items.Select(r => (r.Revision, r.SavedBy, r.VersionLabel)).Should().Equal((3, null, "1.0.0"), (2, "bob", "1.0.0"));
+        list.Items[0].SavedAt.Should().BeCloseTo(DateTimeOffset.UtcNow, TimeSpan.FromMinutes(1));
+    }
+
+    [Fact]
+    public async Task Of_parallel_saves_from_one_revision_one_goes_through()
+    {
+        var id = await this.Workflows.CreateAsync(Make("base"));
+
+        var results = await Task.WhenAll(Enumerable.Range(0, 8).Select(i => Task.Run(async () =>
+        {
+            try
+            {
+                return (await this.Workflows.UpdateAsync(id, Make($"writer-{i}") with { Revision = 1 }, $"{i}")).Name;
+            }
+            catch (WorkflowRevisionConflictException ex)
+            {
+                (ex.Expected, ex.Current).Should().Be((1, 2));
+                return null;
+            }
+        })));
+
+        var winner = results.Single(r => r is not null);
+        (await this.Workflows.GetByIdAsync(id))!.Name.Should().Be(winner);
+        (await this.Workflows.GetRevisionAsync(id, 2))!.Name.Should().Be(winner);
+        (await this.Workflows.ListRevisionsAsync(id, new Pagination(1, 20))).TotalCount.Should().Be(2);
+    }
+
+    [Fact]
+    public async Task Parallel_saves_without_a_revision_all_go_through_and_none_is_lost()
+    {
+        var id = await this.Workflows.CreateAsync(Make("base"));
+
+        var saved = await Task.WhenAll(Enumerable.Range(0, 8)
+            .Select(i => Task.Run(() => this.Workflows.UpdateAsync(id, Make($"writer-{i}"), null))));
+
+        saved.Select(s => s.Revision!.Value).Should().BeEquivalentTo(Enumerable.Range(2, 8));
+        foreach (var save in saved)
+        {
+            (await this.Workflows.GetRevisionAsync(id, save.Revision!.Value))!.Name.Should().Be(save.Name);
+        }
+    }
+
+    [Fact]
+    public async Task If_the_revision_cannot_be_stored_the_workflow_stays_unchanged()
+    {
+        var id = await this.Workflows.CreateAsync(Make("before"));
+        await this.ExecuteSqlAsync($"""
+            INSERT INTO workflow_revisions (workflow_id, revision, definition, version_label, saved_at)
+            SELECT workflow_id, 2, definition, version_label, saved_at FROM workflow_revisions WHERE CAST(workflow_id AS TEXT) = '{id}'
+            """);
+
+        var save = () => this.Workflows.UpdateAsync(id, Make("after"), null);
+        await save.Should().ThrowAsync<Exception>();
+
+        var current = await this.Workflows.GetByIdAsync(id);
+        (current!.Name, current.Revision).Should().Be(("before", 1));
+    }
+
+    [Fact]
+    public async Task Delete_keeps_the_revisions_and_purge_removes_them()
+    {
+        var id = await this.Workflows.CreateAsync(Make("one"));
+        var other = await this.Workflows.CreateAsync(Make("other"));
+        await this.Workflows.UpdateAsync(id, Make("two"));
+
+        await this.Workflows.DeleteAsync(id);
+        (await this.Workflows.GetRevisionAsync(id, 1))!.Name.Should().Be("one");
+        var save = () => this.Workflows.UpdateAsync(id, Make("three"), null);
+        await save.Should().ThrowAsync<InvalidOperationException>();
+
+        await this.Workflows.PurgeAsync(id);
+        (await this.Workflows.GetRevisionAsync(id, 1)).Should().BeNull();
+        (await this.Workflows.ListRevisionsAsync(id, new Pagination(1, 20))).TotalCount.Should().Be(0);
+        (await this.Workflows.GetRevisionAsync(other, 1)).Should().NotBeNull();
+    }
+
+    [Fact]
+    public async Task A_run_record_keeps_its_revision()
+    {
+        var id = await this.Workflows.CreateAsync(Make("one"));
+        var history = this.Provider.ExecutionHistory;
+        var now = DateTimeOffset.UtcNow;
+        var known = await history.CreateExecutionAsync(new ExecutionRecord(Guid.NewGuid(), id, ExecutionState.Running, now, WorkflowRevision: 7));
+        var unknown = await history.CreateExecutionAsync(new ExecutionRecord(Guid.NewGuid(), id, ExecutionState.Running, now));
+
+        (await history.GetExecutionAsync(known))!.WorkflowRevision.Should().Be(7);
+        (await history.GetExecutionAsync(unknown))!.WorkflowRevision.Should().BeNull();
+    }
+}

@@ -194,6 +194,18 @@ public sealed class NatsProviderTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Workflow_Revisions_AreRefused_NotIgnored()
+    {
+        var id = await _provider.Workflows.CreateAsync(MakeWorkflow("NoRevisions") with { Revision = 5 });
+
+        _provider.Workflows.SupportsRevisions.Should().BeFalse();
+        (await _provider.Workflows.GetByIdAsync(id))!.Revision.Should().BeNull();
+        var save = () => _provider.Workflows.UpdateAsync(id, MakeWorkflow("Changed") with { Revision = 1 });
+        await save.Should().ThrowAsync<NotSupportedException>();
+        (await _provider.Workflows.GetByIdAsync(id))!.Name.Should().Be("NoRevisions");
+    }
+
+    [Fact]
     public async Task Workflow_Delete_ShouldSoftDelete()
     {
         var id = await _provider.Workflows.CreateAsync(MakeWorkflow("ToDelete"));

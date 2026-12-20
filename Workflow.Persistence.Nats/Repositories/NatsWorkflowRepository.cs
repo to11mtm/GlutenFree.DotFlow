@@ -17,6 +17,7 @@ using Workflow.Persistence.Nats.Internal;
 /// CopilotNote: All workflow documents are stored in the <c>WF_WORKFLOWS</c> bucket.
 /// Key = workflow UUID (as string). Value = JSON-serialised <see cref="NatsWorkflowDocument"/>.
 /// <list type="bullet">
+///   <item>No workflow revisions: a save and its revision would have to be written atomically across keys.</item>
 ///   <item>Soft delete → update <c>IsActive = false</c> in the document.</item>
 ///   <item>Hard delete (Purge) → NATS KV <c>PurgeAsync</c> removes all revisions.</item>
 ///   <item><c>GetAllAsync</c> / <c>SearchAsync</c> are in-memory scans (NATS KV has no server-side filter).</item>
@@ -39,13 +40,13 @@ public sealed class NatsWorkflowRepository : IWorkflowRepository
     }
 
     /// <inheritdoc/>
-    public async Task<Guid> CreateAsync(WorkflowDefinition definition, CancellationToken ct = default)
+    public async Task<Guid> CreateAsync(WorkflowDefinition definition, string? savedBy, CancellationToken ct = default)
     {
         var id = definition.Id == Guid.Empty ? Guid.NewGuid() : definition.Id;
         var now = DateTimeOffset.UtcNow.ToString("O");
 
         var doc = new NatsWorkflowDocument(
-            Definition: definition with { Id = id },
+            Definition: definition with { Id = id, Revision = null },
             IsActive: true,
             CreatedAt: now,
             UpdatedAt: now);
@@ -57,8 +58,13 @@ public sealed class NatsWorkflowRepository : IWorkflowRepository
     }
 
     /// <inheritdoc/>
-    public async Task UpdateAsync(Guid id, WorkflowDefinition definition, CancellationToken ct = default)
+    public async Task<WorkflowDefinition> UpdateAsync(Guid id, WorkflowDefinition definition, string? savedBy, CancellationToken ct = default)
     {
+        if (definition.Revision is not null)
+        {
+            throw new NotSupportedException("The NATS store keeps no workflow revisions, so it can't check which one a change is based on.");
+        }
+
         var existing = await GetDocumentAsync(id.ToString(), ct).ConfigureAwait(false);
 
         if (existing is null || !existing.IsActive)
@@ -74,6 +80,7 @@ public sealed class NatsWorkflowRepository : IWorkflowRepository
 
         await _store.PutAsync(id.ToString(), NatsJsonHelper.Serialize(updated), cancellationToken: ct)
             .ConfigureAwait(false);
+        return EnrichDefinition(updated);
     }
 
     /// <inheritdoc/>
