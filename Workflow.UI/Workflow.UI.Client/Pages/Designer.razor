@@ -66,6 +66,11 @@
     </div>
 }
 
+@if (runState is not null && runRevisionNote is not null)
+{
+    <div class="df-import-banner" data-testid="run-revision-note">@runRevisionNote</div>
+}
+
 @if (loading)
 {
     <div class="df-empty">Loading workflow…</div>
@@ -112,14 +117,14 @@ else if (document is not null)
             else
             {
                 <div class="df-designer__canvas">
-                    <CanvasView @ref="canvas" Document="document" ModuleIcon="IconFor" NodeStateClass="runState.CssClassFor" NodeRunBadge="runState.ItemBadgeFor" />
+                    <CanvasView @ref="canvas" Document="RunDocument!" ModuleIcon="IconFor" NodeStateClass="runState.CssClassFor" NodeRunBadge="runState.ItemBadgeFor" />
                 </div>
                 <div class="df-designer__props">
-                    <RunOverlay Document="document" Run="runState" Reconnecting="reconnecting" OnCancel="CancelRun" OnClose="CloseRun" OnRerun="Rerun" OnJumpTo="JumpTo" />
+                    <RunOverlay Document="RunDocument!" Run="runState" Reconnecting="reconnecting" OnCancel="CancelRun" OnClose="CloseRun" OnRerun="Rerun" OnJumpTo="JumpTo" />
                 </div>
             }
         </div>
-        <StatusBar Document="document" Issues="issues" OnJumpTo="JumpTo" ExtraInfo="@(runState is null ? statusInfo : "run mode (read-only)")" />
+        <StatusBar Document="RunDocument!" Issues="issues" OnJumpTo="JumpTo" ExtraInfo="@(runState is null ? statusInfo : "run mode (read-only)")" />
     </div>
 
     @if (showRunDialog)
@@ -165,6 +170,21 @@ else if (document is not null)
                 <div class="df-row">
                     <button class="df-btn df-btn--danger" data-testid="secret-impact-save" @onclick="ConfirmSecretImpact">Save and make them secret</button>
                     <button class="df-btn" data-testid="secret-impact-cancel" @onclick="() => secretImpact = null">Cancel</button>
+                </div>
+            </div>
+        </div>
+    }
+
+    @if (saveConflict is not null)
+    {
+        <div class="df-modal-backdrop">
+            <div class="df-modal" data-testid="save-conflict-dialog">
+                <div class="df-label">Not saved</div>
+                <p>@saveConflict</p>
+                <div class="df-row">
+                    <button class="df-btn df-btn--primary" data-testid="save-conflict-copy" @onclick="SaveAsNew">Save mine as a new workflow</button>
+                    <button class="df-btn df-btn--danger" data-testid="save-conflict-reload" @onclick="ReloadAfterConflict">Discard mine and reload</button>
+                    <button class="df-btn" data-testid="save-conflict-cancel" @onclick="() => saveConflict = null">Cancel</button>
                 </div>
             </div>
         </div>
@@ -229,6 +249,8 @@ else if (document is not null)
 
     private bool showSaveDialog;
     private List<SaveIssue> saveIssues = new();
+    private string? saveConflict;
+    private bool saving;
 
     // 🔒 Plan 08 — stored "follow" variables this save would turn secret, awaiting confirmation~
     private List<Workflow.UI.Client.Api.Dtos.SecretImpactDto>? secretImpact;
@@ -236,6 +258,12 @@ else if (document is not null)
 
     // Run mode.
     private RunState? runState;
+
+    // Set while looking at a past run of another revision than the open one.
+    private DesignerDocument? inspectedDocument;
+    private string? runRevisionNote;
+
+    private DesignerDocument? RunDocument => this.runState is null ? this.document : this.inspectedDocument ?? this.document;
     private bool showRunDialog;
     private string runInputs = "{}";
     private bool reconnecting;
@@ -319,6 +347,7 @@ else if (document is not null)
 
             this.commands = new CommandStack(this.document);
             this.commands.Changed += this.OnDocumentChanged;
+            this.selection.Changed -= this.OnSelectionChanged; // loading again must not subscribe twice
             this.selection.Changed += this.OnSelectionChanged;
             this.Revalidate();
             await this.LoadGlobalVariables();
@@ -739,7 +768,8 @@ else if (document is not null)
         {
             var status = await Executions.GetStatusAsync(executionId);
             var run = new RunState { ExecutionId = executionId };
-            run.SetTotalNodes(this.document?.Nodes.Count ?? 0);
+            await this.LoadInspectedRevision(executionId);
+            run.SetTotalNodes((this.inspectedDocument ?? this.document)?.Nodes.Count ?? 0);
             if (status is not null)
             {
                 run.SeedFromSnapshot(status.State, status.Progress, status.NodeStates, status.Error);
@@ -751,6 +781,44 @@ else if (document is not null)
         catch (Workflow.UI.Client.Api.ApiException ex)
         {
             Toasts.Error(ex.Error.Summarize());
+        }
+    }
+
+    // Shows the definition the run used. When that can't be had, the current one is shown and the note says so.
+    private async Task LoadInspectedRevision(System.Guid executionId)
+    {
+        this.inspectedDocument = null;
+        this.runRevisionNote = null;
+        int? ran = null;
+        try
+        {
+            ran = (await Executions.GetDetailAsync(executionId))?.WorkflowRevision;
+            if (ran is null)
+            {
+                this.runRevisionNote = "It isn't recorded which revision this run used. The workflow shown is the one open now.";
+                return;
+            }
+
+            if (ran == this.document?.Revision)
+            {
+                return;
+            }
+
+            var dto = await Workflows.GetRevisionAsync(this.document!.Id, ran.Value);
+            foreach (var node in dto.Nodes)
+            {
+                await this.EnsureSchema(node.ModuleId);
+            }
+
+            this.inspectedDocument = DesignerDocument.FromDto(dto, mid => this.schemaCache.TryGetValue(mid, out var s) ? s : null);
+            this.runRevisionNote = $"This run used revision {ran}, shown here; the open one is {this.document.Revision?.ToString() ?? "unknown"}. "
+                + "Module versions, script libraries, stored variables and database connections may have changed since.";
+        }
+        catch (Workflow.UI.Client.Api.ApiException)
+        {
+            this.runRevisionNote = ran is null
+                ? "Which revision this run used could not be loaded. The workflow shown is the one open now."
+                : $"This run used revision {ran}, which could not be loaded. The workflow shown is the one open now.";
         }
     }
 
@@ -867,6 +935,8 @@ else if (document is not null)
         try
         {
             var started = await Executions.ExecuteAsync(this.document.Id, request.Inputs, request.VariableWriteMode);
+            this.inspectedDocument = null;
+            this.runRevisionNote = null;
             this.runState = new RunState { ExecutionId = started.ExecutionId };
             this.runState.SetTotalNodes(this.document.Nodes.Count);
             this.runState.Changed += this.OnRunChanged;
@@ -973,6 +1043,8 @@ else if (document is not null)
         {
             this.runState.Changed -= this.OnRunChanged;
             this.runState = null;
+            this.inspectedDocument = null;
+            this.runRevisionNote = null;
         }
 
         try
@@ -1046,6 +1118,68 @@ else if (document is not null)
 
     private async Task Save()
     {
+        // One at a time: a second save sent before the first returns would be based on the same revision, and refused.
+        if (this.saving)
+        {
+            return;
+        }
+
+        this.saving = true;
+        try
+        {
+            await this.SaveCore();
+        }
+        finally
+        {
+            this.saving = false;
+        }
+    }
+
+    private async Task SaveAsNew()
+    {
+        if (this.document is null || this.commands is null || this.saving)
+        {
+            return;
+        }
+
+        this.saving = true;
+        this.saveConflict = null;
+        try
+        {
+            var created = await Workflows.CreateAsync(
+                this.document.ToDto() with { Id = System.Guid.Empty, Revision = null, Name = $"{this.document.Name} (copy)" });
+            this.commands.MarkSaved();
+            this.importedUnsaved = false;
+            Toasts.Success("Saved as a new workflow");
+            Nav.NavigateTo($"/designer/{created.Id}");
+        }
+        catch (Workflow.UI.Client.Api.ApiException ex)
+        {
+            this.saveIssues = new List<SaveIssue> { new("error", ex.Error.Summarize(), null) };
+            this.showSaveDialog = true;
+        }
+        finally
+        {
+            this.saving = false;
+        }
+    }
+
+    private async Task ReloadAfterConflict()
+    {
+        this.saveConflict = null;
+        this.importedUnsaved = false;
+        this.selection.Clear();
+        if (this.document is { } open && !string.Equals(this.Id, open.Id.ToString(), System.StringComparison.OrdinalIgnoreCase))
+        {
+            Nav.NavigateTo($"/designer/{open.Id}"); // opened from an import: its own address can't be loaded again
+            return;
+        }
+
+        await this.Load();
+    }
+
+    private async Task SaveCore()
+    {
         if (this.document is null || this.commands is null)
         {
             return;
@@ -1114,11 +1248,16 @@ else if (document is not null)
             }
             else
             {
-                await Workflows.UpdateAsync(this.document.ToDto());
+                var saved = await Workflows.UpdateAsync(this.document.ToDto());
+                this.document.Revision = saved.Revision;
                 this.commands.MarkSaved();
                 this.importedUnsaved = false;
                 Toasts.Success("Workflow saved");
             }
+        }
+        catch (Workflow.UI.Client.Api.ApiException ex) when (ex.Error.StatusCode == 409)
+        {
+            this.saveConflict = ex.Error.Detail ?? ex.Error.Summarize();
         }
         catch (Workflow.UI.Client.Api.ApiException ex)
         {

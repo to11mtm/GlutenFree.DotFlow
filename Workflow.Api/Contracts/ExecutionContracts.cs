@@ -55,13 +55,15 @@ public record ExecutionStatusDto(
 /// <param name="StartedAt">Started timestamp.</param>
 /// <param name="CompletedAt">Completed timestamp.</param>
 /// <param name="TriggeredBy">Caller id / trigger source.</param>
+/// <param name="WorkflowRevision">The workflow revision that ran (null: unknown).</param>
 public record ExecutionDto(
     Guid ExecutionId,
     Guid WorkflowId,
     string State,
     DateTimeOffset StartedAt,
     DateTimeOffset? CompletedAt,
-    string? TriggeredBy);
+    string? TriggeredBy,
+    int? WorkflowRevision = null);
 
 /// <summary>
 /// 📊 Phase 3.5.0 — A persisted execution record projection (for the monitor's historical detail).
@@ -78,6 +80,7 @@ public record ExecutionDto(
 /// <param name="Outputs">The execution outputs (if complete).</param>
 /// <param name="Error">The error (if failed).</param>
 /// <param name="TriggeredBy">Caller id / trigger source.</param>
+/// <param name="WorkflowRevision">The workflow revision that ran (null: unknown).</param>
 public record ExecutionDetailDto(
     Guid ExecutionId,
     Guid WorkflowId,
@@ -88,7 +91,8 @@ public record ExecutionDetailDto(
     IReadOnlyDictionary<string, object?>? Inputs,
     IReadOnlyDictionary<string, object?>? Outputs,
     string? Error,
-    string? TriggeredBy)
+    string? TriggeredBy,
+    int? WorkflowRevision = null)
 {
     /// <summary>Projects an <see cref="Workflow.Persistence.Models.ExecutionRecord"/> into the DTO~ 📊.</summary>
     /// <param name="r">The execution record.</param>
@@ -104,7 +108,8 @@ public record ExecutionDetailDto(
             r.Inputs,
             r.Outputs,
             r.Error,
-            r.TriggeredBy);
+            r.TriggeredBy,
+            r.WorkflowRevision);
 }
 
 /// <summary>

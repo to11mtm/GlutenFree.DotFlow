@@ -201,6 +201,15 @@ public sealed class WorkflowMessagePackSerializerTests : IDisposable
     }
 
     [Fact]
+    public void CreateWorkflowInstance_CarriesTheRequestedRevisionAndTheDefinitionsOwn()
+    {
+        var result = this.RoundTrip(new CreateWorkflowInstance(
+            Guid.NewGuid(), SimpleDefinition() with { Revision = 4 }, HashMap<string, object?>(), Revision: 3));
+
+        (result.Revision, result.Definition.Revision).Should().Be((3, 4));
+    }
+
+    [Fact]
     public void CreateWorkflowInstance_CarriesTheStartOptions()
     {
         var options = new ExecutionStartOptions("caller", VariableWriteMode.Dual);

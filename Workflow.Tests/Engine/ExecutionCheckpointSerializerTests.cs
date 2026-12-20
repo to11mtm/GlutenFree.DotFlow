@@ -530,6 +530,14 @@ public sealed class ExecutionCheckpointSerializerTests
     }
 
     [Fact]
+    public void Checkpoint_KeepsTheWorkflowRevision_SoAResumedRunStillNamesIt()
+    {
+        var original = GoldenCheckpoint();
+
+        RoundTrip(original with { Definition = original.Definition with { Revision = 5 } }).Definition.Revision.Should().Be(5);
+    }
+
+    [Fact]
     public void GoldenPayload_StillDeserializesAndReserializesToTheSameBytes()
     {
         var bytes = Convert.FromBase64String(GoldenBase64);
