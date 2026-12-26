@@ -234,11 +234,11 @@ internal sealed class StubWorkflowRepository : IWorkflowRepository
     public Task<WorkflowDefinition?> GetByIdAsync(Guid id, bool includeDeleted, CancellationToken ct = default)
         => GetByIdAsync(id, ct);
 
-    public Task<Guid> CreateAsync(WorkflowDefinition definition, string? savedBy, CancellationToken ct = default) => throw new NotImplementedException();
-    public Task<WorkflowDefinition> UpdateAsync(Guid id, WorkflowDefinition definition, string? savedBy, CancellationToken ct = default) => throw new NotImplementedException();
-    public Task<bool> DeleteAsync(Guid id, CancellationToken ct = default) => throw new NotImplementedException();
-    public Task<bool> PurgeAsync(Guid id, CancellationToken ct = default) => throw new NotImplementedException();
-    public Task<bool> RestoreAsync(Guid id, CancellationToken ct = default) => throw new NotImplementedException();
+    public Task<Guid> CreateAsync(WorkflowDefinition definition, Workflow.Persistence.Models.ChangeContext? change, CancellationToken ct = default) => throw new NotImplementedException();
+    public Task<WorkflowDefinition> UpdateAsync(Guid id, WorkflowDefinition definition, Workflow.Persistence.Models.ChangeContext? change, CancellationToken ct = default) => throw new NotImplementedException();
+    public Task<bool> DeleteAsync(Guid id, Workflow.Persistence.Models.ChangeContext? change, CancellationToken ct = default) => throw new NotImplementedException();
+    public Task<bool> PurgeAsync(Guid id, Workflow.Persistence.Models.ChangeContext? change, CancellationToken ct = default) => throw new NotImplementedException();
+    public Task<bool> RestoreAsync(Guid id, Workflow.Persistence.Models.ChangeContext? change, CancellationToken ct = default) => throw new NotImplementedException();
     public Task<Workflow.Persistence.Models.PagedResult<WorkflowDefinition>> GetAllAsync(Workflow.Persistence.Models.WorkflowFilter filter, Workflow.Persistence.Models.Pagination pagination, CancellationToken ct = default) => throw new NotImplementedException();
     public Task<System.Collections.Generic.IReadOnlyList<WorkflowDefinition>> SearchAsync(string query, CancellationToken ct = default) => throw new NotImplementedException();
     public Task<bool> ExistsAsync(Guid id, CancellationToken ct = default) => throw new NotImplementedException();

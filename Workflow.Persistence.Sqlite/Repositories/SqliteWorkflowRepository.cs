@@ -41,7 +41,7 @@ public sealed class SqliteWorkflowRepository : IWorkflowRepository
     public bool SupportsRevisions => true;
 
     /// <inheritdoc/>
-    public async Task<Guid> CreateAsync(WorkflowDefinition definition, string? savedBy, CancellationToken ct = default)
+    public async Task<Guid> CreateAsync(WorkflowDefinition definition, ChangeContext? change, CancellationToken ct = default)
     {
         var id = definition.Id == Guid.Empty ? Guid.NewGuid() : definition.Id;
         var now = DateTimeOffset.UtcNow.ToString("O");
@@ -66,13 +66,14 @@ public sealed class SqliteWorkflowRepository : IWorkflowRepository
         await using var db = _factory.Create();
         await using var tx = await db.BeginTransactionAsync(ct).ConfigureAwait(false);
         await db.InsertAsync(entity, token: ct).ConfigureAwait(false);
-        await db.InsertAsync(RevisionOf(entity, savedBy), token: ct).ConfigureAwait(false);
+        await db.InsertAsync(RevisionOf(entity, change?.Actor), token: ct).ConfigureAwait(false);
+        await db.InsertAsync(AuditEntity.From(change, AuditActions.WorkflowCreate, entity), token: ct).ConfigureAwait(false);
         await tx.CommitAsync(ct).ConfigureAwait(false);
         return id;
     }
 
     /// <inheritdoc/>
-    public async Task<WorkflowDefinition> UpdateAsync(Guid id, WorkflowDefinition definition, string? savedBy, CancellationToken ct = default)
+    public async Task<WorkflowDefinition> UpdateAsync(Guid id, WorkflowDefinition definition, ChangeContext? change, CancellationToken ct = default)
     {
         var key = id.ToString();
         var now = DateTimeOffset.UtcNow.ToString("O");
@@ -112,7 +113,8 @@ public sealed class SqliteWorkflowRepository : IWorkflowRepository
             throw new WorkflowRevisionConflictException(id, definition.Revision ?? 0, entity.Revision);
         }
 
-        await db.InsertAsync(RevisionOf(entity, savedBy), token: ct).ConfigureAwait(false);
+        await db.InsertAsync(RevisionOf(entity, change?.Actor), token: ct).ConfigureAwait(false);
+        await db.InsertAsync(AuditEntity.From(change, AuditActions.WorkflowSave, entity), token: ct).ConfigureAwait(false);
         await tx.CommitAsync(ct).ConfigureAwait(false);
         return DeserializeDefinition(entity);
     }
@@ -168,24 +170,17 @@ public sealed class SqliteWorkflowRepository : IWorkflowRepository
     }
 
     /// <inheritdoc/>
-    public async Task<bool> DeleteAsync(Guid id, CancellationToken ct = default)
-    {
-        await using var db = _factory.Create();
-        var affected = await db.Workflows
-            .Where(w => w.Id == id.ToString() && w.IsActive == 1)
-            .Set(w => w.IsActive, 0)
-            .Set(w => w.UpdatedAt, DateTimeOffset.UtcNow.ToString("O"))
-            .UpdateAsync(token: ct)
-            .ConfigureAwait(false);
-        return affected > 0;
-    }
+    public Task<bool> DeleteAsync(Guid id, ChangeContext? change, CancellationToken ct = default)
+        => SetActiveAsync(id, active: false, change, AuditActions.WorkflowDelete, ct);
 
     /// <inheritdoc/>
-    public async Task<bool> PurgeAsync(Guid id, CancellationToken ct = default)
+    public async Task<bool> PurgeAsync(Guid id, ChangeContext? change, CancellationToken ct = default)
     {
         await using var db = _factory.Create();
         await using var tx = await db.BeginTransactionAsync(ct).ConfigureAwait(false);
         var idStr = id.ToString();
+
+        var purged = await db.Workflows.FirstOrDefaultAsync(w => w.Id == idStr, token: ct).ConfigureAwait(false);
 
         // Delete related records first (no FK cascade by default in SQLite)
         var executionIds = await db.Executions
@@ -214,22 +209,18 @@ public sealed class SqliteWorkflowRepository : IWorkflowRepository
 
         // After the workflow row: a save that was in flight has finished by now, and a later one finds no workflow.
         await db.WorkflowRevisions.Where(r => r.WorkflowId == idStr).DeleteAsync(token: ct).ConfigureAwait(false);
+        if (purged is not null && affected > 0)
+        {
+            await db.InsertAsync(AuditEntity.From(change, AuditActions.WorkflowPurge, purged), token: ct).ConfigureAwait(false);
+        }
+
         await tx.CommitAsync(ct).ConfigureAwait(false);
         return affected > 0;
     }
 
     /// <inheritdoc/>
-    public async Task<bool> RestoreAsync(Guid id, CancellationToken ct = default)
-    {
-        await using var db = _factory.Create();
-        var affected = await db.Workflows
-            .Where(w => w.Id == id.ToString() && w.IsActive == 0)
-            .Set(w => w.IsActive, 1)
-            .Set(w => w.UpdatedAt, DateTimeOffset.UtcNow.ToString("O"))
-            .UpdateAsync(token: ct)
-            .ConfigureAwait(false);
-        return affected > 0;
-    }
+    public Task<bool> RestoreAsync(Guid id, ChangeContext? change, CancellationToken ct = default)
+        => SetActiveAsync(id, active: true, change, AuditActions.WorkflowRestore, ct);
 
     /// <inheritdoc/>
     public async Task<WorkflowDefinition?> GetByIdAsync(Guid id, CancellationToken ct = default)
@@ -331,6 +322,29 @@ public sealed class SqliteWorkflowRepository : IWorkflowRepository
     }
 
     // ── Helpers ──────────────────────────────────────────────────────────────
+
+    private async Task<bool> SetActiveAsync(Guid id, bool active, ChangeContext? change, string action, CancellationToken ct)
+    {
+        var key = id.ToString();
+        var (from, to) = active ? (0, 1) : (1, 0);
+        await using var db = _factory.Create();
+        await using var tx = await db.BeginTransactionAsync(ct).ConfigureAwait(false);
+        var affected = await db.Workflows
+            .Where(w => w.Id == key && w.IsActive == from)
+            .Set(w => w.IsActive, to)
+            .Set(w => w.UpdatedAt, DateTimeOffset.UtcNow.ToString("O"))
+            .UpdateAsync(token: ct)
+            .ConfigureAwait(false);
+        if (affected == 0)
+        {
+            return false;
+        }
+
+        var entity = await db.Workflows.FirstAsync(w => w.Id == key, token: ct).ConfigureAwait(false);
+        await db.InsertAsync(AuditEntity.From(change, action, entity), token: ct).ConfigureAwait(false);
+        await tx.CommitAsync(ct).ConfigureAwait(false);
+        return true;
+    }
 
     private static string SerializeDefinition(WorkflowDefinition definition)
         => JsonSerializer.Serialize(definition with { Revision = null }, JsonOptions); // the column says which revision it is

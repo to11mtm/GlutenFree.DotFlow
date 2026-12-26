@@ -86,6 +86,10 @@ public sealed class CompositePersistenceProvider : IPersistenceProvider
         _uniqueProviders.Select(p => p.Locks).FirstOrDefault(l => l is not null);
 
     /// <inheritdoc />
+    /// <remarks>Routed with workflows, whose changes are written in the same transaction.</remarks>
+    public IAuditLog? Audit => _workflowsProvider.Audit;
+
+    /// <inheritdoc />
     /// <remarks>Routed with execution history: ownership rows describe unfinished executions.</remarks>
     public IExecutionOwnershipStore? ExecutionOwnership => _executionHistoryProvider.ExecutionOwnership;
 

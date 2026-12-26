@@ -205,6 +205,18 @@ public sealed class AbstractionTests
     #region CompositePersistenceProvider Tests 🔀
 
     [Fact]
+    public void Composite_Audit_IsTheWorkflowStores()
+    {
+        var log = Mock.Of<IAuditLog>();
+        var workflows = new Mock<IPersistenceProvider>();
+        workflows.Setup(p => p.Audit).Returns(log);
+        var other = new Mock<IPersistenceProvider>();
+        other.Setup(p => p.Audit).Returns(Mock.Of<IAuditLog>());
+
+        new CompositePersistenceProvider(workflows.Object, other.Object, other.Object).Audit.Should().BeSameAs(log);
+    }
+
+    [Fact]
     public void Composite_ShouldRouteWorkflowsToConfiguredProvider()
     {
         var workflowRepo = new Mock<IWorkflowRepository>().Object;

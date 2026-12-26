@@ -74,7 +74,7 @@ public sealed class SqliteWorkflowRevisionTests : WorkflowRevisionContract, IAsy
             var current = await workflows.GetByIdAsync(id);
             current!.Revision.Should().Be(1);
             (await upgraded.ExecutionHistory.GetExecutionAsync(id))!.WorkflowRevision.Should().BeNull();
-            (await workflows.UpdateAsync(id, current with { Name = "new" }, "ann")).Revision.Should().Be(2);
+            (await workflows.UpdateAsync(id, current with { Name = "new" }, new ChangeContext("ann", true))).Revision.Should().Be(2);
             (await workflows.GetRevisionAsync(id, 1))!.Name.Should().Be("old");
             var first = (await workflows.ListRevisionsAsync(id, new Pagination(1, 20))).Items[^1];
             (first.VersionLabel, first.SavedBy, first.SavedAt.Month).Should().Be(("2.1", null, 2));

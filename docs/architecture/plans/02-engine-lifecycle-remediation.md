@@ -135,7 +135,7 @@ handling.
 
 ### Recommendation
 **C1.** This was already flagged as the natural next extraction after `DispatchCore`
-(see the observations in [00 — overview §6](../00-overview.md#6-observations)). It fixes retry,
+(see the observations in [00 — overview §8](../00-overview.md#8-observations)). It fixes retry,
 continue, *and* nested error boundaries in bodies in one move, and removes duplication rather than
 adding more.
 

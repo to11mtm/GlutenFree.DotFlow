@@ -305,6 +305,11 @@ if (persistenceProvider is not null)
             : new Workflow.Api.Modules.NoOpModuleStatePersistence();
     });
 
+    if (persistenceProvider.Audit is not null)
+    {
+        builder.Services.AddSingleton(persistenceProvider.Audit);
+    }
+
     if (persistenceProvider.Blobs is not null)
     {
         builder.Services.AddSingleton<IBlobStore>(sp => sp.GetRequiredService<IPersistenceProvider>().Blobs!);
@@ -460,6 +465,9 @@ app.MapTransformScriptEndpoints();
 
 // 📋 Phase 2.7.1 — Workflow definition CRUD endpoints (/api/v1/workflows)~
 app.MapWorkflowEndpoints();
+
+// Plan 13, G2 — who changed what (/api/v1/audit)
+app.MapAuditEndpoints();
 
 // ⚡ Phase 2.7.2 — Execution endpoints (start/by-name/sync/status/cancel/list)~
 app.MapExecutionEndpoints();

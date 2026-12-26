@@ -36,7 +36,7 @@ possibly the designer's `{{…}}` picker) promise transitive reach.
 
 ### Options
 - **A1 (recommended): make the behaviour the spec.** Keep direct-predecessor-only resolution — it is
-  what [the architecture's "explicit over implicit" principle](../00-overview.md#6-observations)
+  what [the architecture's "explicit over implicit" principle](../00-overview.md#8-observations)
   already states ("every data hop is a declared, typed, port-to-port edge"). Fix `docs/variables.md`
   and the designer's variable picker so they only offer refs to **direct** predecessors, and give a
   clear binding error when a non-adjacent ref is written by hand.
