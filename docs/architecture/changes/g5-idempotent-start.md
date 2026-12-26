@@ -8,7 +8,7 @@ header, the same request sent again is the same run. A run can also keep the cal
 
 The key belongs to the caller. It is stored with the run at Accept, and the database allows one run per
 caller and key. A repeated request is looked up before the workflow is, so it gets its run also when the
-workflow has been changed or deleted since.
+workflow has been changed or deleted since. Purging a workflow removes its runs, and their keys with them.
 
 ```mermaid
 sequenceDiagram
@@ -134,7 +134,7 @@ For custom persistence providers: implement `SupportsRequestKeys`, `FindByReques
 ### Behaviour that could surprise you
 
 - A key stays with its run. A failed run is not started again by its key; use a new key.
-- Keys are not expired.
+- Keys do not expire.
 - A repeated request is answered with the run even if it failed or was cancelled.
 
 ## When things fail
@@ -143,7 +143,9 @@ For custom persistence providers: implement `SupportsRequestKeys`, `FindByReques
 | --- | --- |
 | The response was lost | Send the same request with the same key; you get the same run |
 | The server died after Accept | The repeated request starts that run, as the revision it was accepted with |
-| `503` on a start | Repeat with the key; the run is continued, not doubled |
+| `503`: the run could not be recorded | Nothing was stored; repeating with the key starts it |
+| `503`: the node was draining | The run is `Pending`; repeating with the key continues it |
+| `503`: the engine did not answer within 15 seconds | The run is recorded as `Failed` unless it had begun. Repeating with the key returns that run and starts nothing; use a new key |
 | Nobody repeats | The `Pending` run becomes `Failed` as never started ([G3](g3-run-record.md)) |
 | Many equal requests at once | One run |
 
