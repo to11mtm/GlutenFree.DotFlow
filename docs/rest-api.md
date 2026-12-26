@@ -164,9 +164,10 @@ The execution lifecycle states are `Pending → Running → (Completed | Failed 
 - **`outputs`** are the results of a `Completed` run: the outputs of its last nodes, named `{nodeId}.{port}`. Values of secret
   variables are masked. Failed and cancelled runs have none; look at their nodes.
 - **`outputsSaved: false`** on a completed run means that its result was not saved: a value couldn't be stored, or the run is
-  from before results were saved. A run without results has `outputs: {}` and `outputsSaved: true`.
+  from before results were saved. Right after the end it can also mean that the result isn't written yet; ask again. A run without results has `outputs: {}` and `outputsSaved: true`.
 - **`503` on a start** means that the run couldn't be recorded or no server could take it in time. It didn't run; try again later.
-  With an [`Idempotency-Key`](#repeating-a-start-safely) a repeated request continues the same run; without one it is a new run.
+  With an [`Idempotency-Key`](#repeating-a-start-safely) a repeated request continues the same run, which can also have started in
+  the meantime; without a key it is a new run. (A webhook answers `500` instead.)
 - **`correlationId`** and **`onBehalfOf`** in the body of a start (up to 200 characters each) are kept with the run and shown in its
   detail. DotFlow never interprets them. `onBehalfOf` names the person a calling system acts for; it gives no rights,
   `triggeredBy` stays the system, and with authentication on the caller needs the role `Delegate`.

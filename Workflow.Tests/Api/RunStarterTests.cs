@@ -195,6 +195,24 @@ public sealed class RunStarterTests : TestKit
     }
 
     [Fact]
+    public async Task AnEngineThatDoesNotAnswer_LeavesARunWithAKeyPending_AndTheRepeatedRequestStartsIt()
+    {
+        var inputs = new Dictionary<string, object?>();
+        var reference = new StartReference("w", "key");
+        var silent = this.Starter((_, _) => { }, TimeSpan.FromMilliseconds(200));
+
+        var first = (await silent.StartAsync(Workflow, inputs, new ExecutionStartOptions(), null, reference.ToRecord(inputs, new ExecutionStartOptions(), null), default))!;
+
+        (first.Success, first.Unavailable).Should().Be((false, true));
+        var run = (await this.history.FindByRequestKeyAsync("system", "key"))!;
+        run.State.Should().Be(ExecutionState.Pending, "ended, it could never be started with its key");
+
+        var again = await this.Service((create, reply) => reply(new WorkflowInstanceCreated(create.ExecutionId!.Value, create.WorkflowId)))
+            .StartAsync(Workflow.Id, inputs, new ExecutionStartOptions(), reference: reference);
+        (again.Success, again.Replayed, again.ExecutionId).Should().Be((true, true, run.ExecutionId));
+    }
+
+    [Fact]
     public async Task ARepeatedStart_IsCountedOnce_AndRunsTheRevisionThatWasAccepted()
     {
         var asked = new List<CreateWorkflowInstance>();

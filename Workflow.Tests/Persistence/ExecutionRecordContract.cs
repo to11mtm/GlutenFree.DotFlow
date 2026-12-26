@@ -188,6 +188,18 @@ public abstract class ExecutionRecordContract
     }
 
     [Fact]
+    public async Task An_error_with_any_character_can_be_recorded()
+    {
+        var run = await this.AcceptAsync();
+        await this.History.RecordNodeExecutionAsync(new NodeExecutionRecord(run.ExecutionId, "n", NodeExecutionState.Failed, Accepted, Error: "unexpected '\0' in file"));
+
+        (await this.History.EndExecutionAsync(run.ExecutionId, ExecutionState.Failed, Accepted, "unexpected '\0' in file")).Should().Be(EndExecutionResult.Ended);
+
+        (await this.History.GetExecutionAsync(run.ExecutionId))!.Error.Should().StartWith("unexpected '");
+        (await this.History.GetNodeExecutionsAsync(run.ExecutionId)).Single().Error.Should().StartWith("unexpected '");
+    }
+
+    [Fact]
     public async Task Of_many_requests_with_one_key_one_is_accepted()
     {
         var key = new RequestKey("ann", $"order {Guid.NewGuid()}", "salt", "hash");
