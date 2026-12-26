@@ -23,7 +23,7 @@ built yet.
 | [11 — Business processes: options](11-business-process-options.md) | covering both approvals in automations and long processes: a wait in DotFlow, one shared task service, a process solution | Proposal |
 | [12 — Business process solution](12-process-engine-solution.md) | the process solution: task service, architecture, audit, non-developer use, milestones | Proposal |
 | [13 — Run groundwork](13-run-groundwork.md) | definition revisions, audit log, run record first, outputs, idempotent start, completion notices | Built |
-| [14 — Durable wait](14-durable-wait.md) | a node that waits for an answer or a deadline without using memory, through restarts and upgrades | Design; W1 built |
+| [14 — Durable wait](14-durable-wait.md) | a node that waits for an answer or a deadline without using memory, through restarts and upgrades | Design; W1 and W2 built |
 
 ## Coverage
 

@@ -1,6 +1,6 @@
 ﻿# Plan 14: a run that waits
 
-**Status:** design, 2026-12-26. W1 is built; W2 to W6 are not. This is step 2 of [plan 11](11-business-process-options.md#order). It builds on
+**Status:** accepted 2026-12-26. W1 and W2 are built; W3 to W6 are not. This is step 2 of [plan 11](11-business-process-options.md#order). It builds on
 [plan 10](10-clustering.md) (checkpoints, ownership) and [plan 13](13-run-groundwork.md) (run record). Code facts are from
 `feature/g6-completion-notices` @ `d42e0c5`, by reading the code.
 
@@ -53,19 +53,25 @@ stateDiagram-v2
 ```
 
 ```text
-run_waits                                  run_signals
-  execution_id, node_id   primary key        execution_id, node_id   primary key
-  since, deadline                            received_at, payload (encrypted)
+run_waits
+  execution_id, node_id   primary key
+  open                    the run is parked at this wait
+  since, deadline
+  answered_at, payload    the answer (encrypted by the caller)
+  timed_out_at
 ```
 
 | Step | What happens in one transaction | If it can't |
 | --- | --- | --- |
 | **Park** | owner → `waiting`, last checkpoint, `run_waits` rows, history `Running` → `Waiting` | An answer is already there, or the run was taken over: don't park, go on |
-| **Answer** | insert into `run_signals`, if there is none for this wait | The first answer stays |
+| **Answer** | store it, if the wait has no answer and hasn't timed out | The first answer stays |
+| **Settle** | the executor asks how a wait ended; if its deadline has passed, that ends it here | An answer that was faster counts |
 | **Claim** | owner `waiting` → this server, history `Waiting` → `Running` | Another server has it |
 | **End, cancel** | as today, plus: delete the run's waits and answers | |
 
-- **Park and Answer lock the same ownership row**, so an answer is either seen by Park or finds the run parked. Nothing can fall in between.
+- **Every step locks the run's history record first**, as ending a run does. So an answer is either seen by Park or finds the run
+  parked, and none is stored for a run that has ended.
+- **A wait ends in one way.** Its answer and its deadline can't both win, and asking again after a crash gives the same result.
 - **After an answer** the server claims the run, if it is parked, or tells its executor, if it isn't. If that message is lost, the
   scan below finds the answer.
 - **A scan every 5 seconds** claims parked runs that have an answer or a passed deadline. It is the only thing that has to work;
@@ -131,6 +137,18 @@ A run can wait for weeks, so its checkpoint can be older than the server that re
 | W5 | The same without a cluster | Waits everywhere, with a deadline only |
 | W6 | Signal address and endpoint, designer and monitor, docs | **Done** |
 
+## W2: the store
+
+**Built 2026-12-26** (`IRunWaitStore`; SQLite migration 015, Postgres 014). Changed against the first design:
+
+- **One table instead of two.** An answer that comes before the wait is a row that isn't `open` yet.
+- **The lock is the history record**, not the ownership row: ending a run already goes through it.
+- **A wait that is over keeps its row until the run ends**, to refuse or repeat a late answer. It doesn't wake a run that waits
+  somewhere else by then.
+- `Waiting` exists as a run state, and a workflow with a waiting run can't be purged. Nothing sets it before W4.
+
+How it works: [W2](../changes/w2-wait-store.md).
+
 ## W1: checkpoints that survive upgrades
 
 **Built 2026-12-26.**
@@ -159,9 +177,11 @@ A run can wait for weeks, so its checkpoint can be older than the server that re
 Waiting inside constructs, one answer for several runs (events), waiting for a number of answers, and anything about people. More than
 that is a process ([plan 12](12-process-engine-solution.md)).
 
-## Open questions
+## Decisions
 
-| # | Question | Suggested answer |
+Accepted as suggested on 2026-12-26.
+
+| # | Question | Decision |
 | --- | --- | --- |
 | Q1 | Is the address enough to answer, without sign-in? | Yes. Most systems can only call a URL. Requiring a sign-in per wait can come later |
 | Q2 | Must a wait have a deadline? | Yes, unless the author explicitly chooses "no deadline". Forgotten waits would pile up |
