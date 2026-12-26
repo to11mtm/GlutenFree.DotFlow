@@ -37,6 +37,9 @@ public class WorkflowDataConnection : DataConnection
     /// <summary>Gets the <c>execution_ownership</c> table.</summary>
     public ITable<ExecutionOwnerEntity> ExecutionOwners => this.GetTable<ExecutionOwnerEntity>();
 
+    /// <summary>Gets the <c>distributed_locks</c> table.</summary>
+    public ITable<DistributedLockEntity> DistributedLocks => this.GetTable<DistributedLockEntity>();
+
     /// <summary>Gets the <c>completion_notices</c> table.</summary>
     public ITable<CompletionNoticeEntity> CompletionNotices => this.GetTable<CompletionNoticeEntity>();
 
