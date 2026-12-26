@@ -1,0 +1,199 @@
+﻿// <copyright file="RunStarter.cs" company="GlutenFree">
+// Copyright (c) GlutenFree. All rights reserved.
+// </copyright>
+
+namespace Workflow.Api.Execution;
+
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using Akka.Actor;
+using LanguageExt;
+using Microsoft.Extensions.Logging;
+using Workflow.Api.Observability;
+using Workflow.Api.Webhooks;
+using Workflow.Core.Models;
+using Workflow.Engine.Actors;
+using Workflow.Engine.Cluster;
+using Workflow.Engine.Messages;
+using Workflow.Persistence.Abstractions;
+using Workflow.Persistence.Models;
+
+/// <summary>
+/// Starts runs, for the execution API and for webhooks alike: records the run as accepted, then asks the supervisor
+/// to start it under that id. A run is never started without its record.
+/// </summary>
+internal sealed class RunStarter
+{
+    /// <summary>How long a start may take, repeats included.</summary>
+    internal static readonly TimeSpan DefaultTimeLimit = TimeSpan.FromSeconds(15);
+
+    private static readonly TimeSpan RepeatDelay = TimeSpan.FromMilliseconds(500);
+
+    private readonly WorkflowSupervisorActorRef supervisor;
+    private readonly IExecutionHistoryRepository? history;
+    private readonly IWorkflowMetrics? metrics;
+    private readonly bool clustered;
+    private readonly ILogger logger;
+    private readonly TimeSpan timeLimit;
+
+    /// <summary>Initializes a new instance of the <see cref="RunStarter"/> class.</summary>
+    /// <param name="supervisor">The supervisor.</param>
+    /// <param name="history">Where runs are recorded; <c>null</c> when there is no store.</param>
+    /// <param name="metrics">The metrics, if any.</param>
+    /// <param name="clustered">Whether clustering is on; the executing node then counts the run, not this one.</param>
+    /// <param name="logger">The logger.</param>
+    /// <param name="timeLimit">How long a start may take; the default is 15 seconds.</param>
+    public RunStarter(
+        WorkflowSupervisorActorRef supervisor,
+        IExecutionHistoryRepository? history,
+        IWorkflowMetrics? metrics,
+        bool clustered,
+        ILogger logger,
+        TimeSpan? timeLimit = null)
+    {
+        this.supervisor = supervisor;
+        this.history = history;
+        this.metrics = metrics;
+        this.clustered = clustered;
+        this.logger = logger;
+        this.timeLimit = timeLimit ?? DefaultTimeLimit;
+    }
+
+    /// <summary>Starts a run of <paramref name="definition"/>.</summary>
+    /// <param name="definition">The definition as loaded for this request.</param>
+    /// <param name="inputs">The inputs.</param>
+    /// <param name="options">The start options.</param>
+    /// <param name="revision">The revision to insist on; <c>null</c> runs the current one.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns>How it went.</returns>
+    public async Task<StartResult> StartAsync(
+        WorkflowDefinition definition,
+        IReadOnlyDictionary<string, object?> inputs,
+        ExecutionStartOptions? options,
+        int? revision,
+        CancellationToken ct)
+    {
+        var id = Guid.NewGuid();
+        if (this.history is not null)
+        {
+            try
+            {
+                // Without the inputs: which of them are secret is known only once the executor has the stored variables.
+                await this.history.AcceptExecutionAsync(
+                    new ExecutionRecord(
+                        id,
+                        definition.Id,
+                        ExecutionState.Pending,
+                        DateTimeOffset.UtcNow,
+                        TriggeredBy: string.IsNullOrWhiteSpace(options?.CallerId) ? "system" : options.CallerId,
+                        WorkflowRevision: definition.Revision),
+                    ct).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                this.logger.LogError(ex, "Run of workflow {WorkflowId} refused: it could not be recorded", definition.Id);
+                return Failed("The run could not be recorded, so it was not started. Try again later.") with { Unavailable = true };
+            }
+        }
+
+        var create = new CreateWorkflowInstance(
+            definition.Id,
+            definition,
+            inputs.Aggregate(HashMap<string, object?>.Empty, (map, kv) => map.Add(kv.Key, kv.Value)),
+            options,
+            revision,
+            id);
+
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        limit.CancelAfter(this.timeLimit);
+        var postponed = false;
+        try
+        {
+            while (true)
+            {
+                var reply = await this.supervisor.ActorRef
+                    .Ask<IWorkflowMessage>(create, Timeout.InfiniteTimeSpan, limit.Token) // the token is the timeout (Akka 1.6 defaults to 5 s)
+                    .ConfigureAwait(false);
+                switch (reply)
+                {
+                    case WorkflowInstanceCreated created:
+                        return this.Started(created.ExecutionId);
+
+                    case StartPostponed:
+                        postponed = true;
+                        await Task.Delay(RepeatDelay, limit.Token).ConfigureAwait(false);
+                        postponed = false;
+                        continue;
+
+                    case WorkflowInstanceCreationFailed failed:
+                        return await this.RefusedAsync(id, definition, inputs, Failed(failed.Errors.ToArray())).ConfigureAwait(false);
+
+                    default:
+                        return await this.RefusedAsync(id, definition, inputs, Failed($"Unexpected supervisor response: {reply.GetType().Name}")).ConfigureAwait(false);
+                }
+            }
+        }
+        catch (OperationCanceledException) when (postponed && !ct.IsCancellationRequested)
+        {
+            // Certainly not started, and nothing is wrong with it: the record stays pending. If nobody starts it
+            // under this id, the clean-up of runs that never started ends it.
+            this.logger.LogWarning("Run {ExecutionId} of workflow {WorkflowId} not started: the node it belongs to is shutting down", id, definition.Id);
+            return Failed("The server is shutting down or restarting, so the run was not started. Try again.") with { Unavailable = true };
+        }
+        catch (OperationCanceledException ex) when (!ct.IsCancellationRequested)
+        {
+            this.logger.LogError(ex, "Starting workflow {WorkflowId} took too long", definition.Id);
+            return await this.RefusedAsync(id, definition, inputs, Failed("The workflow engine did not respond in time.") with { Unavailable = true }).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            this.logger.LogError(ex, "Failed to start workflow {WorkflowId}", definition.Id);
+            return await this.RefusedAsync(id, definition, inputs, Failed($"Failed to start execution: {ex.Message}")).ConfigureAwait(false);
+        }
+    }
+
+    private static StartResult Failed(params string[] errors) => new(false, Guid.Empty, errors);
+
+    private StartResult Started(Guid executionId)
+    {
+        // The end is counted for every run by ExecutionMetricsRecorder, never here. With clustering the run may
+        // execute on another node, and that node counts the start too.
+        if (!this.clustered)
+        {
+            this.metrics?.RecordStarted();
+        }
+
+        return new StartResult(true, executionId, Array.Empty<string>());
+    }
+
+    // The run gets an end, with the reason. Only from pending: when the engine merely answered too late, the run may
+    // have begun, and then it is a started run. If not, an executor that shows up later finds the record ended.
+    private async Task<StartResult> RefusedAsync(
+        Guid id,
+        WorkflowDefinition definition,
+        IReadOnlyDictionary<string, object?> inputs,
+        StartResult refused)
+    {
+        if (this.history is null)
+        {
+            return refused;
+        }
+
+        try
+        {
+            var reason = SecretRedactor.For(definition, inputs).Text(string.Join("; ", refused.Errors));
+            var result = await this.history
+                .EndExecutionAsync(id, ExecutionState.Failed, DateTimeOffset.UtcNow, reason, onlyFrom: ExecutionState.Pending)
+                .ConfigureAwait(false);
+            return result == EndExecutionResult.Unchanged ? this.Started(id) : refused;
+        }
+        catch (Exception ex)
+        {
+            this.logger.LogWarning(ex, "Could not record that run {ExecutionId} was refused; it is cleaned up later", id);
+            return refused;
+        }
+    }
+}

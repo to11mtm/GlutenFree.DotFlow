@@ -32,6 +32,7 @@ using Workflow.Persistence.Abstractions;
 using Workflow.Persistence.Models;
 using Workflow.Tests.Findings;
 using Xunit;
+using Workflow.Tests.Persistence;
 
 /// <summary>
 /// Checkpointing and resume of <see cref="WorkflowExecutor"/> (plan 10, "Checkpoint and resume"):
@@ -87,7 +88,7 @@ public sealed class ExecutorCheckpointTests : TestKit
     [Fact]
     public void WhenTheSinkSaysOwnershipIsLost_NothingMoreStarts_AndNothingIsWritten()
     {
-        var history = new CountingHistory();
+        var history = new InMemoryExecutionHistory();
         var states = new CountingStateStore();
         var g = Linear(out var a, out var b, out var c);
         g.Configure = s => s.AddSingleton<IExecutionHistoryRepository>(history).AddSingleton<IExecutionStateStore>(states);
@@ -110,7 +111,7 @@ public sealed class ExecutorCheckpointTests : TestKit
         seen.Should().NotContain(m => m is WorkflowCompleted || m is WorkflowFailed, because: "no terminal event is published");
         seen.OfType<ExecutionStateChanged>().Should().OnlyContain(m => m.NewState == ExecutionState.Running);
         terminals.ExpectNoMsg(TimeSpan.FromMilliseconds(200));
-        history.StatusUpdates.Should().BeEmpty(because: "the new owner writes the status");
+        history.Ends.Select(e => e.State).Should().BeEmpty(because: "the new owner writes the status");
         states.Saves.Should().Be(0, because: "the new owner writes the snapshots");
     }
 
@@ -325,15 +326,15 @@ public sealed class ExecutorCheckpointTests : TestKit
         var sink = new RecordingSink();
         RunToEnd(g.Build(), g.Services(), id, sink).Should().BeOfType<WorkflowCompleted>();
         var cp = sink.Saved.First(c => c.StartedNodes.Contains("b"));
-        var history = new CountingHistory();
+        var history = new InMemoryExecutionHistory();
         g.Configure = s => s.AddSingleton<IExecutionHistoryRepository>(history);
         g.Log.Clear();
 
         RunToEnd(g.Build(), g.Services(), id, new RecordingSink(), cp).Should().BeOfType<WorkflowCompleted>();
 
-        history.Created.Should().Be(0, because: "the record already exists");
-        history.StatusUpdates.Should().NotBeEmpty().And.OnlyContain(s => s == ExecutionState.Completed);
-        history.NodeRows.Should().BeEquivalentTo(new[] { "b", "c", "end" }, because: "a repeated node adds a row; nothing is upserted");
+        history.Begins.Should().BeEmpty( because: "the record already exists");
+        history.Ends.Select(e => e.State).Should().NotBeEmpty().And.OnlyContain(s => s == ExecutionState.Completed);
+        history.Nodes.Select(n => n.NodeId).Should().BeEquivalentTo(new[] { "b", "c", "end" }, because: "a repeated node adds a row; nothing is upserted");
     }
 
     [Theory]
@@ -343,7 +344,7 @@ public sealed class ExecutorCheckpointTests : TestKit
     {
         var g = new Builder();
         g.Step("a", writes: ("v", "from a"));
-        var history = new CountingHistory();
+        var history = new InMemoryExecutionHistory();
         var variables = new Moq.Mock<IVariableStore>();
         variables.Setup(v => v.GetAllVariablesAsync(Moq.It.IsAny<VariableScope>(), Moq.It.IsAny<CancellationToken>()))
             .Returns(Task.FromResult<IReadOnlyDictionary<string, object?>>(new Dictionary<string, object?>()));
@@ -363,7 +364,7 @@ public sealed class ExecutorCheckpointTests : TestKit
         probe.ExpectMsg<Workflow.Engine.Cluster.ExecutionEndRecorded>(Timeout);
         probe.ExpectTerminated(executor, Timeout);
 
-        history.StatusUpdates.Contains(ExecutionState.Completed).Should().Be(stillOwned);
+        history.Ends.Select(e => e.State).Contains(ExecutionState.Completed).Should().Be(stillOwned);
         variables.Verify(
             v => v.SetVariableAsync(Moq.It.IsAny<VariableScope>(), "v", Moq.It.IsAny<object?>(), Moq.It.IsAny<CancellationToken>()),
             stillOwned ? Moq.Times.AtLeastOnce() : Moq.Times.Never());
@@ -927,46 +928,6 @@ public sealed class ExecutorCheckpointTests : TestKit
                 Interlocked.Decrement(ref this.concurrent);
             }
         }
-    }
-
-    private sealed class CountingHistory : IExecutionHistoryRepository
-    {
-        private readonly ConcurrentQueue<ExecutionState> statuses = new();
-        private readonly ConcurrentQueue<string> nodeRows = new();
-        private int created;
-
-        public int Created => Volatile.Read(ref this.created);
-
-        public List<ExecutionState> StatusUpdates => this.statuses.ToList();
-
-        public List<string> NodeRows => this.nodeRows.ToList();
-
-        public Task<Guid> CreateExecutionAsync(ExecutionRecord record, CancellationToken ct = default)
-        {
-            Interlocked.Increment(ref this.created);
-            return Task.FromResult(record.ExecutionId);
-        }
-
-        public Task UpdateExecutionStatusAsync(Guid executionId, ExecutionState state, DateTimeOffset? endTime = null, string? error = null, CancellationToken ct = default)
-        {
-            this.statuses.Enqueue(state);
-            return Task.CompletedTask;
-        }
-
-        public Task<ExecutionRecord?> GetExecutionAsync(Guid executionId, CancellationToken ct = default)
-            => Task.FromResult<ExecutionRecord?>(null);
-
-        public Task<PagedResult<ExecutionRecord>> GetExecutionsForWorkflowAsync(Guid workflowId, ExecutionFilter filter, Pagination pagination, CancellationToken ct = default)
-            => Task.FromResult(new PagedResult<ExecutionRecord>(new List<ExecutionRecord>(), 0, 1, 20));
-
-        public Task RecordNodeExecutionAsync(NodeExecutionRecord nodeRecord, CancellationToken ct = default)
-        {
-            this.nodeRows.Enqueue(nodeRecord.NodeId);
-            return Task.CompletedTask;
-        }
-
-        public Task<IReadOnlyList<NodeExecutionRecord>> GetNodeExecutionsAsync(Guid executionId, CancellationToken ct = default)
-            => Task.FromResult<IReadOnlyList<NodeExecutionRecord>>(new List<NodeExecutionRecord>());
     }
 
     private sealed class CountingStateStore : IExecutionStateStore

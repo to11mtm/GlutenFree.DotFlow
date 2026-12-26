@@ -64,15 +64,22 @@ public sealed class ExecutionPlacementMessageTests : IDisposable
         this.system.Serialization.FindSerializerFor(original).Should().BeOfType<WorkflowMessagePackSerializer>();
     }
 
-    [Theory]
-    [InlineData(0)]
-    [InlineData(7)]
-    public void PlaceExecution_KeepsItsHopCount_AcrossTheWire(int hops)
+    [Fact]
+    public void StartPostponed_RoundTrips()
+    {
+        var original = new StartPostponed(Guid.NewGuid());
+
+        this.RoundTrip(original).Should().Be(original);
+        this.system.Serialization.FindSerializerFor(original).Should().BeOfType<WorkflowMessagePackSerializer>();
+    }
+
+    [Fact]
+    public void CreateWorkflowInstance_KeepsTheIdItWasAcceptedUnder_AcrossTheWire()
     {
         var definition = ClusterHarness.Definition();
-        var original = new PlaceExecution(Guid.NewGuid(), new CreateWorkflowInstance(definition.Id, definition, HashMap<string, object?>.Empty), hops);
+        var original = new CreateWorkflowInstance(definition.Id, definition, HashMap<string, object?>.Empty, ExecutionId: Guid.NewGuid());
 
-        ((PlaceExecution)this.RoundTrip(original)).Hops.Should().Be(hops);
+        ((CreateWorkflowInstance)this.RoundTrip(original)).ExecutionId.Should().Be(original.ExecutionId);
     }
 
     [Fact]

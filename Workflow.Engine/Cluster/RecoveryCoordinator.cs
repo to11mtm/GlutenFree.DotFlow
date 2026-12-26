@@ -74,7 +74,8 @@ public sealed class OrphanTracker
 
 /// <summary>
 /// Phase 4.4 — the cluster singleton (on worker nodes) that finds runs whose owner is gone and asks the
-/// shard region to recover them. Triggers: start, a removed member, and a slow timer.
+/// shard region to recover them. Triggers: start, a removed member, and a slow timer. It also fails runs that were
+/// accepted but that no node ever took.
 /// </summary>
 /// <remarks>
 /// It never acts on an unreachable member. After a removal it waits the down-removal margin first, so a
@@ -89,7 +90,9 @@ public sealed class RecoveryCoordinator : ReceiveActor
     private readonly ILoggingAdapter log = Context.GetLogger();
     private readonly Akka.Cluster.Cluster cluster = Akka.Cluster.Cluster.Get(Context.System);
     private ICancelable? timer;
+    private ICancelable? pendingTimer;
     private bool scanning;
+    private bool failingPending;
 
     /// <summary>Initializes a new instance of the <see cref="RecoveryCoordinator"/> class.</summary>
     /// <param name="services">The placement services.</param>
@@ -102,6 +105,8 @@ public sealed class RecoveryCoordinator : ReceiveActor
         this.Receive<Scan>(_ => this.StartScan());
         this.Receive<ClusterEvent.MemberRemoved>(this.OnMemberRemoved);
         this.Receive<Listed>(this.OnListed);
+        this.Receive<FailNeverStarted>(_ => this.StartFailingNeverStarted());
+        this.Receive<NeverStartedFailed>(this.OnNeverStartedFailed);
     }
 
     /// <summary>Creates the props.</summary>
@@ -118,6 +123,9 @@ public sealed class RecoveryCoordinator : ReceiveActor
         var interval = this.services.Options.ScanInterval;
         this.timer = Context.System.Scheduler.ScheduleTellRepeatedlyCancelable(interval, interval, this.Self, Scan.Instance, this.Self);
 
+        var pendingInterval = this.services.Options.PendingScanInterval;
+        this.pendingTimer = Context.System.Scheduler.ScheduleTellRepeatedlyCancelable(pendingInterval, pendingInterval, this.Self, FailNeverStarted.Instance, this.Self);
+
         // The first scan only notes who is missing; the one after the margin acts.
         this.Self.Tell(Scan.Instance);
         this.ScanAfterMargin();
@@ -127,6 +135,7 @@ public sealed class RecoveryCoordinator : ReceiveActor
     protected override void PostStop()
     {
         this.timer?.Cancel();
+        this.pendingTimer?.Cancel();
         this.cluster.Unsubscribe(this.Self);
     }
 
@@ -187,6 +196,52 @@ public sealed class RecoveryCoordinator : ReceiveActor
         {
             Context.System.Scheduler.ScheduleTellOnce(TimeSpan.FromSeconds(2), this.Self, Scan.Instance, this.Self);
         }
+    }
+
+    // These have no ownership row, so the scan above never sees them: the caller recorded the run, and then no node
+    // took it.
+    private void StartFailingNeverStarted()
+    {
+        if (this.failingPending)
+        {
+            return;
+        }
+
+        this.failingPending = true;
+        var history = this.services.History;
+        var limit = this.services.Options.PendingLimit;
+        Task.Run(async () =>
+        {
+            try
+            {
+                return new NeverStartedFailed(await LeftBehindRuns.FailNeverStartedAsync(history, limit).ConfigureAwait(false), null);
+            }
+            catch (Exception ex)
+            {
+                return new NeverStartedFailed(Array.Empty<Guid>(), ex);
+            }
+        }).PipeTo(this.Self);
+    }
+
+    private void OnNeverStartedFailed(NeverStartedFailed result)
+    {
+        this.failingPending = false;
+        if (result.Error is not null)
+        {
+            this.log.Warning("Could not look for runs that never started: {0}", result.Error.Message);
+        }
+
+        foreach (var id in result.Runs)
+        {
+            this.log.Warning("Execution {0} was accepted but never started; failed it", id);
+        }
+    }
+
+    private sealed record NeverStartedFailed(IReadOnlyList<Guid> Runs, Exception? Error);
+
+    private sealed class FailNeverStarted
+    {
+        public static readonly FailNeverStarted Instance = new();
     }
 
     private sealed record Listed(IReadOnlyList<ExecutionOwnership> Rows, Exception? Error);

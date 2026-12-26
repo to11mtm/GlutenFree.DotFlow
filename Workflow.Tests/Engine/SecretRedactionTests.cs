@@ -26,6 +26,7 @@ using Workflow.Persistence.Abstractions;
 using Workflow.Persistence.Models;
 using Workflow.Tests.Findings;
 using Xunit;
+using Workflow.Tests.Persistence;
 
 /// <summary>
 /// §10.6 — values of variables declared <c>IsSecret</c> are hidden (by name and by value) before
@@ -41,7 +42,7 @@ public sealed class SecretRedactionTests : TestKit
     [Fact]
     public void TopLevel_EverySinkHidesTheSecret_ByNameAndByValue()
     {
-        var (history, variables, events) = (new CapturingHistory(), new CapturingVariableStore(), this.CreateTestProbe());
+        var (history, variables, events) = (new InMemoryExecutionHistory(), new CapturingVariableStore(), this.CreateTestProbe());
         this.Sys.EventStream.Subscribe(events.Ref, typeof(WorkflowFailed));
         this.Sys.EventStream.Subscribe(events.Ref, typeof(NodeExecutionFailed));
 
@@ -75,12 +76,12 @@ public sealed class SecretRedactionTests : TestKit
             new EchoFailModule("sr.fail"));
 
         terminal.Should().BeOfType<WorkflowFailed>();
-        history.WaitFor(r => r.NodeId == "fail");
+        WaitFor(history, r => r.NodeId == "fail");
 
         using var _ = new FluentAssertions.Execution.AssertionScope();
 
         // Execution record: the run input is masked by name.
-        history.Created.Single().Inputs!["apiKey"].Should().Be(Mask);
+        history.Begins.Single().Inputs!["apiKey"].Should().Be(Mask);
 
         // Node records: keys by name, echoed values by value; everything else intact.
         var call = history.Nodes.Single(r => r.NodeId == "call");
@@ -97,21 +98,21 @@ public sealed class SecretRedactionTests : TestKit
         // Errors: in history, in the run's status, and in the events live clients get.
         var failed = history.Nodes.Single(r => r.NodeId == "fail");
         failed.Error.Should().Contain(Mask).And.NotContain(Secret).And.NotContain(Rotated, because: "a secret written mid-run is learned too");
-        history.StatusErrors.Should().NotBeEmpty().And.OnlyContain(e => !e.Contains(Secret) && !e.Contains(Rotated));
+        history.Ends.Where(e => e.Error is not null).Select(e => e.Error!).Should().NotBeEmpty().And.OnlyContain(e => !e.Contains(Secret) && !e.Contains(Rotated));
 
         var published = events.ReceiveWhile<object>(TimeSpan.FromSeconds(1), m => m, 5);
         published.OfType<NodeExecutionFailed>().Single().Error.Message.Should().Contain(Mask).And.NotContain(Secret);
         published.OfType<WorkflowFailed>().Single().Error.Message.Should().NotContain(Secret).And.NotContain(Rotated);
 
         // Nothing anywhere in history holds a secret.
-        history.AllText().Should().NotContain(Secret).And.NotContain(Rotated);
+        AllText(history).Should().NotContain(Secret).And.NotContain(Rotated);
     }
 
     [Fact]
     public void BodyRecords_HideTheSecret_IncludingOneWrittenInsideTheBody()
     {
         const string BodySecret = "sk-body-5555555555";
-        var history = new CapturingHistory();
+        var history = new InMemoryExecutionHistory();
         var definition = FindingDefs.Definition(
             nodes: new[]
             {
@@ -134,19 +135,19 @@ public sealed class SecretRedactionTests : TestKit
             new ForEachModule(),
             new WriteModule("sr.rotate", ("apiKey", BodySecret)),
             new EchoFailModule("sr.fail"));
-        history.WaitFor(r => r.NodeId == "fail");
+        WaitFor(history, r => r.NodeId == "fail");
 
         // (Completed body records carry no inputs today — only failed ones do; see worklog follow-ups.)
         var failed = history.Nodes.Single(r => r.NodeId == "fail");
         failed.Inputs!["apiKey"].Should().Be(Mask, because: "body nodes carry the run inputs too");
         failed.Error.Should().Contain(Mask).And.NotContain(BodySecret);
-        history.AllText().Should().NotContain(Secret).And.NotContain(BodySecret);
+        AllText(history).Should().NotContain(Secret).And.NotContain(BodySecret);
     }
 
     [Fact]
     public void WithoutSecrets_NothingIsChanged()
     {
-        var history = new CapturingHistory();
+        var history = new InMemoryExecutionHistory();
         var definition = FindingDefs.Definition(
             nodes: new[] { FindingDefs.Node("call", "sr.call") },
             variables: new[] { new VariableDefinition("apiKey", PropertyType.String, FindingDefs.Json("x")) });
@@ -157,7 +158,7 @@ public sealed class SecretRedactionTests : TestKit
             history,
             null,
             new OutputModule("sr.call", new Dictionary<string, object?> { ["url"] = $"https://api.example/x?key={Secret}" }));
-        history.WaitFor(r => r.NodeId == "call");
+        WaitFor(history, r => r.NodeId == "call");
 
         var call = history.Nodes.Single(r => r.NodeId == "call");
         call.Inputs!["apiKey"].Should().Be(Secret);
@@ -167,7 +168,7 @@ public sealed class SecretRedactionTests : TestKit
     private object Run(
         WorkflowDefinition definition,
         Dictionary<string, object?> inputs,
-        CapturingHistory history,
+        InMemoryExecutionHistory history,
         CapturingVariableStore? variables,
         params IWorkflowModule[] modules)
     {
@@ -191,6 +192,13 @@ public sealed class SecretRedactionTests : TestKit
         executor.Tell(new StartExecution(id));
         return parent.FishForMessage(m => m is WorkflowCompleted or WorkflowFailed, FindingDefs.RunTimeout);
     }
+
+    private static void WaitFor(InMemoryExecutionHistory history, Func<NodeExecutionRecord, bool> predicate)
+        => SpinWait.SpinUntil(() => history.Nodes.Any(predicate), TimeSpan.FromSeconds(5)).Should().BeTrue();
+
+    // Everything that was written, whichever call wrote it.
+    private static string AllText(InMemoryExecutionHistory history)
+        => JsonSerializer.Serialize(new { history.Begins, history.Nodes, Errors = history.Ends.Select(e => e.Error) });
 
     /// <summary>Writes the given variables; passes its input through as 'output'.</summary>
     private sealed class WriteModule : FindingModuleBaseShim
@@ -253,52 +261,6 @@ public sealed class SecretRedactionTests : TestKit
             Arr<ModulePropertyDefinition>.Empty);
 
         public abstract Task<ModuleResult> ExecuteAsync(ModuleExecutionContext context, CancellationToken cancellationToken = default);
-    }
-
-    private sealed class CapturingHistory : IExecutionHistoryRepository
-    {
-        public ConcurrentQueue<ExecutionRecord> Created { get; } = new();
-
-        public ConcurrentQueue<NodeExecutionRecord> Nodes { get; } = new();
-
-        public ConcurrentQueue<string> StatusErrors { get; } = new();
-
-        public void WaitFor(Func<NodeExecutionRecord, bool> predicate)
-            => SpinWait.SpinUntil(() => this.Nodes.Any(predicate), TimeSpan.FromSeconds(5)).Should().BeTrue();
-
-        public string AllText()
-            => JsonSerializer.Serialize(new { this.Created, this.Nodes, this.StatusErrors });
-
-        public Task<Guid> CreateExecutionAsync(ExecutionRecord record, CancellationToken ct = default)
-        {
-            this.Created.Enqueue(record);
-            return Task.FromResult(record.ExecutionId);
-        }
-
-        public Task RecordNodeExecutionAsync(NodeExecutionRecord nodeRecord, CancellationToken ct = default)
-        {
-            this.Nodes.Enqueue(nodeRecord);
-            return Task.CompletedTask;
-        }
-
-        public Task UpdateExecutionStatusAsync(Guid executionId, ExecutionState state, DateTimeOffset? endTime = null, string? error = null, CancellationToken ct = default)
-        {
-            if (error is not null)
-            {
-                this.StatusErrors.Enqueue(error);
-            }
-
-            return Task.CompletedTask;
-        }
-
-        public Task<IReadOnlyList<NodeExecutionRecord>> GetNodeExecutionsAsync(Guid executionId, CancellationToken ct = default)
-            => Task.FromResult<IReadOnlyList<NodeExecutionRecord>>(this.Nodes.ToList());
-
-        public Task<ExecutionRecord?> GetExecutionAsync(Guid executionId, CancellationToken ct = default)
-            => Task.FromResult<ExecutionRecord?>(null);
-
-        public Task<PagedResult<ExecutionRecord>> GetExecutionsForWorkflowAsync(Guid workflowId, ExecutionFilter filter, Pagination pagination, CancellationToken ct = default)
-            => Task.FromResult(new PagedResult<ExecutionRecord>(new List<ExecutionRecord>(), 0, pagination.Page, pagination.PageSize));
     }
 
     private sealed class CapturingVariableStore : IVariableStore

@@ -1,0 +1,209 @@
+﻿// <copyright file="RunStarterTests.cs" company="GlutenFree">
+// Copyright (c) GlutenFree. All rights reserved.
+// </copyright>
+
+namespace Workflow.Tests.Api;
+
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
+using Akka.Actor;
+using Akka.TestKit.Xunit2;
+using FluentAssertions;
+using LanguageExt;
+using Microsoft.Extensions.Logging.Abstractions;
+using Moq;
+using Workflow.Api.Execution;
+using Workflow.Api.Observability;
+using Workflow.Api.Webhooks;
+using Workflow.Core.Models;
+using Workflow.Engine.Messages;
+using Workflow.Persistence.Abstractions;
+using Workflow.Persistence.Models;
+using Workflow.Tests.Persistence;
+using Xunit;
+
+/// <summary>Plan 13, G3: a run is on record before it is started, and a refused start is an ended run.</summary>
+public sealed class RunStarterTests : TestKit
+{
+    private static readonly WorkflowDefinition Workflow = new(
+        Guid.NewGuid(),
+        "wf",
+        null,
+        new Version(1, 0),
+        Arr<NodeDefinition>.Empty,
+        Arr<ConnectionDefinition>.Empty,
+        HashMap<string, VariableDefinition>.Empty.Add("key", new VariableDefinition("key", PropertyType.String, IsSecret: true)))
+    { Revision = 7 };
+
+    private readonly InMemoryExecutionHistory history = new();
+    private readonly InMemoryWorkflowMetrics metrics = new();
+
+    [Fact]
+    public async Task TheRunIsOnRecord_BeforeTheEngineIsAsked_UnderTheSameId()
+    {
+        var seen = new ConcurrentQueue<(Guid? Asked, ExecutionRecord? Known)>();
+        var service = this.Service((create, reply) =>
+        {
+            seen.Enqueue((create.ExecutionId, this.history[create.ExecutionId!.Value]));
+            reply(new WorkflowInstanceCreated(create.ExecutionId!.Value, create.WorkflowId));
+        });
+
+        var result = await service.StartAsync(Workflow.Id, new Dictionary<string, object?> { ["key"] = "hunter2" }, new ExecutionStartOptions("ann"));
+
+        result.Success.Should().BeTrue();
+        var (asked, known) = seen.Single();
+        asked.Should().Be(result.ExecutionId);
+        (known!.State, known.WorkflowId, known.TriggeredBy, known.WorkflowRevision).Should().Be((ExecutionState.Pending, Workflow.Id, "ann", 7));
+        known.Inputs.Should().BeNull();
+        this.metrics.Snapshot().Started.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task AWebhookRun_IsRecordedTheSameWay()
+    {
+        ExecutionRecord? known = null;
+        var launcher = new ActorWorkflowLauncher(
+            this.Supervisor((create, reply) =>
+            {
+                known = this.history[create.ExecutionId!.Value];
+                reply(new WorkflowInstanceCreated(create.ExecutionId!.Value, create.WorkflowId));
+            }),
+            Workflows(),
+            NullLogger<ActorWorkflowLauncher>.Instance,
+            this.metrics,
+            history: this.history);
+
+        var id = await launcher.LaunchAsync(WebhookRegistration.Create("hook", Workflow.Id), new Dictionary<string, object?>());
+
+        (known!.ExecutionId, known.State, known.TriggeredBy).Should().Be((id, ExecutionState.Pending, "system"));
+        this.metrics.Snapshot().Started.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task ARunThatCannotBeRecorded_IsNotStarted()
+    {
+        var asked = 0;
+        var broken = new Mock<IExecutionHistoryRepository>();
+        broken.Setup(h => h.AcceptExecutionAsync(It.IsAny<ExecutionRecord>(), It.IsAny<CancellationToken>())).ThrowsAsync(new TimeoutException("database is down"));
+        var service = this.Service((_, _) => asked++, broken.Object);
+
+        var result = await service.StartAsync(Workflow.Id, new Dictionary<string, object?>(), new ExecutionStartOptions());
+
+        (result.Success, result.Unavailable).Should().Be((false, true));
+        result.Errors.Single().Should().NotContain("database is down");
+        asked.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task ARefusedStart_EndsTheRecord_WithTheReason_AndWithoutSecrets()
+    {
+        var id = Guid.Empty;
+        var service = this.Service((create, reply) =>
+        {
+            id = create.ExecutionId!.Value;
+            reply(new Status.Failure(new InvalidOperationException("node n1 can't use 'hunter2'")));
+        });
+
+        var result = await service.StartAsync(Workflow.Id, new Dictionary<string, object?> { ["key"] = "hunter2" }, new ExecutionStartOptions());
+
+        (result.Success, result.Unavailable).Should().Be((false, false));
+        var record = this.history[id]!;
+        record.State.Should().Be(ExecutionState.Failed);
+        record.Error.Should().Contain("node n1").And.NotContain("hunter2");
+        this.metrics.Snapshot().Started.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task AnEngineThatAnswersTooLate_DoesNotRunTheRefusedRunAfterAll()
+    {
+        CreateWorkflowInstance? asked = null;
+        var result = await this.Starter((create, _) => asked = create, TimeSpan.FromMilliseconds(300))
+            .StartAsync(Workflow, new Dictionary<string, object?>(), null, null, CancellationToken.None);
+
+        (result.Success, result.Unavailable).Should().Be((false, true));
+        var id = asked!.ExecutionId!.Value;
+        this.history[id]!.State.Should().Be(ExecutionState.Failed);
+        (await this.history.BeginExecutionAsync(new ExecutionRecord(id, Workflow.Id, ExecutionState.Running, DateTimeOffset.UtcNow, BeginToken: Guid.NewGuid())))
+            .Should().BeFalse("the caller was told that it doesn't run");
+    }
+
+    [Fact]
+    public async Task ARunThatBegan_IsAStartedRun_EvenIfTheEngineDidNotSaySoInTime()
+    {
+        var id = Guid.Empty;
+        var result = await this.Starter(
+                (create, _) =>
+                {
+                    id = create.ExecutionId!.Value;
+                    this.history.BeginExecutionAsync(new ExecutionRecord(id, Workflow.Id, ExecutionState.Running, DateTimeOffset.UtcNow, BeginToken: Guid.NewGuid()));
+                },
+                TimeSpan.FromMilliseconds(300))
+            .StartAsync(Workflow, new Dictionary<string, object?>(), null, null, CancellationToken.None);
+
+        (result.Success, result.ExecutionId).Should().Be((true, id));
+        this.history[id]!.State.Should().Be(ExecutionState.Running);
+    }
+
+    [Fact]
+    public async Task APostponedStart_IsRepeatedWithTheSameId()
+    {
+        var asked = new List<Guid>();
+        var service = this.Service((create, reply) =>
+        {
+            asked.Add(create.ExecutionId!.Value);
+            reply(asked.Count < 3 ? new StartPostponed(create.ExecutionId.Value) : new WorkflowInstanceCreated(create.ExecutionId.Value, create.WorkflowId));
+        });
+
+        var result = await service.StartAsync(Workflow.Id, new Dictionary<string, object?>(), new ExecutionStartOptions());
+
+        result.Success.Should().BeTrue();
+        asked.Should().Equal(result.ExecutionId, result.ExecutionId, result.ExecutionId);
+    }
+
+    [Fact]
+    public async Task AnAcceptedRunThatNobodyHas_CanBeCancelled()
+    {
+        var id = Guid.NewGuid();
+        await this.history.AcceptExecutionAsync(new ExecutionRecord(id, Workflow.Id, ExecutionState.Pending, DateTimeOffset.UtcNow));
+        var service = this.Service((_, _) => { });
+
+        (await service.CancelAsync(id, new ChangeContext("ann", true))).Should().BeTrue();
+
+        var record = this.history[id]!;
+        (record.State, record.Error).Should().Be((ExecutionState.Cancelled, "Cancelled by ann"));
+    }
+
+    private static IWorkflowRepository Workflows()
+    {
+        var workflows = new Mock<IWorkflowRepository>();
+        workflows.Setup(w => w.GetByIdAsync(Workflow.Id, It.IsAny<CancellationToken>())).ReturnsAsync(Workflow);
+        return workflows.Object;
+    }
+
+    private RunStarter Starter(Action<CreateWorkflowInstance, Action<object>> onCreate, TimeSpan limit)
+        => new(this.Supervisor(onCreate), this.history, this.metrics, clustered: false, NullLogger.Instance, limit);
+
+    private ActorWorkflowExecutionService Service(Action<CreateWorkflowInstance, Action<object>> onCreate, IExecutionHistoryRepository? store = null)
+        => new(this.Supervisor(onCreate), Workflows(), store ?? this.history, this.metrics, NullLogger<ActorWorkflowExecutionService>.Instance);
+
+    private WorkflowSupervisorActorRef Supervisor(Action<CreateWorkflowInstance, Action<object>> onCreate)
+        => new(this.Sys.ActorOf(Props.Create(() => new FakeSupervisor(onCreate))));
+
+    private sealed class FakeSupervisor : ReceiveActor
+    {
+        public FakeSupervisor(Action<CreateWorkflowInstance, Action<object>> onCreate)
+        {
+            this.Receive<CreateWorkflowInstance>(m =>
+            {
+                var requester = this.Sender;
+                onCreate(m, reply => requester.Tell(reply));
+            });
+            this.Receive<GetWorkflowStatus>(m => this.Sender.Tell(new Status.Failure(new InvalidOperationException($"Execution {m.ExecutionId} not found"))));
+        }
+    }
+}

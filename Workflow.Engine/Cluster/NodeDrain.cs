@@ -14,7 +14,7 @@ public sealed class NodeDrain
     private readonly object sync = new();
     private readonly TaskCompletionSource idle = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private int active;
-    private int redirected;
+    private int postponed;
     private bool draining;
 
     /// <summary>Gets a value indicating whether this node is draining.</summary>
@@ -41,8 +41,8 @@ public sealed class NodeDrain
         }
     }
 
-    /// <summary>Gets how many runs this node passed on to another shard because it was draining.</summary>
-    public int Redirected => Volatile.Read(ref this.redirected);
+    /// <summary>Gets how many starts this node put off because it was draining.</summary>
+    public int Postponed => Volatile.Read(ref this.postponed);
 
     /// <summary>Gets a task that completes once the node is draining and no unfinished run is left.</summary>
     public Task WhenIdle => this.idle.Task;
@@ -73,8 +73,8 @@ public sealed class NodeDrain
         }
     }
 
-    /// <summary>Counts a run passed on to another shard.</summary>
-    public void CountRedirect() => Interlocked.Increment(ref this.redirected);
+    /// <summary>Counts a start that was put off.</summary>
+    public void CountPostponed() => Interlocked.Increment(ref this.postponed);
 
     /// <summary>Marks the node as draining: from now on it starts no run.</summary>
     /// <returns><see cref="WhenIdle"/>.</returns>

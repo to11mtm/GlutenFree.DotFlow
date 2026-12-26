@@ -71,13 +71,15 @@ public interface IWorkflowMessage
 /// <param name="Inputs">Initial input values for the workflow execution (immutable HashMap).</param>
 /// <param name="StartOptions">Optional execution start options (caller identity, variable write mode).</param>
 /// <param name="Revision">Run this saved revision instead of the current one. If it can't be loaded, nothing starts. Not a start option, because those are part of the checkpoint format.</param>
+/// <param name="ExecutionId">The id the run was accepted under. Without one the supervisor makes it up.</param>
 [MessagePackObject(keyAsPropertyName: true)]
 public record CreateWorkflowInstance(
     Guid WorkflowId,
     WorkflowDefinition Definition,
     HashMap<string, object?> Inputs,
     ExecutionStartOptions? StartOptions = null,
-    int? Revision = null) : IWorkflowMessage;
+    int? Revision = null,
+    Guid? ExecutionId = null) : IWorkflowMessage;
 
 /// <summary>
 /// Defines how variable updates emitted by modules should be persisted~ 💾.

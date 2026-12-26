@@ -299,8 +299,8 @@ public class WorkflowSupervisor : ReceiveActor
                 return;
             }
 
-            // Generate unique execution ID
-            var executionId = Guid.NewGuid();
+            // The id the run was accepted under, if somebody did
+            var executionId = resolution.Message.ExecutionId ?? Guid.NewGuid();
 
             if (this.executionRegion is not null)
             {

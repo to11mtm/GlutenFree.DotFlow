@@ -316,8 +316,9 @@ public sealed class PostgresProviderTests : IAsyncLifetime
         var id = await _provider.ExecutionHistory.CreateExecutionAsync(
             new ExecutionRecord(Guid.NewGuid(), workflowId, ExecutionState.Pending, DateTimeOffset.UtcNow));
 
-        await _provider.ExecutionHistory.UpdateExecutionStatusAsync(id, ExecutionState.Running);
-        await _provider.ExecutionHistory.UpdateExecutionStatusAsync(id, ExecutionState.Completed, DateTimeOffset.UtcNow);
+        (await _provider.ExecutionHistory.BeginExecutionAsync(
+            new ExecutionRecord(id, workflowId, ExecutionState.Running, DateTimeOffset.UtcNow, BeginToken: Guid.NewGuid()))).Should().BeTrue();
+        await _provider.ExecutionHistory.EndExecutionAsync(id, ExecutionState.Completed, DateTimeOffset.UtcNow);
 
         var retrieved = await _provider.ExecutionHistory.GetExecutionAsync(id);
         retrieved!.State.Should().Be(ExecutionState.Completed);

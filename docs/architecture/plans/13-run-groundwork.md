@@ -1,6 +1,6 @@
 # Plan 13: groundwork, runs that can be explained and linked
 
-**Status:** design, 2026-12-19; Q1, Q2, Q3 and Q5 accepted by the owner the same day. G0, G1 and G2 are done; G3 to G6 are not built. This is step 1 of [plan 11](11-business-process-options.md#order) (P1 to P6).
+**Status:** design, 2026-12-19; Q1, Q2, Q3 and Q5 accepted by the owner the same day. G0 to G3 are done; G4 to G6 are not built. This is step 1 of [plan 11](11-business-process-options.md#order) (P1 to P6).
 Written against `feature/phase-4.4-shared-stores` @ `6cd720d`, by reading the code, not by running it.
 
 ## Result
@@ -171,6 +171,23 @@ audit_log (insert only)
 This is a log beside the state, good for "who changed this". It isn't tamper-proof; plan 12 covers that for human decisions.
 
 ## G3: the run record comes first
+
+**Built 2026-12-25** (Postgres migration 011, SQLite 012: `begin_token`). Where it differs from the design below, or adds to it:
+
+- **Begin carries a token of the executor.** If the database wrote a Begin but its answer was lost, the executor asks again and
+  recognises its own Begin. Without the token it would take itself for another executor and leave the run.
+- **`UpdateExecutionStatusAsync` is gone.** `EndExecutionAsync` says whether it ended the run, the run had already ended, or there
+  is no record. It can also require the state it ends, so a start that is refused or never happened can't end a run that has begun.
+- **A run without an accepted record** (started past the API) is inserted by Begin.
+- **If the engine answers too late but the run has begun,** the caller gets its id: it is a started run.
+- **A `Pending` run can be cancelled**, also when no executor has it yet.
+- **The start limit is 15 seconds.** While a node drains, the API asks again every half second.
+- **During a rolling update more starts can be refused** than before. A new run whose id belongs to a shard of the stopping node
+  waits, and gets 503 if the node needs more than 15 seconds to finish its runs. It used to move to another node under a new id.
+  Moving empty shards off a draining node early would avoid that; it isn't built. Until G5, a caller that repeats the request
+  starts a new run, and the refused one is failed as "never started".
+- **Settings:** `RunCleanup:PendingLimitSeconds` (300) and `RunCleanup:HostLeaseSeconds` (60).
+- Runs without a store behave as before: there is nothing to record, and nothing to clean up.
 
 **Today:** the executor creates the history record after it has started, and continues without one if that fails. Nodes already
 wait for this step (`HandleExecutionRecordCreated` starts them), which makes it the right place for a guard. At the end, the

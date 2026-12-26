@@ -23,6 +23,7 @@ using Workflow.Modules.Builtin.Flow;
 using Workflow.Persistence.Abstractions;
 using Workflow.Persistence.Models;
 using Xunit;
+using Workflow.Tests.Persistence;
 
 /// <summary>
 /// Tests for Phase 2.2.0a SubGraphExecutor — the contained sub-graph execution primitive~ 🌿✨
@@ -136,7 +137,7 @@ public class SubGraphExecutorTests : TestKit
     {
         // Arrange
         var captured = new List<NodeExecutionRecord>();
-        var historyMock = new CapturingHistoryRepository(captured);
+        var historyMock = new InMemoryExecutionHistory(captured);
 
         var modules = RegisterModules("sg.p1", "sg.p2");
         var sp = new ServiceCollection()
@@ -186,7 +187,7 @@ public class SubGraphExecutorTests : TestKit
         // Arrange
         const string SubGraphId = "meta-tag-test";
         var captured = new List<NodeExecutionRecord>();
-        var historyMock = new CapturingHistoryRepository(captured);
+        var historyMock = new InMemoryExecutionHistory(captured);
 
         var modules = RegisterModules("sg.m1", "sg.m2");
         var sp = new ServiceCollection()
@@ -246,7 +247,7 @@ public class SubGraphExecutorTests : TestKit
         const int BranchIndex = 2;
 
         var captured = new List<NodeExecutionRecord>();
-        var historyMock = new CapturingHistoryRepository(captured);
+        var historyMock = new InMemoryExecutionHistory(captured);
 
         var modules = RegisterModules("sg.par1", "sg.par2");
         var sp = new ServiceCollection()
@@ -313,7 +314,7 @@ public class SubGraphExecutorTests : TestKit
     {
         // Arrange
         var captured = new List<NodeExecutionRecord>();
-        var historyMock = new CapturingHistoryRepository(captured);
+        var historyMock = new InMemoryExecutionHistory(captured);
 
         var modules = RegisterModules("sg.np1", "sg.np2");
         var sp = new ServiceCollection()
@@ -715,41 +716,6 @@ public class SubGraphExecutorTests : TestKit
             Received = ctx.Inputs.TryGetValue("input", out var value) ? value : null;
             return Task.FromResult(ModuleResult.Ok(new Dictionary<string, object?> { ["output"] = Received }));
         }
-    }
-
-    /// <summary>Thread-safe capturing history repository for persistence tests~ 💾</summary>
-    private sealed class CapturingHistoryRepository : IExecutionHistoryRepository
-    {
-        private readonly List<NodeExecutionRecord> _records;
-
-        public CapturingHistoryRepository(List<NodeExecutionRecord> records) => _records = records;
-
-        public Task<Guid> CreateExecutionAsync(ExecutionRecord record, CancellationToken ct = default)
-            => Task.FromResult(record.ExecutionId);
-
-        public Task RecordNodeExecutionAsync(NodeExecutionRecord nodeRecord, CancellationToken ct = default)
-        {
-            lock (_records) _records.Add(nodeRecord);
-            return Task.CompletedTask;
-        }
-
-        public Task UpdateExecutionStatusAsync(Guid executionId, ExecutionState state,
-            DateTimeOffset? endTime = null, string? error = null, CancellationToken ct = default)
-            => Task.CompletedTask;
-
-        public Task<IReadOnlyList<NodeExecutionRecord>> GetNodeExecutionsAsync(Guid executionId,
-            CancellationToken ct = default)
-            => Task.FromResult<IReadOnlyList<NodeExecutionRecord>>(new List<NodeExecutionRecord>());
-
-        public Task<ExecutionRecord?> GetExecutionAsync(Guid executionId, CancellationToken ct = default)
-            => Task.FromResult<ExecutionRecord?>(null);
-
-        public Task<PagedResult<ExecutionRecord>> GetExecutionsForWorkflowAsync(
-            Guid workflowId,
-            ExecutionFilter filter,
-            Pagination pagination,
-            CancellationToken ct = default)
-            => Task.FromResult(new PagedResult<ExecutionRecord>(new List<ExecutionRecord>(), 0, pagination.Page, pagination.PageSize));
     }
 }
 

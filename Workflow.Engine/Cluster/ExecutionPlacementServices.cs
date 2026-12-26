@@ -71,6 +71,12 @@ public sealed class ExecutionPlacementOptions
     /// <summary>Gets or sets the slow timer that rescans the ownership rows.</summary>
     public TimeSpan ScanInterval { get; set; } = TimeSpan.FromSeconds(15);
 
+    /// <summary>Gets or sets how long a run may stay accepted but not begun before it is failed as never started.</summary>
+    public TimeSpan PendingLimit { get; set; } = LeftBehindRuns.DefaultPendingLimit;
+
+    /// <summary>Gets or sets how often to look for such runs.</summary>
+    public TimeSpan PendingScanInterval { get; set; } = TimeSpan.FromMinutes(1);
+
     /// <summary>Gets or sets the most recoveries started per scan; the rest wait for the next one.</summary>
     public int MaxRecoveriesPerScan { get; set; } = 200;
 

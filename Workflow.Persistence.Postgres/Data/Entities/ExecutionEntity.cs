@@ -62,6 +62,11 @@ public class ExecutionEntity
     [Column("workflow_revision")]
     [Nullable]
     public int? WorkflowRevision { get; set; }
+
+    /// <summary>Gets or sets which executor began the run (null: none yet, or a run from before this was kept).</summary>
+    [Column("begin_token")]
+    [Nullable]
+    public Guid? BeginToken { get; set; }
 }
 
 

@@ -44,6 +44,9 @@ public record StartResult(bool Success, Guid ExecutionId, IReadOnlyList<string> 
 {
     /// <summary>Gets a value indicating whether the start was refused because the requested revision doesn't exist.</summary>
     public bool RevisionMissing { get; init; }
+
+    /// <summary>Gets a value indicating whether nothing is wrong with the request: the server can't start runs right now.</summary>
+    public bool Unavailable { get; init; }
 }
 
 /// <summary>

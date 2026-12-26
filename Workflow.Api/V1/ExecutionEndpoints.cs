@@ -299,6 +299,11 @@ public static class ExecutionEndpoints
             return ApiResults.NotFoundProblem(detail);
         }
 
+        if (result.Unavailable)
+        {
+            return ApiResults.ServiceUnavailableProblem(detail);
+        }
+
         return detail.Contains("not found", StringComparison.OrdinalIgnoreCase)
             ? ApiResults.NotFoundProblem($"Workflow '{workflowId}' was not found.")
             : ApiResults.BadRequestProblem(detail);

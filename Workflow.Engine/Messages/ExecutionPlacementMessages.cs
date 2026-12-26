@@ -12,24 +12,23 @@ using Workflow.Engine.Serialization;
 /// entity. It crosses nodes, so it is encoded by <see cref="WorkflowMessagePackSerializer"/> through
 /// <see cref="WireValues"/> (input types kept), like <see cref="CreateWorkflowInstance"/>.
 /// </summary>
-/// <param name="ExecutionId">The id the supervisor generated; also the entity id.</param>
+/// <param name="ExecutionId">The run's id; also the entity id.</param>
 /// <param name="Create">The create request, carrying the already resolved definition.</param>
-/// <param name="Hops">
-/// How many times a draining node passed it on (with a new id) to land on another shard. After
-/// <see cref="MaxHops"/> the cluster is taken to be shutting down and the run is refused.
-/// </param>
-public sealed record PlaceExecution(Guid ExecutionId, CreateWorkflowInstance Create, int Hops = 0) : IWorkflowMessage
-{
-    /// <summary>The most times a run is passed on before it is refused.</summary>
-    public const int MaxHops = 10;
-}
+public sealed record PlaceExecution(Guid ExecutionId, CreateWorkflowInstance Create) : IWorkflowMessage;
+
+/// <summary>
+/// The answer to a start that reached a node which is shutting down: nothing was started, and the same start can be
+/// asked for again, with the same id. It works once the id's shard has moved to another node.
+/// </summary>
+/// <param name="ExecutionId">The execution id.</param>
+[MessagePackObject(keyAsPropertyName: true)]
+public sealed record StartPostponed(Guid ExecutionId) : IWorkflowMessage;
 
 /// <summary>The wire form of <see cref="PlaceExecution"/>.</summary>
 /// <param name="ExecutionId">The execution id.</param>
 /// <param name="Create">The create request in wire form.</param>
-/// <param name="Hops">The hop count.</param>
 [MessagePackObject(keyAsPropertyName: true)]
-public sealed record PlaceExecutionWire(Guid ExecutionId, CreateWorkflowInstanceWire Create, int Hops = 0);
+public sealed record PlaceExecutionWire(Guid ExecutionId, CreateWorkflowInstanceWire Create);
 
 /// <summary>
 /// Phase 4.4 — sent by the recovery coordinator: the owner of this execution is gone, take it over

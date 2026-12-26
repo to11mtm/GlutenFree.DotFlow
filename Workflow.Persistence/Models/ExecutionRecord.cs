@@ -9,7 +9,10 @@ using Workflow.Core.Models;
 /// <summary>
 /// 📊 A persisted record of a workflow execution~ ✨
 /// </summary>
-/// <remarks><c>WorkflowRevision</c> is the workflow revision that ran; null when unknown.</remarks>
+/// <remarks>
+/// <c>WorkflowRevision</c> is the workflow revision that ran; null when unknown. <c>BeginToken</c> names the executor
+/// that began the run, so that repeating a begin whose answer was lost isn't taken for a second executor.
+/// </remarks>
 public record ExecutionRecord(
     Guid ExecutionId,
     Guid WorkflowId,
@@ -20,5 +23,6 @@ public record ExecutionRecord(
     IReadOnlyDictionary<string, object?>? Outputs = null,
     string? Error = null,
     string? TriggeredBy = null,
-    int? WorkflowRevision = null);
+    int? WorkflowRevision = null,
+    Guid? BeginToken = null);
 

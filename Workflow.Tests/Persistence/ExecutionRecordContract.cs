@@ -1,0 +1,186 @@
+﻿// <copyright file="ExecutionRecordContract.cs" company="GlutenFree">
+// Copyright (c) GlutenFree. All rights reserved.
+// </copyright>
+
+namespace Workflow.Tests.Persistence;
+
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text.Json;
+using System.Threading.Tasks;
+using FluentAssertions;
+using LanguageExt;
+using Workflow.Core.Models;
+using Workflow.Persistence.Abstractions;
+using Workflow.Persistence.Models;
+using Xunit;
+
+/// <summary>
+/// Plan 13, G3: accepting, beginning and ending a run. Run against SQLite and the in-memory history here, and
+/// Postgres and NATS in the integration tests.
+/// </summary>
+public abstract class ExecutionRecordContract
+{
+    private static readonly DateTimeOffset Accepted = new(2026, 1, 2, 3, 4, 5, TimeSpan.Zero);
+
+    protected abstract IExecutionHistoryRepository History { get; }
+
+    /// <summary>Makes a workflow that runs can refer to.</summary>
+    protected virtual Task<Guid> WorkflowAsync() => Task.FromResult(Guid.NewGuid());
+
+    protected static WorkflowDefinition Definition() => new(
+        Guid.Empty,
+        "runs",
+        null,
+        new Version(1, 0, 0),
+        Arr<NodeDefinition>.Empty,
+        Arr<ConnectionDefinition>.Empty,
+        HashMap<string, VariableDefinition>.Empty);
+
+    [Fact]
+    public async Task Accepted_begun_and_ended()
+    {
+        var run = await this.AcceptAsync();
+        var pending = (await this.History.GetExecutionAsync(run.ExecutionId))!;
+        (pending.State, pending.StartedAt, pending.TriggeredBy, pending.WorkflowRevision).Should().Be((ExecutionState.Pending, Accepted, "ann", 3));
+        pending.Inputs.Should().BeNull("which inputs are secret isn't known yet");
+
+        var started = Accepted.AddSeconds(2);
+        (await this.History.BeginExecutionAsync(Begin(run) with { StartedAt = started, WorkflowRevision = 4, TriggeredBy = null })).Should().BeTrue();
+        var running = (await this.History.GetExecutionAsync(run.ExecutionId))!;
+        (running.State, running.StartedAt, running.TriggeredBy, running.WorkflowRevision).Should().Be((ExecutionState.Running, started, "ann", 4));
+        ((JsonElement?)JsonSerializer.SerializeToElement(running.Inputs))!.Value.GetProperty("x").GetInt32().Should().Be(1);
+
+        var ended = started.AddSeconds(3);
+        (await this.History.EndExecutionAsync(run.ExecutionId, ExecutionState.Failed, ended, "broken")).Should().Be(EndExecutionResult.Ended);
+        var over = (await this.History.GetExecutionAsync(run.ExecutionId))!;
+        (over.State, over.CompletedAt, over.Error, over.StartedAt).Should().Be((ExecutionState.Failed, ended, "broken", started));
+        over.Inputs.Should().ContainKey("x");
+    }
+
+    [Fact]
+    public async Task A_run_is_accepted_once()
+    {
+        var run = await this.AcceptAsync();
+        (await this.History.BeginExecutionAsync(Begin(run))).Should().BeTrue();
+
+        (await this.History.AcceptExecutionAsync(run with { TriggeredBy = "bob" })).Should().BeFalse();
+
+        var known = (await this.History.GetExecutionAsync(run.ExecutionId))!;
+        (known.State, known.TriggeredBy).Should().Be((ExecutionState.Running, "ann"));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Of_many_executors_one_begins_the_run(bool accepted)
+    {
+        var run = accepted ? await this.AcceptAsync() : await this.RunAsync();
+        var begins = Enumerable.Range(0, 10).Select(_ => Begin(run)).ToArray();
+
+        var results = await Task.WhenAll(begins.Select(b => Task.Run(() => this.History.BeginExecutionAsync(b))));
+
+        results.Count(r => r).Should().Be(1);
+        var winner = begins[Array.IndexOf(results, true)];
+        (await this.History.GetExecutionAsync(run.ExecutionId))!.BeginToken.Should().Be(winner.BeginToken);
+        (await this.History.BeginExecutionAsync(winner)).Should().BeTrue("its answer may have been lost, so it may ask again");
+        (await this.History.BeginExecutionAsync(Begin(run))).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task A_run_that_ended_is_not_begun()
+    {
+        var run = await this.AcceptAsync();
+        await this.History.EndExecutionAsync(run.ExecutionId, ExecutionState.Cancelled, Accepted, "Cancelled by ann");
+
+        (await this.History.BeginExecutionAsync(Begin(run))).Should().BeFalse();
+
+        (await this.History.GetExecutionAsync(run.ExecutionId))!.State.Should().Be(ExecutionState.Cancelled);
+    }
+
+    [Fact]
+    public async Task The_first_end_stays()
+    {
+        var run = await this.AcceptAsync();
+        await this.History.BeginExecutionAsync(Begin(run));
+        var states = new[] { ExecutionState.Completed, ExecutionState.Failed, ExecutionState.Cancelled };
+
+        var results = await Task.WhenAll(Enumerable.Range(0, 9).Select(i => Task.Run(
+            () => this.History.EndExecutionAsync(run.ExecutionId, states[i % 3], Accepted.AddSeconds(i), $"end {i}"))));
+
+        results.Should().OnlyContain(r => r == EndExecutionResult.Ended || r == EndExecutionResult.Unchanged);
+        var winner = Array.IndexOf(results, EndExecutionResult.Ended);
+        results.Count(r => r == EndExecutionResult.Ended).Should().Be(1);
+        var over = (await this.History.GetExecutionAsync(run.ExecutionId))!;
+        (over.State, over.CompletedAt, over.Error).Should().Be((states[winner % 3], Accepted.AddSeconds(winner), $"end {winner}"));
+    }
+
+    [Fact]
+    public async Task An_end_can_require_the_state_it_ends()
+    {
+        var run = await this.AcceptAsync();
+        (await this.History.EndExecutionAsync(run.ExecutionId, ExecutionState.Failed, Accepted, onlyFrom: ExecutionState.Running)).Should().Be(EndExecutionResult.Unchanged);
+        await this.History.BeginExecutionAsync(Begin(run));
+        (await this.History.EndExecutionAsync(run.ExecutionId, ExecutionState.Failed, Accepted, onlyFrom: ExecutionState.Pending)).Should().Be(EndExecutionResult.Unchanged);
+        (await this.History.GetExecutionAsync(run.ExecutionId))!.State.Should().Be(ExecutionState.Running);
+
+        (await this.History.EndExecutionAsync(run.ExecutionId, ExecutionState.Failed, Accepted, onlyFrom: ExecutionState.Running)).Should().Be(EndExecutionResult.Ended);
+    }
+
+    [Fact]
+    public async Task An_end_needs_a_record_and_a_final_state()
+    {
+        var unknown = Guid.NewGuid();
+        (await this.History.EndExecutionAsync(unknown, ExecutionState.Completed, Accepted)).Should().Be(EndExecutionResult.Missing);
+        (await this.History.GetExecutionAsync(unknown)).Should().BeNull();
+
+        var run = await this.AcceptAsync();
+        var end = () => this.History.EndExecutionAsync(run.ExecutionId, ExecutionState.Paused, Accepted);
+        await end.Should().ThrowAsync<ArgumentOutOfRangeException>();
+    }
+
+    [Fact]
+    public async Task Runs_are_found_by_state_and_age_oldest_first()
+    {
+        // The stores of some tests are shared, so look only at these runs, which are older than all others.
+        var old = new DateTimeOffset(2001, 1, 1, 0, 0, 0, TimeSpan.Zero);
+        var runs = new List<Guid>();
+        foreach (var day in new[] { 3, 1, 2, 4 })
+        {
+            runs.Add((await this.AcceptAsync(old.AddDays(day))).ExecutionId);
+        }
+
+        await this.History.EndExecutionAsync(runs[3], ExecutionState.Failed, Accepted);
+
+        async Task<Guid[]> Find(DateTimeOffset before, int limit)
+            => (await this.History.GetExecutionsInStateAsync(ExecutionState.Pending, before, limit)).Select(r => r.ExecutionId).ToArray();
+
+        (await Find(old.AddDays(10), 100)).Should().Equal(runs[1], runs[2], runs[0]);
+        (await Find(old.AddDays(10), 2)).Should().Equal(runs[1], runs[2]);
+        (await Find(old.AddDays(2), 100)).Should().Equal(new[] { runs[1] }, "the time is exclusive");
+    }
+
+    private static ExecutionRecord Begin(ExecutionRecord run) => run with
+    {
+        State = ExecutionState.Running,
+        Inputs = new Dictionary<string, object?> { ["x"] = 1 },
+        BeginToken = Guid.NewGuid(),
+    };
+
+    private async Task<ExecutionRecord> RunAsync(DateTimeOffset? at = null) => new(
+        Guid.NewGuid(),
+        await this.WorkflowAsync(),
+        ExecutionState.Pending,
+        at ?? Accepted,
+        Inputs: new Dictionary<string, object?> { ["password"] = "hunter2" },
+        TriggeredBy: "ann",
+        WorkflowRevision: 3);
+
+    private async Task<ExecutionRecord> AcceptAsync(DateTimeOffset? at = null)
+    {
+        var run = await this.RunAsync(at);
+        (await this.History.AcceptExecutionAsync(run)).Should().BeTrue();
+        return run;
+    }
+}

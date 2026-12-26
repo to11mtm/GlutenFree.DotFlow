@@ -23,6 +23,7 @@ using Workflow.Modules.Abstractions;
 using Workflow.Persistence.Abstractions;
 using Workflow.Persistence.Models;
 using Xunit;
+using Workflow.Tests.Persistence;
 #pragma warning disable SA1204 // StaticElementsMustAppearBeforeInstanceElements
 
 /// <summary>
@@ -152,7 +153,7 @@ public class ErrorBoundaryTests : TestKit
         // failNode ──[output]──► catchNode
         // failNode ──[output]──► finallyNode  (two connections from same source port)
         var captured = new List<NodeExecutionRecord>();
-        var histRepo = new CapturingHistoryRepository(captured);
+        var histRepo = new InMemoryExecutionHistory(captured);
 
         var registry = new InMemoryModuleRegistry(skipValidation: true);
         registry.RegisterModule(new StubFailingModule("mod.fail3"));
@@ -215,7 +216,7 @@ public class ErrorBoundaryTests : TestKit
     // ── Test 4: Boundary-handled failure does NOT double-write terminal status to history ─────────
 
     /// <summary>
-    /// When a boundary catches a failure, <c>UpdateExecutionStatusAsync(Failed)</c> must NOT
+    /// When a boundary catches a failure, an end as <c>Failed</c> must NOT
     /// be called for the parent execution — only the node record (state=Failed) + catch node
     /// records should appear. Regression guard for the open 2.1.5 double-write follow-up~ 🛡️
     /// </summary>
@@ -223,8 +224,7 @@ public class ErrorBoundaryTests : TestKit
     public void ErrorBoundary_CaughtFailure_DoesNotCallUpdateStatusFailed()
     {
         // Arrange — use a tracking history repository that records UpdateExecutionStatus calls
-        var statusUpdates = new List<(Guid id, ExecutionState state)>();
-        var trackingRepo = new TrackingHistoryRepository(statusUpdates);
+        var trackingRepo = new InMemoryExecutionHistory();
 
         var registry = new InMemoryModuleRegistry(skipValidation: true);
         registry.RegisterModule(new StubFailingModule("mod.fail4"));
@@ -264,14 +264,14 @@ public class ErrorBoundaryTests : TestKit
         parentProbe.FishForMessage(m => m is WorkflowCompleted or WorkflowFailed, TimeSpan.FromSeconds(5));
         Thread.Sleep(200);
 
-        // Assert — no UpdateExecutionStatusAsync(Failed) should have been called for the parent
-        var failedUpdates = statusUpdates
-            .Where(u => u.id == executionId && u.state == ExecutionState.Failed)
+        // Assert — no end as Failed should have been written for the parent
+        var failedUpdates = trackingRepo.Ends
+            .Where(u => u.Id == executionId && u.State == ExecutionState.Failed)
             .ToList();
 
         failedUpdates.Should().BeEmpty(
             because: "the boundary swallowed the failure — " +
-                     "UpdateExecutionStatus(Failed) should not be called for the parent execution");
+                     "no Failed end should be written for the parent execution");
     }
 
     // ── Test 5: Nested boundaries — inner catches before outer ───────────────────────────────────
@@ -285,7 +285,7 @@ public class ErrorBoundaryTests : TestKit
     public void ErrorBoundary_Nested_InnerCatchesBeforeOuter()
     {
         var captured = new List<NodeExecutionRecord>();
-        var histRepo = new CapturingHistoryRepository(captured);
+        var histRepo = new InMemoryExecutionHistory(captured);
 
         var registry = new InMemoryModuleRegistry(skipValidation: true);
         registry.RegisterModule(new StubFailingModule("mod.inner.fail"));
@@ -394,76 +394,6 @@ public class ErrorBoundaryTests : TestKit
 
         public Task<ModuleResult> ExecuteAsync(ModuleExecutionContext ctx, CancellationToken ct = default)
             => Task.FromResult(ModuleResult.Ok(new Dictionary<string, object?> { ["output"] = $"{ctx.NodeId}-ok" }));
-    }
-
-    /// <summary>Thread-safe capturing history repository~ 💾</summary>
-    private sealed class CapturingHistoryRepository : IExecutionHistoryRepository
-    {
-        private readonly List<NodeExecutionRecord> _records;
-        public CapturingHistoryRepository(List<NodeExecutionRecord> records) => _records = records;
-
-        public Task<Guid> CreateExecutionAsync(ExecutionRecord record, CancellationToken ct = default)
-            => Task.FromResult(record.ExecutionId);
-
-        public Task RecordNodeExecutionAsync(NodeExecutionRecord nodeRecord, CancellationToken ct = default)
-        {
-            lock (_records)
-            {
-                _records.Add(nodeRecord);
-            }
-
-            return Task.CompletedTask;
-        }
-
-        public Task UpdateExecutionStatusAsync(Guid id, ExecutionState state,
-            DateTimeOffset? endTime = null, string? error = null, CancellationToken ct = default)
-            => Task.CompletedTask;
-
-        public Task<IReadOnlyList<NodeExecutionRecord>> GetNodeExecutionsAsync(Guid id,
-            CancellationToken ct = default)
-            => Task.FromResult<IReadOnlyList<NodeExecutionRecord>>(new List<NodeExecutionRecord>());
-
-        public Task<ExecutionRecord?> GetExecutionAsync(Guid id, CancellationToken ct = default)
-            => Task.FromResult<ExecutionRecord?>(null);
-
-        public Task<PagedResult<ExecutionRecord>> GetExecutionsForWorkflowAsync(
-            Guid workflowId, ExecutionFilter filter, Pagination pagination, CancellationToken ct = default)
-            => Task.FromResult(new PagedResult<ExecutionRecord>(new List<ExecutionRecord>(), 0, 1, 20));
-    }
-
-    /// <summary>History repository that tracks UpdateExecutionStatus calls~ 📊</summary>
-    private sealed class TrackingHistoryRepository : IExecutionHistoryRepository
-    {
-        private readonly List<(Guid, ExecutionState)> _updates;
-        public TrackingHistoryRepository(List<(Guid, ExecutionState)> updates) => _updates = updates;
-
-        public Task<Guid> CreateExecutionAsync(ExecutionRecord record, CancellationToken ct = default)
-            => Task.FromResult(record.ExecutionId);
-
-        public Task RecordNodeExecutionAsync(NodeExecutionRecord nodeRecord, CancellationToken ct = default)
-            => Task.CompletedTask;
-
-        public Task UpdateExecutionStatusAsync(Guid id, ExecutionState state,
-            DateTimeOffset? endTime = null, string? error = null, CancellationToken ct = default)
-        {
-            lock (_updates)
-            {
-                _updates.Add((id, state));
-            }
-
-            return Task.CompletedTask;
-        }
-
-        public Task<IReadOnlyList<NodeExecutionRecord>> GetNodeExecutionsAsync(Guid id,
-            CancellationToken ct = default)
-            => Task.FromResult<IReadOnlyList<NodeExecutionRecord>>(new List<NodeExecutionRecord>());
-
-        public Task<ExecutionRecord?> GetExecutionAsync(Guid id, CancellationToken ct = default)
-            => Task.FromResult<ExecutionRecord?>(null);
-
-        public Task<PagedResult<ExecutionRecord>> GetExecutionsForWorkflowAsync(
-            Guid workflowId, ExecutionFilter filter, Pagination pagination, CancellationToken ct = default)
-            => Task.FromResult(new PagedResult<ExecutionRecord>(new List<ExecutionRecord>(), 0, 1, 20));
     }
 }
 

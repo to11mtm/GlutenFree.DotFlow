@@ -84,6 +84,23 @@ public sealed class ExecutionRecoveryTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task ARunThatWasAcceptedButNeverPlaced_IsFailedByTheCoordinator()
+    {
+        var id = Guid.NewGuid();
+        var recent = Guid.NewGuid();
+        foreach (var (run, age) in new[] { (id, 6), (recent, 0) })
+        {
+            await this.harness.History.AcceptExecutionAsync(new ExecutionRecord(run, Guid.NewGuid(), ExecutionState.Pending, DateTimeOffset.UtcNow.AddMinutes(-age)));
+        }
+
+        await this.harness.AddNodeAsync("n1", placement: new ExecutionPlacementOptions { PendingScanInterval = TimeSpan.FromMilliseconds(500) });
+
+        await ClusterHarness.Eventually(async () => (await this.harness.History.GetExecutionAsync(id))!.State == ExecutionState.Failed, 60);
+        (await this.harness.History.GetExecutionAsync(id))!.Error.Should().Be(LeftBehindRuns.NeverStarted);
+        (await this.harness.History.GetExecutionAsync(recent))!.State.Should().Be(ExecutionState.Pending);
+    }
+
+    [Fact]
     public async Task AnEntityStoppedWhileItsClaimIsUnderWay_HandsTheRunBack()
     {
         // The claim went through but nobody is left to hear it: the row would name a live node that doesn't run it.
@@ -182,7 +199,7 @@ public sealed class ExecutionRecoveryTests : IAsyncLifetime
     {
         var n1 = await this.harness.AddNodeAsync("n1");
         var id = await this.OrphanAsync(resumable: true, withHistory: true);
-        await this.harness.History.UpdateExecutionStatusAsync(id, ExecutionState.Completed, DateTimeOffset.UtcNow);
+        await this.harness.History.EndExecutionAsync(id, ExecutionState.Completed, DateTimeOffset.UtcNow);
 
         n1.Region.Tell(new RecoverExecution(id, DeadOwner));
 

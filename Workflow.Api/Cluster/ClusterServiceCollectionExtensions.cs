@@ -86,7 +86,10 @@ public static class ClusterServiceCollectionExtensions
             Codec = sp.GetService<ExecutionCheckpointCodec>() ?? ExecutionCheckpointCodec.Default,
             Drain = sp.GetRequiredService<NodeDrain>(),
             LoggerFactory = sp.GetService<ILoggerFactory>(),
-            Options = sp.GetService<ExecutionPlacementOptions>() ?? new ExecutionPlacementOptions(),
+            Options = sp.GetService<ExecutionPlacementOptions>() ?? new ExecutionPlacementOptions
+            {
+                PendingLimit = TimeSpan.FromSeconds((sp.GetService<Workflow.Api.Execution.RunCleanupOptions>() ?? new()).PendingLimitSeconds),
+            },
         };
         return ExecutionSharding.Start(sp.GetRequiredService<ActorSystem>(), placement);
     }

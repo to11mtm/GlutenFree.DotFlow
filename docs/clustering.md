@@ -112,7 +112,7 @@ down one node after another.
 
 A node that is asked to stop:
 
-1. takes no new runs; they start on the other nodes;
+1. takes no new runs; other nodes take those that belong to them, and the rest wait for this node to leave (see below);
 2. waits for its own runs to finish, up to `Cluster:DrainTimeoutSeconds` (default 30);
 3. leaves the cluster. Runs that still aren't finished are marked Failed or resumed by another node within seconds.
 
@@ -122,6 +122,9 @@ For a rolling update, stop one node at a time and wait until it is back and read
   `TimeoutStopSec` in systemd) must be at least the drain timeout **plus 30 seconds**. A node that is killed earlier is
   treated as a dead node.
 - **Long runs:** set the drain timeout above your longest normal run, or turn on resume for those workflows.
+- **Starts during a stop:** a new run that belongs to the stopping node is tried again for 15 seconds. If the node still isn't
+  gone, the caller gets `503`, the run hasn't started, and it is later marked Failed as "never started". Callers should repeat a
+  start that gets `503`.
 - Requests that wait for a run (`/execute/sync`) keep the process alive until they are answered or the time is up.
 
 ---

@@ -40,43 +40,93 @@ public sealed class SqliteExecutionHistoryRepository : IExecutionHistoryReposito
     public async Task<Guid> CreateExecutionAsync(ExecutionRecord record, CancellationToken ct = default)
     {
         var id = record.ExecutionId == Guid.Empty ? Guid.NewGuid() : record.ExecutionId;
-
-        var entity = new ExecutionEntity
-        {
-            Id = id.ToString(),
-            WorkflowId = record.WorkflowId.ToString(),
-            State = record.State.ToString(),
-            StartedAt = record.StartedAt.ToString("O"),
-            CompletedAt = record.CompletedAt?.ToString("O"),
-            Inputs = record.Inputs is not null ? JsonSerializer.Serialize(record.Inputs, JsonOptions) : null,
-            Outputs = record.Outputs is not null ? JsonSerializer.Serialize(record.Outputs, JsonOptions) : null,
-            Error = record.Error,
-            TriggeredBy = record.TriggeredBy,
-            WorkflowRevision = record.WorkflowRevision,
-        };
-
         await using var db = _factory.Create();
-        await db.InsertAsync(entity, token: ct).ConfigureAwait(false);
+        await db.InsertAsync(ToEntity(id, record), token: ct).ConfigureAwait(false);
         return id;
     }
 
     /// <inheritdoc/>
-    public async Task UpdateExecutionStatusAsync(
+    public Task<bool> AcceptExecutionAsync(ExecutionRecord record, CancellationToken ct = default)
+        => TryInsertAsync(record with { State = ExecutionState.Pending, Inputs = null, BeginToken = null }, ct);
+
+    /// <inheritdoc/>
+    public async Task<bool> BeginExecutionAsync(ExecutionRecord record, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(record.BeginToken);
+        var entity = ToEntity(record.ExecutionId, record with { State = ExecutionState.Running });
+        var pending = nameof(ExecutionState.Pending);
+        var running = nameof(ExecutionState.Running);
+
+        await using (var db = _factory.Create())
+        {
+            // The same token: this executor's own begin went through and only the answer was lost.
+            var updated = await db.Executions
+                .Where(e => e.Id == entity.Id && (e.State == pending || (e.State == running && e.BeginToken == entity.BeginToken)))
+                .Set(e => e.State, running)
+                .Set(e => e.StartedAt, entity.StartedAt)
+                .Set(e => e.Inputs, entity.Inputs)
+                .Set(e => e.TriggeredBy, e => entity.TriggeredBy ?? e.TriggeredBy)
+                .Set(e => e.WorkflowRevision, entity.WorkflowRevision)
+                .Set(e => e.BeginToken, entity.BeginToken)
+                .UpdateAsync(token: ct)
+                .ConfigureAwait(false);
+            if (updated == 1)
+            {
+                return true;
+            }
+        }
+
+        return await TryInsertAsync(record with { State = ExecutionState.Running }, ct).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc/>
+    public async Task<EndExecutionResult> EndExecutionAsync(
         Guid executionId,
         ExecutionState state,
-        DateTimeOffset? endTime = null,
+        DateTimeOffset endTime,
         string? error = null,
+        ExecutionState? onlyFrom = null,
         CancellationToken ct = default)
     {
+        ExecutionStates.RequireTerminal(state);
+        var id = executionId.ToString();
+        var completedAt = endTime.ToString("O");
         await using var db = _factory.Create();
-        var idStr = executionId.ToString();
-        await db.Executions
-            .Where(e => e.Id == idStr)
+        var ended = await db.Executions
+            .Where(e => e.Id == id)
+            .Where(Unfinished(onlyFrom))
             .Set(e => e.State, state.ToString())
-            .Set(e => e.CompletedAt, endTime.HasValue ? endTime.Value.ToString("O") : null)
+            .Set(e => e.CompletedAt, completedAt)
             .Set(e => e.Error, error)
             .UpdateAsync(token: ct)
             .ConfigureAwait(false);
+        if (ended == 1)
+        {
+            return EndExecutionResult.Ended;
+        }
+
+        return await db.Executions.AnyAsync(e => e.Id == id, token: ct).ConfigureAwait(false)
+            ? EndExecutionResult.Unchanged
+            : EndExecutionResult.Missing;
+    }
+
+    /// <inheritdoc/>
+    public async Task<IReadOnlyList<ExecutionRecord>> GetExecutionsInStateAsync(
+        ExecutionState state,
+        DateTimeOffset startedBefore,
+        int limit,
+        CancellationToken ct = default)
+    {
+        var name = state.ToString();
+        var before = startedBefore.ToString("O");
+        await using var db = _factory.Create();
+        var items = await db.Executions
+            .Where(e => e.State == name && string.Compare(e.StartedAt, before, StringComparison.Ordinal) < 0)
+            .OrderBy(e => e.StartedAt)
+            .Take(limit)
+            .ToListAsync(token: ct)
+            .ConfigureAwait(false);
+        return items.Select(MapToRecord).ToList();
     }
 
     /// <inheritdoc/>
@@ -187,6 +237,56 @@ public sealed class SqliteExecutionHistoryRepository : IExecutionHistoryReposito
 
     // ── Helpers ──────────────────────────────────────────────────────────────
 
+    private static ExecutionEntity ToEntity(Guid id, ExecutionRecord record) =>
+        new ExecutionEntity
+    {
+        Id = id.ToString(),
+        WorkflowId = record.WorkflowId.ToString(),
+        State = record.State.ToString(),
+        StartedAt = record.StartedAt.ToString("O"),
+        CompletedAt = record.CompletedAt?.ToString("O"),
+        Inputs = record.Inputs is not null ? JsonSerializer.Serialize(record.Inputs, JsonOptions) : null,
+        Outputs = record.Outputs is not null ? JsonSerializer.Serialize(record.Outputs, JsonOptions) : null,
+        Error = record.Error,
+        TriggeredBy = record.TriggeredBy,
+        WorkflowRevision = record.WorkflowRevision,
+        BeginToken = record.BeginToken?.ToString(),
+    };
+
+    private static System.Linq.Expressions.Expression<Func<ExecutionEntity, bool>> Unfinished(ExecutionState? onlyFrom)
+    {
+        if (onlyFrom is { } state)
+        {
+            var name = state.ToString();
+            return e => e.State == name;
+        }
+
+        return e => e.State != nameof(ExecutionState.Completed)
+            && e.State != nameof(ExecutionState.Failed)
+            && e.State != nameof(ExecutionState.Cancelled);
+    }
+
+    // Inserts the run unless there already is one with this id. Any other failure is thrown.
+    private async Task<bool> TryInsertAsync(ExecutionRecord record, CancellationToken ct)
+    {
+        try
+        {
+            await CreateExecutionAsync(record, ct).ConfigureAwait(false);
+            return true;
+        }
+        catch (Exception) when (!ct.IsCancellationRequested)
+        {
+            // Most likely the id is taken, which is an answer and not a failure. Ask, rather than read driver error codes.
+            if (await GetExecutionAsync(record.ExecutionId, ct).ConfigureAwait(false) is not { } existing)
+            {
+                throw;
+            }
+
+            // Ours after all: the insert went through and only the answer was lost.
+            return record.BeginToken is not null && existing.BeginToken == record.BeginToken;
+        }
+    }
+
     private static ExecutionRecord MapToRecord(ExecutionEntity entity)
     {
         return new ExecutionRecord(
@@ -205,7 +305,8 @@ public sealed class SqliteExecutionHistoryRepository : IExecutionHistoryReposito
                 : null,
             Error: entity.Error,
             TriggeredBy: entity.TriggeredBy,
-            WorkflowRevision: entity.WorkflowRevision);
+            WorkflowRevision: entity.WorkflowRevision,
+            BeginToken: entity.BeginToken is null ? null : Guid.Parse(entity.BeginToken));
     }
 
     private static NodeExecutionRecord MapToNodeRecord(ExecutionNodeEntity entity)

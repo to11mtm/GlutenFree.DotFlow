@@ -31,5 +31,27 @@ public sealed record ExecutorLifecycleOptions
     /// Gets how long after the grace period to wait for outstanding persistence acks before
     /// stopping anyway (a hung write must not keep the actor alive forever).
     /// </summary>
+    /// <remarks>
+    /// Without clustering it doesn't apply to the end of the run: the executor stays until that is saved, because
+    /// nobody else would save it. In a cluster the execution entity finishes the job.
+    /// </remarks>
     public TimeSpan PersistenceAckTimeout { get; init; } = TimeSpan.FromSeconds(30);
+
+    /// <summary>
+    /// Gets the first wait before the begin or the end of a run is written again after a failure; it doubles up to
+    /// <see cref="RecordRetryMaxDelay"/>.
+    /// </summary>
+    public TimeSpan RecordRetryDelay { get; init; } = TimeSpan.FromSeconds(1);
+
+    /// <summary>Gets the longest wait between those attempts.</summary>
+    public TimeSpan RecordRetryMaxDelay { get; init; } = TimeSpan.FromSeconds(30);
+
+    /// <summary>Gets how long to keep trying to write the begin of a run. After that it fails, without having run a node.</summary>
+    public TimeSpan BeginTimeLimit { get; init; } = TimeSpan.FromMinutes(1);
+
+    /// <summary>Gets the wait after attempt number <paramref name="attempt"/> (0-based) failed.</summary>
+    /// <param name="attempt">The attempt that just failed.</param>
+    /// <returns>The delay.</returns>
+    internal TimeSpan RecordBackoff(int attempt)
+        => TimeSpan.FromTicks((long)Math.Min(RecordRetryDelay.Ticks * Math.Pow(2, Math.Min(attempt, 20)), RecordRetryMaxDelay.Ticks));
 }
