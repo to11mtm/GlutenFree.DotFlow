@@ -470,7 +470,7 @@ public sealed class GuardedHistory : IExecutionHistoryRepository
     }
 
     public async Task<EndExecutionResult> EndExecutionAsync(
-        Guid executionId, ExecutionState state, DateTimeOffset endTime, string? error = null, ExecutionState? onlyFrom = null, CancellationToken ct = default)
+        Guid executionId, ExecutionState state, DateTimeOffset endTime, string? error = null, ExecutionState? onlyFrom = null, IReadOnlyDictionary<string, object?>? outputs = null, CancellationToken ct = default)
     {
         this.Guard();
         if (this.UpdateGate is { } gate)
@@ -485,7 +485,7 @@ public sealed class GuardedHistory : IExecutionHistoryRepository
             throw new InvalidOperationException("history is down");
         }
 
-        var result = await this.inner.EndExecutionAsync(executionId, state, endTime, error, onlyFrom, ct).ConfigureAwait(false);
+        var result = await this.inner.EndExecutionAsync(executionId, state, endTime, error, onlyFrom, outputs, ct).ConfigureAwait(false);
         if (result == EndExecutionResult.Ended)
         {
             this.StatusWrites.Enqueue((executionId, state, error));

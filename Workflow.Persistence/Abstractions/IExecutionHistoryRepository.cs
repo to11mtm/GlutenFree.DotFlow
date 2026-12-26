@@ -44,6 +44,10 @@ public interface IExecutionHistoryRepository
     /// <param name="endTime">When it ended.</param>
     /// <param name="error">Why, for a failed or cancelled run.</param>
     /// <param name="onlyFrom">Ends the run only if it is in this state (<c>null</c>: any unfinished state).</param>
+    /// <param name="outputs">
+    /// The results of a completed run. Pass values that are sure to serialise: this call fails if they don't.
+    /// <c>null</c> says that there are none to show, an empty map that the run had no results.
+    /// </param>
     /// <param name="ct">Cancellation token.</param>
     /// <returns>Whether this call ended it.</returns>
     Task<EndExecutionResult> EndExecutionAsync(
@@ -52,6 +56,7 @@ public interface IExecutionHistoryRepository
         DateTimeOffset endTime,
         string? error = null,
         ExecutionState? onlyFrom = null,
+        IReadOnlyDictionary<string, object?>? outputs = null,
         CancellationToken ct = default);
 
     /// <summary>Gets the oldest runs of all workflows in <paramref name="state"/> that started before a time.</summary>

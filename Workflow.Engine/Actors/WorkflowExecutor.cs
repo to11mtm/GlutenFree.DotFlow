@@ -2470,25 +2470,23 @@ public partial class WorkflowExecutor : ReceiveActor
     private Dictionary<string, object?> GatherWorkflowOutputs()
     {
         var outputs = new Dictionary<string, object?>();
-
-        // Get outputs from end nodes (nodes with no successors)
-        var endNodes = _nodeSuccessors
-            .Where(kv => kv.Value.Count == 0)
-            .Select(kv => kv.Key);
-
-        foreach (var endNodeId in endNodes)
+        foreach (var (endNodeId, nodeOutputs) in EndNodeOutputs())
         {
-            if (_nodeOutputs.TryGetValue(endNodeId, out var nodeOutputs))
+            foreach (var (key, value) in nodeOutputs)
             {
-                foreach (var (key, value) in nodeOutputs)
-                {
-                    outputs[$"{endNodeId}.{key}"] = value;
-                }
+                outputs[$"{endNodeId}.{key}"] = value;
             }
         }
 
         return outputs;
     }
+
+    // The end nodes that have outputs, copied.
+    private List<KeyValuePair<string, Dictionary<string, object?>>> EndNodeOutputs()
+        => _nodeSuccessors
+            .Where(kv => kv.Value.Count == 0 && _nodeOutputs.ContainsKey(kv.Key))
+            .Select(kv => KeyValuePair.Create(kv.Key, new Dictionary<string, object?>(_nodeOutputs[kv.Key])))
+            .ToList();
 
     /// <summary>
     /// Completes the workflow successfully.
@@ -2524,7 +2522,7 @@ public partial class WorkflowExecutor : ReceiveActor
             _completedNodes.Count,
             _definition.Nodes.Count);
 
-        QueueEndRun(ExecutionState.Completed, now);
+        QueueEndRun(ExecutionState.Completed, now, endNodes: EndNodeOutputs());
 
         // Save final snapshot~ 💾
         SaveSnapshotAsync();

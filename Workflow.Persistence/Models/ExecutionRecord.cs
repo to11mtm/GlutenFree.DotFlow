@@ -11,7 +11,9 @@ using Workflow.Core.Models;
 /// </summary>
 /// <remarks>
 /// <c>WorkflowRevision</c> is the workflow revision that ran; null when unknown. <c>BeginToken</c> names the executor
-/// that began the run, so that repeating a begin whose answer was lost isn't taken for a second executor.
+/// that began the run, so that repeating a begin whose answer was lost isn't taken for a second executor. <c>Outputs</c>
+/// are a completed run's results as <c>{nodeId}.{port}</c>; null when there are none to show: the run didn't complete, or
+/// they couldn't be saved.
 /// </remarks>
 public record ExecutionRecord(
     Guid ExecutionId,

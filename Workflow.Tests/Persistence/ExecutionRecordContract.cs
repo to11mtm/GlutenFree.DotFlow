@@ -117,6 +117,32 @@ public abstract class ExecutionRecordContract
     }
 
     [Fact]
+    public async Task The_outputs_are_saved_with_the_end_and_stay()
+    {
+        var run = await this.AcceptAsync();
+        await this.History.BeginExecutionAsync(Begin(run));
+        var outputs = new Dictionary<string, object?> { ["last.total"] = JsonSerializer.SerializeToElement(new { sum = 12.5 }), ["last.note"] = null };
+        await this.History.EndExecutionAsync(run.ExecutionId, ExecutionState.Completed, Accepted, outputs: outputs);
+        await this.History.EndExecutionAsync(run.ExecutionId, ExecutionState.Completed, Accepted, outputs: new Dictionary<string, object?> { ["last.total"] = 1 });
+
+        var saved = (await this.History.GetExecutionAsync(run.ExecutionId))!;
+        JsonSerializer.Serialize(saved.Outputs!.OrderBy(o => o.Key).ToDictionary(o => o.Key, o => o.Value))
+            .Should().Be("""{"last.note":null,"last.total":{"sum":12.5}}""");
+        saved.Inputs.Should().ContainKey("x");
+    }
+
+    [Fact]
+    public async Task No_results_and_lost_results_are_different()
+    {
+        var (none, lost) = (await this.AcceptAsync(), await this.AcceptAsync());
+        await this.History.EndExecutionAsync(none.ExecutionId, ExecutionState.Completed, Accepted, outputs: new Dictionary<string, object?>());
+        await this.History.EndExecutionAsync(lost.ExecutionId, ExecutionState.Completed, Accepted);
+
+        (await this.History.GetExecutionAsync(none.ExecutionId))!.Outputs.Should().NotBeNull().And.BeEmpty();
+        (await this.History.GetExecutionAsync(lost.ExecutionId))!.Outputs.Should().BeNull();
+    }
+
+    [Fact]
     public async Task An_end_can_require_the_state_it_ends()
     {
         var run = await this.AcceptAsync();

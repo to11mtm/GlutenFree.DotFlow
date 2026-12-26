@@ -5,9 +5,14 @@
 namespace Workflow.Tests.Integration.Persistence;
 
 using System;
+using System.Collections.Generic;
 using System.Threading.Tasks;
+using FluentAssertions;
+using Npgsql;
 using Testcontainers.PostgreSql;
+using Workflow.Core.Models;
 using Workflow.Persistence.Abstractions;
+using Workflow.Persistence.Models;
 using Workflow.Persistence.Nats;
 using Workflow.Persistence.Postgres;
 using Workflow.Tests.Persistence;
@@ -50,6 +55,20 @@ public sealed class PostgresExecutionRecordTests : ExecutionRecordContract, ICla
     protected override IExecutionHistoryRepository History => this.server.Provider.ExecutionHistory;
 
     protected override Task<Guid> WorkflowAsync() => this.server.Provider.Workflows.CreateAsync(Definition());
+
+    /// <summary>Why the executor can't rely on JSON being storable (<c>WorkflowExecutor.RunRecord.cs</c>).</summary>
+    [Fact]
+    public async Task A_null_character_is_refused_but_the_run_can_still_end()
+    {
+        var id = Guid.NewGuid();
+        await this.History.AcceptExecutionAsync(new ExecutionRecord(id, await this.WorkflowAsync(), ExecutionState.Pending, DateTimeOffset.UtcNow));
+
+        var end = () => this.History.EndExecutionAsync(
+            id, ExecutionState.Completed, DateTimeOffset.UtcNow, outputs: new Dictionary<string, object?> { ["a.b"] = "x\0y" });
+
+        await end.Should().ThrowAsync<PostgresException>();
+        (await this.History.EndExecutionAsync(id, ExecutionState.Completed, DateTimeOffset.UtcNow)).Should().Be(EndExecutionResult.Ended);
+    }
 }
 
 /// <summary>The contract against NATS.</summary>

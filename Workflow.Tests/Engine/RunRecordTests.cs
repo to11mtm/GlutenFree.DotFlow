@@ -6,7 +6,9 @@ namespace Workflow.Tests.Engine;
 
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Akka.Actor;
@@ -18,6 +20,7 @@ using Workflow.Engine.Actors;
 using Workflow.Engine.Cluster;
 using Workflow.Engine.Messages;
 using Workflow.Engine.Models;
+using Workflow.Modules.Abstractions;
 using Workflow.Persistence.Abstractions;
 using Workflow.Persistence.Models;
 using Workflow.Tests.Findings;
@@ -32,6 +35,7 @@ public sealed class RunRecordTests : TestKit
     private readonly FlakyHistory history = new();
     private readonly PassModule node = new("record.a");
     private readonly Guid id = Guid.NewGuid();
+    private OutputModule? outputNode;
 
     private ExecutorLifecycleOptions options = new()
     {
@@ -130,6 +134,81 @@ public sealed class RunRecordTests : TestKit
     }
 
     [Fact]
+    public void TheOutputsOfTheEndNodes_AreSavedWithTheRun()
+    {
+        var outputs = this.Complete(
+            new[] { FindingDefs.Node("a", "record.a"), FindingDefs.Node("z", "record.out") },
+            new[] { FindingDefs.Edge("a", "output", "z", "input") },
+            new() { ["total"] = new Total(3, "eur"), ["none"] = null });
+
+        Json(outputs).Should().Be("""{"z.none":null,"z.total":{"sum":3,"currency":"eur"}}""");
+    }
+
+    [Fact]
+    public void SecretsInOutputs_AreMasked_ByPortName_AndInsideObjects()
+    {
+        // Too short to be searched for, so "pin" is known only by the port's name.
+        var outputs = this.Complete(
+            new[] { FindingDefs.Node("z", "record.out") },
+            Array.Empty<ConnectionDefinition>(),
+            new() { ["pin"] = "12", ["total"] = new Total(3, "key sk-live-123") },
+            new VariableDefinition("pin", PropertyType.String, FindingDefs.Json("12"), IsSecret: true),
+            new VariableDefinition("key", PropertyType.String, FindingDefs.Json("sk-live-123"), IsSecret: true));
+
+        outputs!.Keys.Should().BeEquivalentTo("z.pin", "z.total");
+        outputs["z.pin"].Should().Be(SecretRedactor.Mask);
+        ((JsonElement)outputs["z.total"]!).GetProperty("currency").GetString().Should().Be("key " + SecretRedactor.Mask);
+    }
+
+    [Fact]
+    public void AnOutputThatCannotBeSerialised_DoesNotChangeThatTheRunCompleted()
+    {
+        this.Complete(
+            new[] { FindingDefs.Node("z", "record.out") },
+            Array.Empty<ConnectionDefinition>(),
+            new() { ["ok"] = 1, ["bad"] = double.NaN }).Should().BeNull();
+    }
+
+    [Fact]
+    public void ValuesThatTheStoreRefuses_AreLeftOut_AndTheRunStillRunsAndCompletes()
+    {
+        this.history.RefuseValues = true;
+
+        this.Complete(new[] { FindingDefs.Node("z", "record.out") }, Array.Empty<ConnectionDefinition>(), new() { ["text"] = "refused" })
+            .Should().BeNull();
+
+        this.history[this.id]!.Inputs.Should().BeNull();
+        this.outputNode!.Calls.Should().Be(1);
+    }
+
+    [Theory]
+    [InlineData(50)]
+    [InlineData(150)]
+    [InlineData(250)]
+    [InlineData(350)]
+    public void WhenTheDatabaseComesBack_TheOutputsAreStillSaved(int milliseconds)
+    {
+        // Between two of the attempts, which are 100 ms apart: before the second, third, fourth or fifth.
+        this.history.AwayFromFirstEnd = TimeSpan.FromMilliseconds(milliseconds);
+
+        this.Complete(new[] { FindingDefs.Node("z", "record.out") }, Array.Empty<ConnectionDefinition>(), new() { ["n"] = 1 })
+            .Should().ContainKey("z.n");
+    }
+
+    [Fact]
+    public async Task AFailedRun_HasNoOutputs()
+    {
+        await this.AcceptAsync();
+        this.options = this.options with { BeginTimeLimit = TimeSpan.Zero };
+        this.history.FailBegins = 1;
+        var executor = this.Watch(this.Executor());
+        executor.Tell(new StartExecution(this.id));
+
+        this.ExpectTerminated(executor);
+        (this.history[this.id]!.State, this.history[this.id]!.Outputs).Should().Be((ExecutionState.Failed, null));
+    }
+
+    [Fact]
     public async Task ARunCancelledWhileItsStartIsBeingRecorded_EndsAsCancelled_AndRunsNothing()
     {
         await this.AcceptAsync();
@@ -200,15 +279,33 @@ public sealed class RunRecordTests : TestKit
     private Task AcceptAsync(DateTimeOffset? at = null)
         => this.history.AcceptExecutionAsync(new ExecutionRecord(this.id, Guid.NewGuid(), ExecutionState.Pending, at ?? DateTimeOffset.UtcNow));
 
+    private sealed record Total(int Sum, string Currency);
+
+    private static string Json(IReadOnlyDictionary<string, object?>? outputs)
+        => JsonSerializer.Serialize(new SortedDictionary<string, object?>(outputs!.ToDictionary(o => o.Key, o => o.Value), StringComparer.Ordinal));
+
+    // Runs the workflow to its end, which must be Completed.
+    private IReadOnlyDictionary<string, object?>? Complete(
+        NodeDefinition[] nodes, ConnectionDefinition[] connections, Dictionary<string, object?> outputs, params VariableDefinition[] variables)
+    {
+        this.outputNode = new OutputModule("record.out", outputs);
+        var executor = this.Watch(this.Executor(FindingDefs.Definition(nodes, connections, variables)));
+        executor.Tell(new StartExecution(this.id));
+
+        this.ExpectTerminated(executor);
+        this.history[this.id]!.State.Should().Be(ExecutionState.Completed);
+        return this.history[this.id]!.Outputs;
+    }
+
     private IActorRef Executor(WorkflowDefinition? definition = null)
     {
         definition ??= FindingDefs.Definition(new[] { FindingDefs.Node("a", "record.a") }, Array.Empty<ConnectionDefinition>());
-        var services = FindingDefs.Services(new[] { this.node }, s =>
+        var services = FindingDefs.Services(new IWorkflowModule[] { this.node, this.outputNode ?? new OutputModule("record.out", new()) }, s =>
         {
             s.AddSingleton(this.options);
             s.AddSingleton<IExecutionHistoryRepository>(this.history);
         });
-        return this.Sys.ActorOf(WorkflowExecutor.Props(this.id, definition, new Dictionary<string, object?>(), services));
+        return this.Sys.ActorOf(WorkflowExecutor.Props(this.id, definition, new Dictionary<string, object?> { ["in"] = 1 }, services));
     }
 
     private void ExpectTerminated(params IActorRef[] executors)
@@ -222,6 +319,7 @@ public sealed class RunRecordTests : TestKit
     {
         private int beginAttempts;
         private int endAttempts;
+        private Stopwatch? firstEnd;
 
         public volatile int FailBegins;
 
@@ -229,6 +327,12 @@ public sealed class RunRecordTests : TestKit
 
         /// <summary>How many begins are written, but answered with a failure.</summary>
         public volatile int LoseBeginAnswers;
+
+        /// <summary>How long the database is away, from the first time an end is written.</summary>
+        public TimeSpan AwayFromFirstEnd { get; set; }
+
+        /// <summary>The store takes records only without inputs and outputs.</summary>
+        public bool RefuseValues { get; set; }
 
         public TaskCompletionSource? BeginGate { get; set; }
 
@@ -245,17 +349,33 @@ public sealed class RunRecordTests : TestKit
             }
 
             Fail(ref this.FailBegins);
+            this.Refuse(record.Inputs);
             var result = await base.BeginExecutionAsync(record, ct);
             Fail(ref this.LoseBeginAnswers);
             return result;
         }
 
         public override Task<EndExecutionResult> EndExecutionAsync(
-            Guid executionId, ExecutionState state, DateTimeOffset endTime, string? error = null, ExecutionState? onlyFrom = null, CancellationToken ct = default)
+            Guid executionId, ExecutionState state, DateTimeOffset endTime, string? error = null, ExecutionState? onlyFrom = null, IReadOnlyDictionary<string, object?>? outputs = null, CancellationToken ct = default)
         {
             Interlocked.Increment(ref this.endAttempts);
             Fail(ref this.FailEnds);
-            return base.EndExecutionAsync(executionId, state, endTime, error, onlyFrom, ct);
+            this.firstEnd ??= Stopwatch.StartNew();
+            if (this.firstEnd.Elapsed < this.AwayFromFirstEnd)
+            {
+                throw new TimeoutException("history is away");
+            }
+
+            this.Refuse(outputs);
+            return base.EndExecutionAsync(executionId, state, endTime, error, onlyFrom, outputs, ct);
+        }
+
+        private void Refuse(IReadOnlyDictionary<string, object?>? values)
+        {
+            if (this.RefuseValues && values is not null)
+            {
+                throw new InvalidOperationException("unsupported Unicode escape sequence");
+            }
         }
 
         private static void Fail(ref int count)

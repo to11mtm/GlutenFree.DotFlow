@@ -86,9 +86,11 @@ public sealed class SqliteExecutionHistoryRepository : IExecutionHistoryReposito
         DateTimeOffset endTime,
         string? error = null,
         ExecutionState? onlyFrom = null,
+        IReadOnlyDictionary<string, object?>? outputs = null,
         CancellationToken ct = default)
     {
         ExecutionStates.RequireTerminal(state);
+        var savedOutputs = outputs is null ? null : JsonSerializer.Serialize(outputs, JsonOptions);
         var id = executionId.ToString();
         var completedAt = endTime.ToString("O");
         await using var db = _factory.Create();
@@ -98,6 +100,7 @@ public sealed class SqliteExecutionHistoryRepository : IExecutionHistoryReposito
             .Set(e => e.State, state.ToString())
             .Set(e => e.CompletedAt, completedAt)
             .Set(e => e.Error, error)
+            .Set(e => e.Outputs, savedOutputs)
             .UpdateAsync(token: ct)
             .ConfigureAwait(false);
         if (ended == 1)

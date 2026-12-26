@@ -39,7 +39,7 @@ public static class LeftBehindRuns
         foreach (var run in await history.GetExecutionsInStateAsync(ExecutionState.Pending, now - limit, BatchSize, ct).ConfigureAwait(false))
         {
             var result = await history
-                .EndExecutionAsync(run.ExecutionId, ExecutionState.Failed, now, NeverStarted, onlyFrom: ExecutionState.Pending, ct)
+                .EndExecutionAsync(run.ExecutionId, ExecutionState.Failed, now, NeverStarted, onlyFrom: ExecutionState.Pending, ct: ct)
                 .ConfigureAwait(false);
             if (result == EndExecutionResult.Ended)
             {

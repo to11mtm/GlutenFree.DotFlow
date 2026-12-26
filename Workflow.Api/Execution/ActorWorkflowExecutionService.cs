@@ -6,6 +6,7 @@ namespace Workflow.Api.Execution;
 
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -26,6 +27,12 @@ using Workflow.Persistence.Models;
 public sealed class ActorWorkflowExecutionService : IWorkflowExecutionService
 {
     private static readonly TimeSpan AskTimeout = TimeSpan.FromSeconds(15);
+
+    /// <summary>How long a status request waits for the record of a run that has just ended.</summary>
+    private static readonly TimeSpan RecordWait = TimeSpan.FromSeconds(1);
+
+    /// <summary>The same for a caller that waits for the run anyway.</summary>
+    private static readonly TimeSpan RecordWaitSync = TimeSpan.FromSeconds(5);
 
     private readonly WorkflowSupervisorActorRef supervisor;
     private readonly IWorkflowRepository workflows;
@@ -94,7 +101,41 @@ public sealed class ActorWorkflowExecutionService : IWorkflowExecutionService
 
     /// <inheritdoc/>
     public async Task<ExecutionStatusResult?> GetStatusAsync(Guid executionId, CancellationToken ct = default)
-        => (await this.FindAsync(executionId, ct).ConfigureAwait(false)).Status;
+    {
+        var (status, live) = await this.FindAsync(executionId, ct).ConfigureAwait(false);
+        return live && status is not null && IsTerminal(status.State)
+            ? await this.WithRecordAsync(status, RecordWait, ct).ConfigureAwait(false)
+            : status;
+    }
+
+    // The executor of a finished run still answers for a while, but only the record has the outputs. It is written a
+    // moment after the run ends; if it isn't there in time, the live status is what there is.
+    private async Task<ExecutionStatusResult> WithRecordAsync(ExecutionStatusResult live, TimeSpan wait, CancellationToken ct)
+    {
+        var clock = Stopwatch.StartNew();
+        while (true)
+        {
+            try
+            {
+                var record = await this.history.GetExecutionAsync(live.ExecutionId, ct).ConfigureAwait(false);
+                if (record is not null && IsTerminal(record.State))
+                {
+                    return live with { State = record.State, EndTime = record.CompletedAt, Error = record.Error, Outputs = record.Outputs };
+                }
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested)
+            {
+                this.logger.LogDebug(ex, "Could not read the record of {ExecutionId}", live.ExecutionId);
+            }
+
+            if (clock.Elapsed >= wait)
+            {
+                return live;
+            }
+
+            await Task.Delay(TimeSpan.FromMilliseconds(50), ct).ConfigureAwait(false);
+        }
+    }
 
     // Live: an executor answered. Otherwise the status is what history says.
     private async Task<(ExecutionStatusResult? Status, bool Live)> FindAsync(Guid executionId, CancellationToken ct)
@@ -165,7 +206,7 @@ public sealed class ActorWorkflowExecutionService : IWorkflowExecutionService
         // Accepted but not begun, and no executor to tell: end the record, and whoever would still begin it doesn't.
         if (!live && status.State == ExecutionState.Pending
             && await this.history
-                .EndExecutionAsync(executionId, ExecutionState.Cancelled, DateTimeOffset.UtcNow, cancel.Description, onlyFrom: ExecutionState.Pending, ct)
+                .EndExecutionAsync(executionId, ExecutionState.Cancelled, DateTimeOffset.UtcNow, cancel.Description, onlyFrom: ExecutionState.Pending, ct: ct)
                 .ConfigureAwait(false) == EndExecutionResult.Ended)
         {
             return true;
@@ -197,10 +238,10 @@ public sealed class ActorWorkflowExecutionService : IWorkflowExecutionService
         while (DateTimeOffset.UtcNow < deadline)
         {
             ct.ThrowIfCancellationRequested();
-            var status = await this.GetStatusAsync(start.ExecutionId, ct).ConfigureAwait(false);
+            var (status, live) = await this.FindAsync(start.ExecutionId, ct).ConfigureAwait(false);
             if (status is not null && IsTerminal(status.State))
             {
-                return (start, status, false);
+                return (start, live ? await this.WithRecordAsync(status, RecordWaitSync, ct).ConfigureAwait(false) : status, false);
             }
 
             await Task.Delay(delay, ct).ConfigureAwait(false);

@@ -23,7 +23,7 @@ using Workflow.Persistence.Models;
 /// <param name="StartTime">When execution started.</param>
 /// <param name="EndTime">When execution finished (if terminal).</param>
 /// <param name="Error">Error message if failed.</param>
-/// <param name="Outputs">Final outputs (from history, when complete).</param>
+/// <param name="Outputs">A completed run's outputs as <c>{nodeId}.{port}</c>, from its record.</param>
 public record ExecutionStatusResult(
     Guid ExecutionId,
     ExecutionState State,
@@ -32,7 +32,11 @@ public record ExecutionStatusResult(
     DateTimeOffset StartTime,
     DateTimeOffset? EndTime,
     string? Error,
-    IReadOnlyDictionary<string, object?>? Outputs);
+    IReadOnlyDictionary<string, object?>? Outputs)
+{
+    /// <summary>Gets a value indicating whether <c>Outputs</c> is the result. If not, a completed run's result was lost.</summary>
+    public bool OutputsSaved => this.Outputs is not null;
+}
 
 /// <summary>
 /// 🚀 The outcome of starting a workflow — either created or failed with reasons (Phase 2.7.2)~ ✨.

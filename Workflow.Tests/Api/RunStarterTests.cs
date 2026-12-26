@@ -42,6 +42,7 @@ public sealed class RunStarterTests : TestKit
 
     private readonly InMemoryExecutionHistory history = new();
     private readonly InMemoryWorkflowMetrics metrics = new();
+    private ExecutionState? liveState;
 
     [Fact]
     public async Task TheRunIsOnRecord_BeforeTheEngineIsAsked_UnderTheSameId()
@@ -178,6 +179,31 @@ public sealed class RunStarterTests : TestKit
         (record.State, record.Error).Should().Be((ExecutionState.Cancelled, "Cancelled by ann"));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task WaitingForARun_WaitsForItsRecord_ButNotForever(bool recorded)
+    {
+        // The engine says at once that the run is over; its record follows later, or never.
+        this.liveState = ExecutionState.Completed;
+        var service = this.Service((create, reply) =>
+        {
+            var id = create.ExecutionId!.Value;
+            reply(new WorkflowInstanceCreated(id, create.WorkflowId));
+            if (recorded)
+            {
+                _ = Task.Delay(1500).ContinueWith(
+                    _ => this.history.EndExecutionAsync(id, ExecutionState.Completed, DateTimeOffset.UtcNow, outputs: new Dictionary<string, object?> { ["n.x"] = 1 }),
+                    TaskScheduler.Default);
+            }
+        });
+
+        var (_, final, timedOut) = await service.StartAndWaitAsync(Workflow.Id, new Dictionary<string, object?>(), new ExecutionStartOptions(), TimeSpan.FromSeconds(30));
+
+        (final!.State, final.OutputsSaved, timedOut).Should().Be((ExecutionState.Completed, recorded, false));
+        (final.Outputs?.ContainsKey("n.x") ?? false).Should().Be(recorded);
+    }
+
     private static IWorkflowRepository Workflows()
     {
         var workflows = new Mock<IWorkflowRepository>();
@@ -192,18 +218,20 @@ public sealed class RunStarterTests : TestKit
         => new(this.Supervisor(onCreate), Workflows(), store ?? this.history, this.metrics, NullLogger<ActorWorkflowExecutionService>.Instance);
 
     private WorkflowSupervisorActorRef Supervisor(Action<CreateWorkflowInstance, Action<object>> onCreate)
-        => new(this.Sys.ActorOf(Props.Create(() => new FakeSupervisor(onCreate))));
+        => new(this.Sys.ActorOf(Props.Create(() => new FakeSupervisor(onCreate, () => this.liveState))));
 
     private sealed class FakeSupervisor : ReceiveActor
     {
-        public FakeSupervisor(Action<CreateWorkflowInstance, Action<object>> onCreate)
+        public FakeSupervisor(Action<CreateWorkflowInstance, Action<object>> onCreate, Func<ExecutionState?> live)
         {
             this.Receive<CreateWorkflowInstance>(m =>
             {
                 var requester = this.Sender;
                 onCreate(m, reply => requester.Tell(reply));
             });
-            this.Receive<GetWorkflowStatus>(m => this.Sender.Tell(new Status.Failure(new InvalidOperationException($"Execution {m.ExecutionId} not found"))));
+            this.Receive<GetWorkflowStatus>(m => this.Sender.Tell(live() is { } state
+                ? new WorkflowStatusResponse(m.ExecutionId, state, 100, HashMap<string, NodeExecutionState>.Empty, DateTimeOffset.UtcNow, Option<DateTimeOffset>.None, Option<string>.None)
+                : new Status.Failure(new InvalidOperationException($"Execution {m.ExecutionId} not found"))));
         }
     }
 }
