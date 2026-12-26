@@ -121,6 +121,28 @@ only a label for people; nothing has to raise it.
   and database connections are always the ones in use when the run happens.
 - **SQLite and Postgres only.** With workflows stored in NATS, `revision` is `null`, and asking for one gives `400`.
 
+## Audit log (`/api/v1/audit`)
+
+`GET /audit` lists who changed which workflow and who cancelled which run, newest first. Admin only, and read-only: the
+API can't change or delete rows.
+
+| Filter | Meaning |
+| --- | --- |
+| `actor`, `action`, `targetType`, `targetId`, `correlationId` | Exact match |
+| `from`, `to` | Time range, inclusive |
+| `page`, `pageSize` | Paging |
+
+- **Actions:** `workflow.create`, `.save`, `.delete`, `.restore`, `.purge`, and `run.cancel`. Starts are on the run itself
+  (`triggeredBy`). Changes to settings, variables, connections and modules aren't in this log.
+- **`actorVerified`** is `false` when the caller wasn't signed in. The name is then only what the caller claimed in
+  `X-Caller-Id`, or `system`.
+- **`X-Correlation-Id`** on a request is stored with its row (up to 200 characters), so you can find it again.
+- **A change without its audit row doesn't happen.** For a cancel, the row says that someone asked; the run record says how
+  the run ended.
+- **Rows survive a purge**, with the workflow's name and version but never its definition.
+- **SQLite and Postgres only.** With workflows stored in NATS there is no audit log, and this returns `400`.
+- It isn't tamper-proof: someone with access to the database can change it.
+
 ## Executions ⚡ (`/api/v1/workflows/{id}/execute`, `/api/v1/executions`)
 
 | Method & path                                   | Description                                                |

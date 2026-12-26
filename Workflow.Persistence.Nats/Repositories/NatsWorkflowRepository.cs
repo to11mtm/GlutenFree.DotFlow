@@ -40,7 +40,7 @@ public sealed class NatsWorkflowRepository : IWorkflowRepository
     }
 
     /// <inheritdoc/>
-    public async Task<Guid> CreateAsync(WorkflowDefinition definition, string? savedBy, CancellationToken ct = default)
+    public async Task<Guid> CreateAsync(WorkflowDefinition definition, ChangeContext? change, CancellationToken ct = default)
     {
         var id = definition.Id == Guid.Empty ? Guid.NewGuid() : definition.Id;
         var now = DateTimeOffset.UtcNow.ToString("O");
@@ -58,7 +58,7 @@ public sealed class NatsWorkflowRepository : IWorkflowRepository
     }
 
     /// <inheritdoc/>
-    public async Task<WorkflowDefinition> UpdateAsync(Guid id, WorkflowDefinition definition, string? savedBy, CancellationToken ct = default)
+    public async Task<WorkflowDefinition> UpdateAsync(Guid id, WorkflowDefinition definition, ChangeContext? change, CancellationToken ct = default)
     {
         if (definition.Revision is not null)
         {
@@ -84,7 +84,7 @@ public sealed class NatsWorkflowRepository : IWorkflowRepository
     }
 
     /// <inheritdoc/>
-    public async Task<bool> DeleteAsync(Guid id, CancellationToken ct = default)
+    public async Task<bool> DeleteAsync(Guid id, ChangeContext? change, CancellationToken ct = default)
     {
         var existing = await GetDocumentAsync(id.ToString(), ct).ConfigureAwait(false);
 
@@ -106,7 +106,7 @@ public sealed class NatsWorkflowRepository : IWorkflowRepository
     }
 
     /// <inheritdoc/>
-    public async Task<bool> PurgeAsync(Guid id, CancellationToken ct = default)
+    public async Task<bool> PurgeAsync(Guid id, ChangeContext? change, CancellationToken ct = default)
     {
         var existing = await GetDocumentAsync(id.ToString(), ct).ConfigureAwait(false);
 
@@ -122,7 +122,7 @@ public sealed class NatsWorkflowRepository : IWorkflowRepository
     }
 
     /// <inheritdoc/>
-    public async Task<bool> RestoreAsync(Guid id, CancellationToken ct = default)
+    public async Task<bool> RestoreAsync(Guid id, ChangeContext? change, CancellationToken ct = default)
     {
         var existing = await GetDocumentAsync(id.ToString(), ct).ConfigureAwait(false);
 

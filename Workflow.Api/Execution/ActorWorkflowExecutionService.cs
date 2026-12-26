@@ -17,6 +17,7 @@ using Workflow.Api.Webhooks;
 using Workflow.Core.Models;
 using Workflow.Engine.Messages;
 using Workflow.Persistence.Abstractions;
+using Workflow.Persistence.Models;
 
 /// <summary>
 /// 🚀 Default <see cref="IWorkflowExecutionService"/> — dispatches through the Akka
@@ -29,6 +30,7 @@ public sealed class ActorWorkflowExecutionService : IWorkflowExecutionService
     private readonly WorkflowSupervisorActorRef supervisor;
     private readonly IWorkflowRepository workflows;
     private readonly IExecutionHistoryRepository history;
+    private readonly IAuditLog? audit;
     private readonly IWorkflowMetrics metrics;
     private readonly bool clustered;
     private readonly ILogger<ActorWorkflowExecutionService> logger;
@@ -40,13 +42,15 @@ public sealed class ActorWorkflowExecutionService : IWorkflowExecutionService
     /// <param name="metrics">The execution metrics seam.</param>
     /// <param name="logger">The logger.</param>
     /// <param name="cluster">The cluster options; with clustering enabled the executing node counts the run, not this one.</param>
+    /// <param name="audit">The audit log, if the store keeps one.</param>
     public ActorWorkflowExecutionService(
         WorkflowSupervisorActorRef supervisor,
         IWorkflowRepository workflows,
         IExecutionHistoryRepository history,
         IWorkflowMetrics metrics,
         ILogger<ActorWorkflowExecutionService> logger,
-        Workflow.Engine.Cluster.ClusterOptions? cluster = null)
+        Workflow.Engine.Cluster.ClusterOptions? cluster = null,
+        IAuditLog? audit = null)
     {
         this.supervisor = supervisor;
         this.workflows = workflows;
@@ -54,6 +58,7 @@ public sealed class ActorWorkflowExecutionService : IWorkflowExecutionService
         this.metrics = metrics;
         this.clustered = cluster is { Enabled: true };
         this.logger = logger;
+        this.audit = audit;
     }
 
     /// <inheritdoc/>
@@ -152,7 +157,7 @@ public sealed class ActorWorkflowExecutionService : IWorkflowExecutionService
     }
 
     /// <inheritdoc/>
-    public async Task<bool> CancelAsync(Guid executionId, CancellationToken ct = default)
+    public async Task<bool> CancelAsync(Guid executionId, ChangeContext change, CancellationToken ct = default)
     {
         var status = await this.GetStatusAsync(executionId, ct).ConfigureAwait(false);
         if (status is null)
@@ -160,8 +165,28 @@ public sealed class ActorWorkflowExecutionService : IWorkflowExecutionService
             return false;
         }
 
+        if (status.State is ExecutionState.Completed or ExecutionState.Failed or ExecutionState.Cancelled)
+        {
+            return true; // already over: nothing to cancel, nothing to record
+        }
+
+        // First, so that no run is cancelled without a trace: if this fails, the run goes on.
+        if (this.audit is not null)
+        {
+            var run = await this.history.GetExecutionAsync(executionId, ct).ConfigureAwait(false);
+            await this.audit.RecordAsync(
+                new AuditEntry(
+                    change,
+                    AuditActions.RunCancel,
+                    AuditTargets.Run,
+                    executionId,
+                    run?.WorkflowRevision,
+                    run is null ? null : new Dictionary<string, string> { ["workflowId"] = run.WorkflowId.ToString() }),
+                ct).ConfigureAwait(false);
+        }
+
         // Fire-and-forget cancel through the supervisor (the executor doesn't reply to Ask)~ 🛑
-        this.supervisor.ActorRef.Tell(new CancelExecution(executionId));
+        this.supervisor.ActorRef.Tell(new CancelExecution(executionId, change.Actor));
         return true;
     }
 

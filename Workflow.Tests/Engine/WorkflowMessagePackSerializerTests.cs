@@ -279,6 +279,7 @@ public sealed class WorkflowMessagePackSerializerTests : IDisposable
         this.RoundTrip(new WorkflowInstanceCreated(id, wf)).Should().Be(new WorkflowInstanceCreated(id, wf));
         this.RoundTrip(new GetWorkflowStatus(id)).Should().Be(new GetWorkflowStatus(id));
         this.RoundTrip(new CancelExecution(id)).Should().Be(new CancelExecution(id));
+        this.RoundTrip(new CancelExecution(id, "ann")).Should().Be(new CancelExecution(id, "ann"));
 
         var failed = this.RoundTrip(new WorkflowInstanceCreationFailed(wf, new[] { "a", "b" }.ToArr()));
         failed.WorkflowId.Should().Be(wf);

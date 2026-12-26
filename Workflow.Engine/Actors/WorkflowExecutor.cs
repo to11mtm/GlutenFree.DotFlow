@@ -2277,10 +2277,10 @@ public partial class WorkflowExecutor : ReceiveActor
         _nodeActors.Clear();
         _runningNodes = LanguageExt.HashSet<string>.Empty;
 
-        TransitionExecutionState(ExecutionState.Cancelled, now, "Cancelled by user");
+        TransitionExecutionState(ExecutionState.Cancelled, now, message.Description);
         _context = _context with { EndTime = Option<DateTimeOffset>.Some(now) };
         _executionTimer.Stop();
-        QueueUpdateExecutionStatus(ExecutionState.Cancelled, now, "Cancelled by user");
+        QueueUpdateExecutionStatus(ExecutionState.Cancelled, now, message.Description);
 
         // Save final snapshot~ 💾
         SaveSnapshotAsync();

@@ -38,10 +38,10 @@ public abstract class WorkflowRevisionContract
     public async Task Every_save_is_kept()
     {
         this.Workflows.SupportsRevisions.Should().BeTrue();
-        var id = await this.Workflows.CreateAsync(Make("one") with { Revision = 99 }, "ann");
+        var id = await this.Workflows.CreateAsync(Make("one") with { Revision = 99 }, new ChangeContext("ann", true));
         (await this.Workflows.GetByIdAsync(id))!.Revision.Should().Be(1, "the store assigns revisions, not the client");
 
-        var second = await this.Workflows.UpdateAsync(id, Make("two") with { Revision = 1 }, "bob");
+        var second = await this.Workflows.UpdateAsync(id, Make("two") with { Revision = 1 }, new ChangeContext("bob", true));
         var third = await this.Workflows.UpdateAsync(id, Make("three"), null);
 
         (second.Revision, second.Name, third.Revision).Should().Be((2, "two", 3));
@@ -72,7 +72,7 @@ public abstract class WorkflowRevisionContract
         {
             try
             {
-                return (await this.Workflows.UpdateAsync(id, Make($"writer-{i}") with { Revision = 1 }, $"{i}")).Name;
+                return (await this.Workflows.UpdateAsync(id, Make($"writer-{i}") with { Revision = 1 }, new ChangeContext($"{i}", true))).Name;
             }
             catch (WorkflowRevisionConflictException ex)
             {

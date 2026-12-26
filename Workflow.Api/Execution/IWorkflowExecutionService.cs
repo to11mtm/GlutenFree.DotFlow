@@ -10,6 +10,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Workflow.Core.Models;
 using Workflow.Engine.Messages;
+using Workflow.Persistence.Models;
 
 /// <summary>
 /// 🚀 A unified execution status snapshot, buildable from either the live actor status or the
@@ -73,9 +74,10 @@ public interface IWorkflowExecutionService
 
     /// <summary>Requests cancellation of a running execution~ 🛑.</summary>
     /// <param name="executionId">The execution id.</param>
+    /// <param name="change">Who cancels it, for the audit log and the run record.</param>
     /// <param name="ct">Cancellation token.</param>
     /// <returns><c>true</c> if the execution exists and cancellation was requested.</returns>
-    Task<bool> CancelAsync(Guid executionId, CancellationToken ct = default);
+    Task<bool> CancelAsync(Guid executionId, ChangeContext change, CancellationToken ct = default);
 
     /// <summary>Starts an execution then awaits a terminal state or the timeout~ ⏱️.</summary>
     /// <param name="definitionId">The workflow definition id.</param>

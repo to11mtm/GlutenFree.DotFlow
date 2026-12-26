@@ -1,6 +1,6 @@
 # Plan 13: groundwork, runs that can be explained and linked
 
-**Status:** design, 2026-12-19; Q1, Q2, Q3 and Q5 accepted by the owner the same day. G0 and G1 are done; G2 to G6 are not built. This is step 1 of [plan 11](11-business-process-options.md#order) (P1 to P6).
+**Status:** design, 2026-12-19; Q1, Q2, Q3 and Q5 accepted by the owner the same day. G0, G1 and G2 are done; G3 to G6 are not built. This is step 1 of [plan 11](11-business-process-options.md#order) (P1 to P6).
 Written against `feature/phase-4.4-shared-stores` @ `6cd720d`, by reading the code, not by running it.
 
 ## Result
@@ -107,6 +107,16 @@ Secrets are no problem here: a secret variable can't have an initial value in a 
 property or script has always been stored, but now old copies remain after it is removed; `docs/secrets.md` must say so.
 
 ## G2: audit log
+
+**Built 2026-12-25** (Postgres migration 010, SQLite 011). In addition to the design below:
+
+- **Only stores that can write both in one transaction have the log** (`IPersistenceProvider.Audit`). NATS has none, and
+  a composite provider uses its workflow store's log for cancels too, so there is always one log or none.
+- **A cancel writes its row before the run is told.** The row means "asked to cancel". A cancel of a run that has already
+  ended writes nothing.
+- **`correlation_id`** comes from the `X-Correlation-Id` header, cut to 200 characters.
+- **When the server stops**, its runs now say "Cancelled" rather than "Cancelled by user".
+- There is no page for it in the UI yet.
 
 ```text
 audit_log (insert only)

@@ -54,6 +54,12 @@ public interface IPersistenceProvider : IAsyncDisposable
     IDistributedLock? Locks => null;
 
     /// <summary>
+    /// Gets the audit log, or <c>null</c> if this provider keeps none. When it has one, <see cref="Workflows"/> writes
+    /// every change to it in the same transaction.
+    /// </summary>
+    IAuditLog? Audit => null;
+
+    /// <summary>
     /// Initializes the provider: runs migrations, creates buckets, verifies connectivity~ .
     /// Must be called before using any repository.
     /// </summary>

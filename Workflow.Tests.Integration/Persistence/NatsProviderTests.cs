@@ -199,6 +199,7 @@ public sealed class NatsProviderTests : IAsyncLifetime
         var id = await _provider.Workflows.CreateAsync(MakeWorkflow("NoRevisions") with { Revision = 5 });
 
         _provider.Workflows.SupportsRevisions.Should().BeFalse();
+        ((Workflow.Persistence.Abstractions.IPersistenceProvider)_provider).Audit.Should().BeNull("changes there can't be recorded in one transaction");
         (await _provider.Workflows.GetByIdAsync(id))!.Revision.Should().BeNull();
         var save = () => _provider.Workflows.UpdateAsync(id, MakeWorkflow("Changed") with { Revision = 1 });
         await save.Should().ThrowAsync<NotSupportedException>();
