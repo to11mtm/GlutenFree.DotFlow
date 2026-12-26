@@ -198,6 +198,8 @@ public abstract class ExecutionRecordContract
         {
             var accept = () => this.History.AcceptExecutionAsync(runs[0]);
             await accept.Should().ThrowAsync<NotSupportedException>("ignoring the key would be a broken promise");
+            var callback = () => this.History.AcceptExecutionAsync(runs[0] with { Request = new RunRequest(Callback: "endpoint") });
+            await callback.Should().ThrowAsync<NotSupportedException>("nobody would ever be told");
             return;
         }
 

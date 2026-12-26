@@ -268,6 +268,19 @@ var runCleanup = new Workflow.Api.Execution.RunCleanupOptions();
 builder.Configuration.GetSection(Workflow.Api.Execution.RunCleanupOptions.SectionName).Bind(runCleanup);
 runCleanup.ThrowIfInvalid();
 builder.Services.AddSingleton(runCleanup);
+
+// Who can be told that a run ended (Completion:Endpoints). The sender needs it when the server starts, so a wrong
+// setting stops the server, not a notice later.
+builder.Services.AddSingleton(sp =>
+{
+    var completion = new Workflow.Api.Execution.CompletionOptions();
+    sp.GetRequiredService<IConfiguration>().GetSection(Workflow.Api.Execution.CompletionOptions.SectionName).Bind(completion);
+    completion.ThrowIfInvalid();
+    return completion;
+});
+builder.Services.AddHttpClient(Workflow.Api.Execution.CompletionNoticeSender.HttpClientName)
+    .RemoveAllLoggers() // an address can contain a secret
+    .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false });
 builder.Services.AddSingleton(sp =>
 {
     var system = sp.GetRequiredService<ActorSystem>();
@@ -321,6 +334,12 @@ if (persistenceProvider is not null)
 
     // Phase 4.4.5 — the provider's database lock, else a process-local one
     builder.Services.AddSingleton<IDistributedLock>(persistenceProvider.Locks ?? new InProcessDistributedLock());
+
+    builder.Services.AddHostedService(sp => new Workflow.Api.Execution.CompletionNoticeSender(
+        persistenceProvider.CompletionNotices,
+        sp.GetRequiredService<Workflow.Api.Execution.CompletionOptions>(),
+        sp.GetRequiredService<IHttpClientFactory>(),
+        sp.GetRequiredService<ILogger<Workflow.Api.Execution.CompletionNoticeSender>>()));
 
     // Runs that a stopped process left unfinished. In a cluster the recovery coordinator does this.
     if (!builder.Configuration.GetValue<bool>(Workflow.Engine.Cluster.ClusterOptions.SectionName + ":Enabled"))
@@ -483,6 +502,7 @@ app.MapWorkflowEndpoints();
 
 // Plan 13, G2 — who changed what (/api/v1/audit)
 app.MapAuditEndpoints();
+app.MapCompletionNoticeEndpoints();
 
 // ⚡ Phase 2.7.2 — Execution endpoints (start/by-name/sync/status/cancel/list)~
 app.MapExecutionEndpoints();

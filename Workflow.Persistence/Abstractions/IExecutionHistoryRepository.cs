@@ -29,6 +29,7 @@ public interface IExecutionHistoryRepository
     /// <param name="record">The run.</param>
     /// <param name="ct">Cancellation token.</param>
     /// <returns><c>false</c> when there already is a run with this id or request key; nothing is changed then.</returns>
+    /// <exception cref="NotSupportedException">The request has a key or callback, and this store can't keep it.</exception>
     Task<bool> AcceptExecutionAsync(ExecutionRecord record, CancellationToken ct = default);
 
     /// <summary>Finds the run that a caller started with a request key.</summary>
@@ -49,7 +50,10 @@ public interface IExecutionHistoryRepository
     /// <returns><c>false</c> when another executor has the run or it already ended: don't run it.</returns>
     Task<bool> BeginExecutionAsync(ExecutionRecord record, CancellationToken ct = default);
 
-    /// <summary>Records how a run ended, unless it already has an end: the first result stays.</summary>
+    /// <summary>
+    /// Records how a run ended, unless it already has an end: the first result stays. If the run's request named a
+    /// callback, the notice about it is written in the same transaction (see <see cref="ICompletionNotices"/>).
+    /// </summary>
     /// <param name="executionId">The run.</param>
     /// <param name="state">A terminal state.</param>
     /// <param name="endTime">When it ended.</param>

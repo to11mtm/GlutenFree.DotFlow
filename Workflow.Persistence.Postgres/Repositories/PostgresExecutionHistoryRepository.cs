@@ -103,6 +103,7 @@ public sealed class PostgresExecutionHistoryRepository : IExecutionHistoryReposi
         var id = executionId;
         var completedAt = endTime;
         await using var db = _factory.Create();
+        await using var tx = await db.BeginTransactionAsync(ct).ConfigureAwait(false);
         var ended = await db.Executions
             .Where(e => e.Id == id)
             .Where(Unfinished(onlyFrom))
@@ -114,6 +115,14 @@ public sealed class PostgresExecutionHistoryRepository : IExecutionHistoryReposi
             .ConfigureAwait(false);
         if (ended == 1)
         {
+            // Whoever ends a run, and there are several, the notice is there if and only if the end is.
+            if (await db.Executions.FirstOrDefaultAsync(e => e.Id == id && e.CallbackEndpoint != null, token: ct).ConfigureAwait(false) is { } run)
+            {
+                var notice = CompletionNotice.For(MapToRecord(run), run.CallbackEndpoint!);
+                await db.InsertAsync(CompletionNoticeEntity.From(notice), token: ct).ConfigureAwait(false);
+            }
+
+            await tx.CommitAsync(ct).ConfigureAwait(false);
             return EndExecutionResult.Ended;
         }
 
@@ -267,6 +276,7 @@ public sealed class PostgresExecutionHistoryRepository : IExecutionHistoryReposi
         RequestHash = record.Request?.Key?.Hash,
         CorrelationId = record.Request?.CorrelationId,
         OnBehalfOf = record.Request?.OnBehalfOf,
+        CallbackEndpoint = record.Request?.Callback,
     };
 
     private static System.Linq.Expressions.Expression<Func<ExecutionEntity, bool>> Unfinished(ExecutionState? onlyFrom)
@@ -287,9 +297,9 @@ public sealed class PostgresExecutionHistoryRepository : IExecutionHistoryReposi
         var key = entity.RequestKey is null
             ? null
             : new RequestKey(entity.RequestCaller!, entity.RequestKey, entity.RequestSalt!, entity.RequestHash!);
-        return key is null && entity.CorrelationId is null && entity.OnBehalfOf is null
+        return key is null && entity.CorrelationId is null && entity.OnBehalfOf is null && entity.CallbackEndpoint is null
             ? null
-            : new RunRequest(entity.CorrelationId, entity.OnBehalfOf, key);
+            : new RunRequest(entity.CorrelationId, entity.OnBehalfOf, key, entity.CallbackEndpoint);
     }
 
     // Inserts the run unless there already is one with this id or request key. Any other failure is thrown.

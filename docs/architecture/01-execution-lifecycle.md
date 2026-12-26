@@ -111,6 +111,8 @@ Some details matter here:
   and nothing starts. A refused start ends the record as `Failed` with the reason.
 - **A request with an `Idempotency-Key`** first looks for the run of that key. If it is still `Pending`, the engine is asked again with
   the same id; the supervisor and the cluster entity answer with the run if they have it.
+- **A run that was started with a `callback`** gets a row in `completion_notices` in the transaction of its end, whoever ends it.
+  `CompletionNoticeSender` runs on every node and sends it: at least once, with a lease of 60 s per attempt, for 7 days.
 - A draining cluster node answers `StartPostponed`. `RunStarter` repeats the start with the same id for up to 15 seconds, then
   answers 503 and leaves the run `Pending`.
 

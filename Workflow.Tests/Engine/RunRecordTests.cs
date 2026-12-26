@@ -134,6 +134,32 @@ public sealed class RunRecordTests : TestKit
     }
 
     [Fact]
+    public async Task WhenTheRunHasEnded_ItsNodeRecordsAreThere()
+    {
+        this.options = this.options with { PersistenceAckTimeout = TimeSpan.FromSeconds(10) };
+        await this.AcceptAsync();
+        this.history.NodeRecordDelay = TimeSpan.FromMilliseconds(400);
+
+        this.Executor().Tell(new StartExecution(this.id));
+
+        await this.AwaitConditionAsync(() => Task.FromResult(this.history[this.id]!.State == ExecutionState.Completed), Soon, TimeSpan.FromMilliseconds(10));
+        this.history.Nodes.Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task ANodeRecordThatHangs_DoesNotKeepTheRunFromEnding()
+    {
+        await this.AcceptAsync();
+        this.history.NodeRecordDelay = TimeSpan.FromMinutes(5);
+        var executor = this.Watch(this.Executor());
+
+        executor.Tell(new StartExecution(this.id));
+
+        this.ExpectTerminated(executor);
+        this.history[this.id]!.State.Should().Be(ExecutionState.Completed);
+    }
+
+    [Fact]
     public void TheOutputsOfTheEndNodes_AreSavedWithTheRun()
     {
         var outputs = this.Complete(

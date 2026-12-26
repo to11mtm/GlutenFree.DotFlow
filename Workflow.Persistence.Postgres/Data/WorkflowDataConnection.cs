@@ -31,6 +31,9 @@ public class WorkflowDataConnection : DataConnection
     /// <summary>Gets the <c>audit_log</c> table.</summary>
     public ITable<AuditEntity> AuditLog => this.GetTable<AuditEntity>();
 
+    /// <summary>Gets the <c>completion_notices</c> table.</summary>
+    public ITable<CompletionNoticeEntity> CompletionNotices => this.GetTable<CompletionNoticeEntity>();
+
     /// <summary>Gets the <c>executions</c> table~ 📊.</summary>
     public ITable<ExecutionEntity> Executions => this.GetTable<ExecutionEntity>();
 

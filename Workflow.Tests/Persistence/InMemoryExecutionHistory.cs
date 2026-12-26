@@ -34,6 +34,9 @@ public class InMemoryExecutionHistory : IExecutionHistoryRepository
     /// <summary>Gets the ends as asked for, whatever came of it.</summary>
     public ConcurrentQueue<(Guid Id, ExecutionState State, string? Error)> Ends { get; } = new();
 
+    /// <summary>Gets or sets how long it takes to write a node record.</summary>
+    public TimeSpan NodeRecordDelay { get; set; }
+
     /// <summary>Gets the node records so far.</summary>
     public IReadOnlyList<NodeExecutionRecord> Nodes
     {
@@ -173,14 +176,17 @@ public class InMemoryExecutionHistory : IExecutionHistoryRepository
         }
     }
 
-    public Task RecordNodeExecutionAsync(NodeExecutionRecord nodeRecord, CancellationToken ct = default)
+    public async Task RecordNodeExecutionAsync(NodeExecutionRecord nodeRecord, CancellationToken ct = default)
     {
+        if (this.NodeRecordDelay > TimeSpan.Zero)
+        {
+            await Task.Delay(this.NodeRecordDelay, ct);
+        }
+
         lock (this.nodes)
         {
             this.nodes.Add(nodeRecord);
         }
-
-        return Task.CompletedTask;
     }
 
     public Task<IReadOnlyList<NodeExecutionRecord>> GetNodeExecutionsAsync(Guid executionId, CancellationToken ct = default)

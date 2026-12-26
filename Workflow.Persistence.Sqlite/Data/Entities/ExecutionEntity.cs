@@ -96,5 +96,10 @@ public class ExecutionEntity
     [Column("on_behalf_of")]
     [Nullable]
     public string? OnBehalfOf { get; set; }
+
+    /// <summary>Gets or sets part of the run's <c>RunRequest</c>.</summary>
+    [Column("callback_endpoint")]
+    [Nullable]
+    public string? CallbackEndpoint { get; set; }
 }
 

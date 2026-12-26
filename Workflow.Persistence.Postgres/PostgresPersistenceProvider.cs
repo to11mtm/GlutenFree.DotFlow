@@ -37,6 +37,7 @@ public sealed class PostgresPersistenceProvider : IPersistenceProvider
 
         Workflows = new PostgresWorkflowRepository(_factory);
         Audit = new PostgresAuditLog(_factory);
+        CompletionNotices = new PostgresCompletionNotices(_factory);
         ExecutionHistory = new PostgresExecutionHistoryRepository(_factory);
         Variables = new PostgresVariableStore(_factory);
         Blobs = new PostgresBlobStore(_factory);
@@ -71,6 +72,9 @@ public sealed class PostgresPersistenceProvider : IPersistenceProvider
 
     /// <inheritdoc/>
     public IAuditLog? Audit { get; }
+
+    /// <inheritdoc/>
+    public ICompletionNotices? CompletionNotices { get; }
 
     /// <inheritdoc />
     public IExecutionOwnershipStore? ExecutionOwnership { get; }

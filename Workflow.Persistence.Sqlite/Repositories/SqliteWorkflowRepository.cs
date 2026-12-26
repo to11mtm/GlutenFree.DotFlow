@@ -195,6 +195,12 @@ public sealed class SqliteWorkflowRepository : IWorkflowRepository
                 .Where(n => n.ExecutionId == execId)
                 .DeleteAsync(token: ct)
                 .ConfigureAwait(false);
+
+            // One that is still waiting is kept: its receiver was promised to hear about the run.
+            await db.CompletionNotices
+                .Where(n => n.ExecutionId == execId && n.State != nameof(CompletionNoticeState.Waiting))
+                .DeleteAsync(token: ct)
+                .ConfigureAwait(false);
         }
 
         await db.Executions

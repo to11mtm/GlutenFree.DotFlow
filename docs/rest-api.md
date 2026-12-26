@@ -170,6 +170,7 @@ The execution lifecycle states are `Pending → Running → (Completed | Failed 
 - **`correlationId`** and **`onBehalfOf`** in the body of a start (up to 200 characters each) are kept with the run and shown in its
   detail. DotFlow never interprets them. `onBehalfOf` names the person a calling system acts for; it gives no rights,
   `triggeredBy` stays the system, and with authentication on the caller needs the role `Delegate`.
+- **`callback`** in the body names an endpoint that is [told when the run ends](#being-told-when-a-run-ends).
 - **`triggeredBy`** is the caller, or `webhook:{id}` for a webhook.
 - **After a crash** of a server without clustering, its unfinished runs are marked `Failed` when it is back, up to a minute after
   the start (`RunCleanup:HostLeaseSeconds`, default 60). A run that is `Pending` for 5 minutes is marked `Failed` as never started
@@ -195,6 +196,55 @@ curl -X POST http://localhost:5000/api/v1/workflows/{id}/execute \
 - Keys belong to the caller: two callers can use the same key.
 - A key stays with its run. **A failed run isn't started again by its key**; use a new key for a new attempt.
 - Run history in NATS can't keep keys; a request with one gets `400`. Use SQLite or Postgres.
+
+### Being told when a run ends
+
+Instead of asking for a run's state again and again, let DotFlow tell you. An administrator configures who can be told:
+
+```json
+"Completion": {
+  "Endpoints": {
+    "orders": { "Url": "https://orders.internal/dotflow/completed", "Secret": "at least 16 characters" }
+  }
+}
+```
+
+The secret can come from an environment variable: `Completion__Endpoints__orders__Secret`. A start names the endpoint with
+`"callback": "orders"`. It can't give an address, and an unknown name gets `400`.
+
+When the run ends, in whatever way, the endpoint gets a `POST`:
+
+```json
+{
+  "noticeId": "…", "executionId": "…", "workflowId": "…", "workflowRevision": 3,
+  "state": "Completed", "correlationId": "order-4711",
+  "startedAt": "…", "completedAt": "…", "error": null, "outputsSaved": true
+}
+```
+
+It has no outputs: get them with `GET /executions/{id}/detail`.
+
+| Header | Content |
+| --- | --- |
+| `X-DotFlow-Notice-Id` | The notice's id |
+| `X-DotFlow-Timestamp` | When this attempt was made, in Unix seconds |
+| `X-DotFlow-Signature` | `v1=` and the hexadecimal HMAC-SHA256, with the secret as key, of timestamp + `.` + body |
+
+**What the receiver must do**
+
+- **Check the signature** over the body as received, and refuse old timestamps.
+- **Answer with 2xx within 10 seconds.** Anything else, redirects included, is a failure. DotFlow tries again after 5 seconds, then
+  after twice as long each time, up to an hour, for 7 days.
+- **Expect a notice more than once**, and tell by `noticeId`.
+- **Not rely on it alone**: ask for runs that stay quiet for too long.
+
+| Admin endpoint | Description |
+| --- | --- |
+| `GET /completion-notices?state=&endpoint=` | Notices, newest first. `state` is `Waiting`, `Delivered` or `GivenUp` |
+| `POST /completion-notices/{id}/retry` | Send one that wasn't delivered now, and try it for another 7 days |
+
+`GET /status` shows how many are `waiting` and `givenUp`. It needs SQLite or Postgres for the run history; with NATS, a start with a
+`callback` gets `400`.
 
 ## Modules 📦 (`/api/v1/modules`)
 
@@ -308,7 +358,7 @@ A SignalR hub streams execution/node lifecycle events to subscribed clients in r
 | `GET /health`            | Component health report (`200` healthy / `503` unhealthy) |
 | `GET /health/ready`      | Readiness (persistence)                               |
 | `GET /health/live`       | Liveness (actor system)                               |
-| `GET /status`            | Provider + health, module count, active executions, uptime, version |
+| `GET /status`            | Provider + health, module count, active executions, uptime, version, completion notices that wait or were given up |
 | `GET /metrics`           | Execution counters (Prometheus exporter → Phase 2.7.P2) |
 
 ---

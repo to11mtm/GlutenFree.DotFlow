@@ -19,6 +19,7 @@ using Microsoft.Extensions.Options;
 using Workflow.Api.Observability;
 using Workflow.Modules.Abstractions;
 using Workflow.Persistence.Abstractions;
+using Workflow.Persistence.Models;
 
 /// <summary>
 /// 📊 Phase 2.7.5 — Health / readiness / liveness + status + metrics endpoints (D10/D11)~ ✨💖.
@@ -139,6 +140,18 @@ public static class MonitoringEndpoints
                 ? new { keyStorage = keys.Storage.ToString(), location = keys.Location, warning = keys.Warning }
                 : null,
         };
+
+        if (providerHealthy && provider!.CompletionNotices is { } notices)
+        {
+            // Given up means that somebody has to look: the receiver was never told.
+            async Task<int> Count(CompletionNoticeState state)
+                => (await notices.ListAsync(state, null, new Pagination(1, 1), ct).ConfigureAwait(false)).TotalCount;
+            payload["completionNotices"] = new
+            {
+                waiting = await Count(CompletionNoticeState.Waiting).ConfigureAwait(false),
+                givenUp = await Count(CompletionNoticeState.GivenUp).ConfigureAwait(false),
+            };
+        }
 
         // Phase 4.4.7 — cluster membership names internal nodes, and this endpoint is anonymous when
         // auth is off or for anonymous callers when it is on, so only a caller who can read
