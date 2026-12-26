@@ -486,6 +486,12 @@ public partial class WorkflowExecutor
             return $"the last checkpoint was taken while {reason}, and its inner progress isn't saved";
         }
 
+        // Ignoring them would leave the nodes after them out without a word.
+        if (checkpoint.Waits.Count > 0)
+        {
+            return $"node '{checkpoint.Waits.Keys.First()}' was waiting, which this version of DotFlow can't continue";
+        }
+
         if (checkpoint.Definition.Id != _definition.Id
             || checkpoint.Definition.Nodes.Count != _definition.Nodes.Count
             || checkpoint.Definition.Connections.Count != _definition.Connections.Count)

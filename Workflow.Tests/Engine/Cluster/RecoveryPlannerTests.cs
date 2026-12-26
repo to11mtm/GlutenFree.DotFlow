@@ -98,6 +98,24 @@ public sealed class RecoveryPlannerTests
     }
 
     [Fact]
+    public void ACheckpointOfAFormatFromTheFuture_FailsTheRun_AndNamesTheFormat()
+    {
+        // The real serializer refuses the bytes before there is a checkpoint to look at.
+        var bytes = new byte[] { 0, 0, 0, 7, 1, 2, 3 };
+        var plan = RecoveryPlanner.Decide(
+            Guid.NewGuid(), Row(resumable: true, checkpoint: bytes), History(ExecutionState.Running), new AsItIs(), ExecutionCheckpointCodec.Default);
+
+        plan.Should().BeOfType<RecoveryPlan.Fail>().Which.Reason.Should().Contain("another version").And.Contain("format 7");
+    }
+
+    private sealed class AsItIs : IExecutionCheckpointProtector
+    {
+        public byte[] Protect(byte[] plain) => plain;
+
+        public byte[] Unprotect(byte[] protectedBytes) => protectedBytes;
+    }
+
+    [Fact]
     public void ACheckpointMarkedNotResumable_FailsTheRun_WithItsReason()
     {
         this.Decide(Row(resumable: true, checkpoint: this.Stored(Checkpoint() with { NotResumableReason = "a loop was in flight" })), History(ExecutionState.Running))

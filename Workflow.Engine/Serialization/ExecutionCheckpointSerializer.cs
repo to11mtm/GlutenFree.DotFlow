@@ -62,8 +62,18 @@ public sealed record ExecutionCheckpointWire(
     string? NotResumableReason,
     int ResumesWithoutProgress = 0);
 
+/// <summary>Format 2: a checkpoint of a run with waiting nodes.</summary>
+/// <param name="Checkpoint">Everything that format 1 holds.</param>
+/// <param name="WaitNodes">The waiting nodes.</param>
+/// <param name="WaitDeadlines">Their deadlines, ISO 8601 round-trip text or null, parallel to <paramref name="WaitNodes"/>.</param>
+[MessagePackObject(keyAsPropertyName: true)]
+public sealed record ExecutionCheckpointWire2(
+    ExecutionCheckpointWire Checkpoint,
+    string[] WaitNodes,
+    string?[] WaitDeadlines);
+
 /// <summary>
-/// Thrown when checkpoint bytes can't be read: another format version, or corrupt or truncated data.
+/// Thrown when checkpoint bytes can't be read: an unknown format version, or corrupt or truncated data.
 /// </summary>
 public sealed class ExecutionCheckpointFormatException : Exception
 {
@@ -101,8 +111,8 @@ public sealed class ExecutionCheckpointFormatException : Exception
     /// <summary>Gets the format version the bytes declare, or <c>null</c> if they are unreadable before that.</summary>
     public int? FoundVersion { get; }
 
-    /// <summary>Gets a value indicating whether the bytes are a well-formed checkpoint of another version.</summary>
-    public bool IsOtherVersion => this.FoundVersion is { } v && v != ExecutionCheckpoint.CurrentVersion;
+    /// <summary>Gets a value indicating whether the bytes are a checkpoint in a format this server doesn't know.</summary>
+    public bool IsOtherVersion => this.FoundVersion is { } v && !ExecutionCheckpointSerializer.CanRead(v);
 }
 
 /// <summary>
@@ -120,12 +130,23 @@ public sealed class ExecutionCheckpointFormatException : Exception
 /// <para>
 /// The bytes contain secrets in clear text: encrypt them before storing. Changing the layout or the meaning of
 /// the body means bumping <see cref="ExecutionCheckpoint.CurrentVersion"/>; the golden payload test fails
-/// otherwise.
+/// otherwise. Every older version is still read, and a checkpoint is written in the oldest version that can
+/// hold it, so that servers that aren't upgraded yet can read it during a rolling upgrade.
 /// </para>
 /// </remarks>
 public static class ExecutionCheckpointSerializer
 {
     private const int VersionLength = sizeof(int);
+
+    /// <summary>The first format; still written for a checkpoint without waits.</summary>
+    private const int WithoutWaits = 1;
+
+    private const int WithWaits = 2;
+
+    /// <summary>Whether this server knows a format version.</summary>
+    /// <param name="version">The version.</param>
+    /// <returns>True when it can be read.</returns>
+    public static bool CanRead(int version) => version is >= WithoutWaits and <= ExecutionCheckpoint.CurrentVersion;
 
     /// <summary>Serializes a checkpoint.</summary>
     /// <param name="checkpoint">The checkpoint.</param>
@@ -137,7 +158,7 @@ public static class ExecutionCheckpointSerializer
         if (checkpoint.Version != ExecutionCheckpoint.CurrentVersion)
         {
             throw new ArgumentException(
-                $"Only checkpoints of format version {ExecutionCheckpoint.CurrentVersion} can be written (got {checkpoint.Version}).",
+                $"Only checkpoints of version {ExecutionCheckpoint.CurrentVersion} can be written (got {checkpoint.Version}).",
                 nameof(checkpoint));
         }
 
@@ -172,9 +193,17 @@ public static class ExecutionCheckpointSerializer
             checkpoint.NotResumableReason,
             checkpoint.ResumesWithoutProgress);
 
-        var body = MessagePackSerializer.Serialize(wire, MsgPack2Setup.WorkflowOptions);
+        var version = checkpoint.Waits.Count == 0 ? WithoutWaits : WithWaits;
+        var body = version == WithoutWaits
+            ? MessagePackSerializer.Serialize(wire, MsgPack2Setup.WorkflowOptions)
+            : MessagePackSerializer.Serialize(
+                new ExecutionCheckpointWire2(
+                    wire,
+                    checkpoint.Waits.Keys.ToArray(),
+                    checkpoint.Waits.Values.Select(d => d?.ToString("O", CultureInfo.InvariantCulture)).ToArray()),
+                MsgPack2Setup.WorkflowOptions);
         var result = new byte[VersionLength + body.Length];
-        BinaryPrimitives.WriteInt32BigEndian(result, checkpoint.Version);
+        BinaryPrimitives.WriteInt32BigEndian(result, version);
         body.CopyTo(result, VersionLength);
         return result;
     }
@@ -182,7 +211,7 @@ public static class ExecutionCheckpointSerializer
     /// <summary>Reads a checkpoint.</summary>
     /// <param name="bytes">The bytes from <see cref="Serialize"/>.</param>
     /// <returns>The checkpoint, with every value in its original CLR type.</returns>
-    /// <exception cref="ExecutionCheckpointFormatException">The bytes are another format version, or corrupt or truncated.</exception>
+    /// <exception cref="ExecutionCheckpointFormatException">The bytes are of an unknown format version, or corrupt or truncated.</exception>
     public static ExecutionCheckpoint Deserialize(byte[] bytes)
     {
         ArgumentNullException.ThrowIfNull(bytes);
@@ -194,17 +223,23 @@ public static class ExecutionCheckpointSerializer
         }
 
         var version = BinaryPrimitives.ReadInt32BigEndian(bytes);
-        if (version != ExecutionCheckpoint.CurrentVersion)
+        if (!CanRead(version))
         {
             throw new ExecutionCheckpointFormatException(
-                $"The checkpoint has format version {version}; this node reads only version {ExecutionCheckpoint.CurrentVersion}.",
+                $"The checkpoint has format version {version}; this node reads versions {WithoutWaits} to {ExecutionCheckpoint.CurrentVersion}.",
                 version);
         }
 
         try
         {
-            var wire = MessagePackSerializer.Deserialize<ExecutionCheckpointWire>(bytes[VersionLength..], MsgPack2Setup.WorkflowOptions);
-            return FromWire(wire);
+            var body = bytes[VersionLength..];
+            if (version == WithoutWaits)
+            {
+                return FromWire(MessagePackSerializer.Deserialize<ExecutionCheckpointWire>(body, MsgPack2Setup.WorkflowOptions));
+            }
+
+            var wire = MessagePackSerializer.Deserialize<ExecutionCheckpointWire2>(body, MsgPack2Setup.WorkflowOptions);
+            return FromWire(wire.Checkpoint) with { Waits = ReadWaits(wire) };
         }
         catch (Exception ex) when (IsReadFailure(ex))
         {
@@ -215,6 +250,26 @@ public static class ExecutionCheckpointSerializer
 
     private static bool IsReadFailure(Exception ex) =>
         ex is not (OutOfMemoryException or StackOverflowException or ThreadAbortException);
+
+    private static Dictionary<string, DateTimeOffset?> ReadWaits(ExecutionCheckpointWire2 wire)
+    {
+        if (wire.WaitNodes.Length != wire.WaitDeadlines.Length)
+        {
+            throw new InvalidDataException("parallel arrays differ in length");
+        }
+
+        var waits = new Dictionary<string, DateTimeOffset?>();
+        for (var i = 0; i < wire.WaitNodes.Length; i++)
+        {
+            waits.Add(
+                wire.WaitNodes[i],
+                wire.WaitDeadlines[i] is { } deadline
+                    ? DateTimeOffset.ParseExact(deadline, "O", CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind)
+                    : null);
+        }
+
+        return waits;
+    }
 
     private static ExecutionCheckpoint FromWire(ExecutionCheckpointWire wire)
     {

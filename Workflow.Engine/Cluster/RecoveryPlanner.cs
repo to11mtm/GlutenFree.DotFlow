@@ -6,6 +6,7 @@ namespace Workflow.Engine.Cluster;
 
 using Workflow.Core.Models;
 using Workflow.Engine.Models;
+using Workflow.Engine.Serialization;
 using Workflow.Persistence.Abstractions;
 using Workflow.Persistence.Models;
 
@@ -77,6 +78,10 @@ public static class RecoveryPlanner
         {
             checkpoint = codec.Deserialize(protector.Unprotect(stored));
         }
+        catch (ExecutionCheckpointFormatException ex) when (ex.IsOtherVersion)
+        {
+            return AnotherVersion(ex.FoundVersion!.Value);
+        }
         catch (Exception ex)
         {
             return Fail($", and its checkpoint could not be read ({ex.GetType().Name}), so it could not be resumed");
@@ -84,7 +89,7 @@ public static class RecoveryPlanner
 
         if (checkpoint.Version != ExecutionCheckpoint.CurrentVersion)
         {
-            return Fail($", and its checkpoint was written by another version of DotFlow (format {checkpoint.Version}), so it could not be resumed");
+            return AnotherVersion(checkpoint.Version);
         }
 
         if (checkpoint.ExecutionId != executionId)
@@ -109,6 +114,9 @@ public static class RecoveryPlanner
 
         return new RecoveryPlan.Resume(checkpoint);
     }
+
+    private static RecoveryPlan AnotherVersion(int format)
+        => Fail($", and its checkpoint was written by another version of DotFlow (format {format}), so it could not be resumed");
 
     private static RecoveryPlan Fail(string why) => new RecoveryPlan.Fail($"{ReasonPrefix}{why}.");
 }
