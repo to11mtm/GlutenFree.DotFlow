@@ -158,6 +158,12 @@ that returns one must write the notice in the transaction of the end.
 | An endpoint is removed from the configuration | Its notices stay `Waiting` until it is back |
 | A request is repeated with a `callback` that has since been removed | `400`, not the earlier run |
 
+## Fixed along the way
+
+- **A start with an idempotency key that the engine didn't answer in time** stays `Pending`, so the repeated request continues it.
+  With [G5](g5-idempotent-start.md) alone it ends as `Failed`, and its key can't start it any more.
+- **An error text with a null character** no longer keeps Postgres from recording the end of a run. The character is replaced.
+
 ## Limits
 
 - **NATS** keeps no notices. A start with a `callback` gets `400`.
