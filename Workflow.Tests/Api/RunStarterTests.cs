@@ -213,6 +213,27 @@ public sealed class RunStarterTests : TestKit
     }
 
     [Fact]
+    public async Task InACluster_AStartWhoseMessageGotLost_IsAskedForAgain_UnderTheSameId()
+    {
+        var asked = new List<Guid?>();
+        var starter = new RunStarter(
+            this.Supervisor((create, reply) =>
+            {
+                asked.Add(create.ExecutionId);
+                if (asked.Count == 3)
+                {
+                    reply(new WorkflowInstanceCreated(create.ExecutionId!.Value, create.WorkflowId));
+                }
+            }),
+            this.history, this.metrics, clustered: true, NullLogger.Instance, TimeSpan.FromSeconds(10), TimeSpan.FromMilliseconds(200));
+
+        var result = (await starter.StartAsync(Workflow, new Dictionary<string, object?>(), null, null, null, default))!;
+
+        result.Success.Should().BeTrue();
+        asked.Should().HaveCount(3).And.OnlyContain(id => id == result.ExecutionId);
+    }
+
+    [Fact]
     public async Task ARepeatedStart_IsCountedOnce_AndRunsTheRevisionThatWasAccepted()
     {
         var asked = new List<CreateWorkflowInstance>();

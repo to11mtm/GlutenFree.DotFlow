@@ -30,6 +30,9 @@ internal sealed class RunStarter
     /// <summary>How long a start may take, repeats included.</summary>
     internal static readonly TimeSpan DefaultTimeLimit = TimeSpan.FromSeconds(15);
 
+    /// <summary>How long to wait for an answer in a cluster before asking again.</summary>
+    private static readonly TimeSpan DefaultAnswerLimit = TimeSpan.FromSeconds(4);
+
     private static readonly TimeSpan RepeatDelay = TimeSpan.FromMilliseconds(500);
 
     private readonly WorkflowSupervisorActorRef supervisor;
@@ -38,6 +41,7 @@ internal sealed class RunStarter
     private readonly bool clustered;
     private readonly ILogger logger;
     private readonly TimeSpan timeLimit;
+    private readonly TimeSpan answerLimit;
 
     /// <summary>Initializes a new instance of the <see cref="RunStarter"/> class.</summary>
     /// <param name="supervisor">The supervisor.</param>
@@ -46,13 +50,15 @@ internal sealed class RunStarter
     /// <param name="clustered">Whether clustering is on; the executing node then counts the run, not this one.</param>
     /// <param name="logger">The logger.</param>
     /// <param name="timeLimit">How long a start may take; the default is 15 seconds.</param>
+    /// <param name="answerLimit">How long to wait for one answer in a cluster; the default is 4 seconds.</param>
     public RunStarter(
         WorkflowSupervisorActorRef supervisor,
         IExecutionHistoryRepository? history,
         IWorkflowMetrics? metrics,
         bool clustered,
         ILogger logger,
-        TimeSpan? timeLimit = null)
+        TimeSpan? timeLimit = null,
+        TimeSpan? answerLimit = null)
     {
         this.supervisor = supervisor;
         this.history = history;
@@ -60,6 +66,9 @@ internal sealed class RunStarter
         this.clustered = clustered;
         this.logger = logger;
         this.timeLimit = timeLimit ?? DefaultTimeLimit;
+
+        // Within one process no message gets lost. Between nodes one can, while a shard moves away from a node that leaves.
+        this.answerLimit = clustered ? answerLimit ?? DefaultAnswerLimit : Timeout.InfiniteTimeSpan;
     }
 
     /// <summary>Starts a run of <paramref name="definition"/>.</summary>
@@ -148,9 +157,20 @@ internal sealed class RunStarter
         {
             while (true)
             {
-                var reply = await this.supervisor.ActorRef
-                    .Ask<IWorkflowMessage>(create, Timeout.InfiniteTimeSpan, limit.Token) // the token is the timeout (Akka 1.6 defaults to 5 s)
-                    .ConfigureAwait(false);
+                IWorkflowMessage reply;
+                try
+                {
+                    reply = await this.supervisor.ActorRef
+                        .Ask<IWorkflowMessage>(create, this.answerLimit, limit.Token) // never the default, which is 5 s in Akka 1.6
+                        .ConfigureAwait(false);
+                }
+                catch (AskTimeoutException)
+                {
+                    // Asked for twice, it is still one run.
+                    this.logger.LogWarning("No answer yet to the start of run {ExecutionId}; asking again", id);
+                    continue;
+                }
+
                 switch (reply)
                 {
                     case WorkflowInstanceCreated created:
