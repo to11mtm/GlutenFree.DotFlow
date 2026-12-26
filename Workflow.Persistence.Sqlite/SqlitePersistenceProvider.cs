@@ -110,7 +110,7 @@ public sealed class SqlitePersistenceProvider : IPersistenceProvider
 
     /// <summary>Creates the catalog of table definitions (Linq Studio) stored in this database.</summary>
     /// <returns>The catalog. Its table is created by <see cref="InitializeAsync"/>.</returns>
-    public IWorkflowTableCatalog CreateTableCatalog() => new SqliteWorkflowTableCatalog(ConnectionString);
+    public IWorkflowTableCatalog CreateTableCatalog() => new SqliteWorkflowTableCatalog(_factory);
 
     /// <inheritdoc/>
     public async Task InitializeAsync(CancellationToken ct = default)

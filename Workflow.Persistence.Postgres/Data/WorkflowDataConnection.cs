@@ -40,6 +40,9 @@ public class WorkflowDataConnection : DataConnection
     /// <summary>Gets the <c>distributed_locks</c> table.</summary>
     public ITable<DistributedLockEntity> DistributedLocks => this.GetTable<DistributedLockEntity>();
 
+    /// <summary>Gets the <c>table_catalog</c> table.</summary>
+    public ITable<TableCatalogEntity> TableCatalog => this.GetTable<TableCatalogEntity>();
+
     /// <summary>Gets the <c>completion_notices</c> table.</summary>
     public ITable<CompletionNoticeEntity> CompletionNotices => this.GetTable<CompletionNoticeEntity>();
 

@@ -102,7 +102,7 @@ public sealed class PostgresPersistenceProvider : IPersistenceProvider
     /// Creates the catalog of table definitions (Linq Studio) stored in this database, shared by every node.
     /// </summary>
     /// <returns>The catalog. Its table is created by <see cref="InitializeAsync"/>.</returns>
-    public IWorkflowTableCatalog CreateTableCatalog() => new PostgresWorkflowTableCatalog(ConnectionString);
+    public IWorkflowTableCatalog CreateTableCatalog() => new PostgresWorkflowTableCatalog(_factory);
 
     /// <inheritdoc/>
     public async Task InitializeAsync(CancellationToken ct = default)
