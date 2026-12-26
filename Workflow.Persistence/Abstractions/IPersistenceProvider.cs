@@ -66,6 +66,12 @@ public interface IPersistenceProvider : IAsyncDisposable
     ICompletionNotices? CompletionNotices => null;
 
     /// <summary>
+    /// Gets the waits of runs, or <c>null</c> if this provider keeps none; a workflow with a wait can't run then.
+    /// They are in one database with <see cref="ExecutionHistory"/> and <see cref="ExecutionOwnership"/>.
+    /// </summary>
+    IRunWaitStore? RunWaits => null;
+
+    /// <summary>
     /// Initializes the provider: runs migrations, creates buckets, verifies connectivity~ .
     /// Must be called before using any repository.
     /// </summary>

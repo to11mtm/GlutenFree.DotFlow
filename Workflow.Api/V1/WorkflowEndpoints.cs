@@ -276,7 +276,7 @@ public static class WorkflowEndpoints
 
     private static async Task<bool> HasActiveExecutionsAsync(IExecutionHistoryRepository history, Guid workflowId, CancellationToken ct)
     {
-        var filter = new ExecutionFilter(States: new[] { ExecutionState.Pending, ExecutionState.Running, ExecutionState.Paused });
+        var filter = new ExecutionFilter(States: new[] { ExecutionState.Pending, ExecutionState.Running, ExecutionState.Paused, ExecutionState.Waiting });
         var page = await history.GetExecutionsForWorkflowAsync(workflowId, filter, new Pagination(1, 1), ct).ConfigureAwait(false);
         return page.TotalCount > 0;
     }

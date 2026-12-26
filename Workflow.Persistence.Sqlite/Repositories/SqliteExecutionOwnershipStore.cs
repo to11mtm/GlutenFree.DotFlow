@@ -91,7 +91,8 @@ public sealed class SqliteExecutionOwnershipStore : IExecutionOwnershipStore
     {
         await using var conn = await OpenAsync(ct).ConfigureAwait(false);
         await using var cmd = conn.CreateCommand();
-        cmd.CommandText = "SELECT execution_id, workflow_id, owner, resumable, sequence FROM execution_ownership";
+        cmd.CommandText = "SELECT execution_id, workflow_id, owner, resumable, sequence FROM execution_ownership " +
+            $"WHERE owner <> '{IRunWaitStore.ParkedOwner}'";
         await using var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
         var rows = new List<ExecutionOwnership>();
         while (await reader.ReadAsync(ct).ConfigureAwait(false))

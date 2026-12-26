@@ -61,6 +61,17 @@ public sealed class ExecutionEndpointsTests : IClassFixture<ExecutionEndpointsTe
     }
 
     [Fact]
+    public async Task AWorkflowWithAWaitingRun_CannotBePurged()
+    {
+        var client = this.factory.CreateClient();
+        var wfId = await this.CreateWorkflowAsync(client, "waiting-" + Guid.NewGuid().ToString("N"));
+        var history = this.factory.Services.GetRequiredService<Workflow.Persistence.Abstractions.IExecutionHistoryRepository>();
+        await history.CreateExecutionAsync(new Workflow.Persistence.Models.ExecutionRecord(Guid.NewGuid(), wfId, ExecutionState.Waiting, DateTimeOffset.UtcNow));
+
+        (await client.DeleteAsync($"/api/v1/workflows/{wfId}?purge=true")).StatusCode.Should().Be(HttpStatusCode.Conflict);
+    }
+
+    [Fact]
     public async Task Execute_ReturnsAcceptedWithExecutionIdAndLocation()
     {
         var client = this.factory.CreateClient();

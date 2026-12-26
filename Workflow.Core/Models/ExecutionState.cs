@@ -27,6 +27,9 @@ public enum ExecutionState
 
     /// <summary>Execution is temporarily paused.</summary>
     Paused,
+
+    /// <summary>Only waits are left: the run is stored, uses no memory, and goes on after an answer or a deadline.</summary>
+    Waiting,
 }
 
 /// <summary>

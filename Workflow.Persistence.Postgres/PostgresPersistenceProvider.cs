@@ -43,6 +43,7 @@ public sealed class PostgresPersistenceProvider : IPersistenceProvider
         Blobs = new PostgresBlobStore(_factory);
         Webhooks = new PostgresWebhookRegistrationRepository(connectionString);
         Locks = new PostgresDistributedLock(connectionString);
+        RunWaits = new PostgresRunWaitStore(connectionString);
         ExecutionOwnership = new PostgresExecutionOwnershipStore(connectionString);
     }
 
@@ -75,6 +76,9 @@ public sealed class PostgresPersistenceProvider : IPersistenceProvider
 
     /// <inheritdoc/>
     public ICompletionNotices? CompletionNotices { get; }
+
+    /// <inheritdoc/>
+    public IRunWaitStore? RunWaits { get; }
 
     /// <inheritdoc />
     public IExecutionOwnershipStore? ExecutionOwnership { get; }

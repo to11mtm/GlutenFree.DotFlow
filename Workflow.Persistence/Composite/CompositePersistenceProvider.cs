@@ -94,6 +94,10 @@ public sealed class CompositePersistenceProvider : IPersistenceProvider
     public ICompletionNotices? CompletionNotices => _executionHistoryProvider.CompletionNotices;
 
     /// <inheritdoc />
+    /// <remarks>Routed with execution history and ownership, which change in the same transactions.</remarks>
+    public IRunWaitStore? RunWaits => _executionHistoryProvider.RunWaits;
+
+    /// <inheritdoc />
     /// <remarks>Routed with execution history: ownership rows describe unfinished executions.</remarks>
     public IExecutionOwnershipStore? ExecutionOwnership => _executionHistoryProvider.ExecutionOwnership;
 
