@@ -44,7 +44,7 @@ public sealed class PostgresPersistenceProvider : IPersistenceProvider
         Webhooks = new PostgresWebhookRegistrationRepository(connectionString);
         Locks = new PostgresDistributedLock(connectionString);
         RunWaits = new PostgresRunWaitStore(connectionString);
-        ExecutionOwnership = new PostgresExecutionOwnershipStore(connectionString);
+        ExecutionOwnership = new PostgresExecutionOwnershipStore(_factory);
     }
 
     /// <inheritdoc/>
