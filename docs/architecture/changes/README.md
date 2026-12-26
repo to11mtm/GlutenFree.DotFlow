@@ -12,3 +12,4 @@ when things fail.
 | W1 | Checkpoints can hold waits and stay readable after an upgrade | [w1-checkpoint-upgrades.md](w1-checkpoint-upgrades.md) |
 | W2 | The store for waiting runs: park, answer, wake | [w2-wait-store.md](w2-wait-store.md) |
 | W3 | A node that waits for an answer or a deadline | [w3-wait-node.md](w3-wait-node.md) |
+| Stores | The SQL stores use linq2db like their neighbours; what stayed SQL, and why | [linq2db-stores.md](linq2db-stores.md) |
