@@ -1,6 +1,6 @@
 ﻿# Plan 14: a run that waits
 
-**Status:** accepted 2026-12-26. W1 and W2 are built; W3 to W6 are not. This is step 2 of [plan 11](11-business-process-options.md#order). It builds on
+**Status:** accepted 2026-12-26. W1 to W3 are built; W4 to W6 are not. This is step 2 of [plan 11](11-business-process-options.md#order). It builds on
 [plan 10](10-clustering.md) (checkpoints, ownership) and [plan 13](13-run-groundwork.md) (run record). Code facts are from
 `feature/g6-completion-notices` @ `d42e0c5`, by reading the code.
 
@@ -28,7 +28,7 @@ flowchart LR
 
 | Node | Settings | Outputs |
 | --- | --- | --- |
-| **Wait** (`builtin.wait`) | `deadline`: a duration or a time, or explicitly none | `received`: the answer's JSON, and when. `timedOut` |
+| **Wait** (`builtin.wait`) | `deadline`: a duration (`2d 6h`) or a time with its time zone; or `noDeadline` | `received`: the answer. `receivedAt`. `timedOut`: when |
 | **Signal address** (`builtin.signal-address`) | `for`: the wait node | `address`: a URL that answers this wait of this run |
 
 - **Top level only.** The validator refuses a wait inside a loop, parallel block, try/catch, transaction, error-handler path or
@@ -73,7 +73,7 @@ run_waits
   parked, and none is stored for a run that has ended.
 - **A wait ends in one way.** Its answer and its deadline can't both win, and asking again after a crash gives the same result.
 - **After an answer** the server claims the run, if it is parked, or tells its executor, if it isn't. If that message is lost, the
-  scan below finds the answer.
+  scan below finds a parked run, and an executing one looks for itself every 30 seconds.
 - **A scan every 5 seconds** claims parked runs that have an answer or a passed deadline. It is the only thing that has to work;
   the direct way is only faster. It runs in the recovery singleton, or without a cluster in the clean-up service.
 - **Recovery leaves `waiting` rows alone**, and its list of rows leaves them out: there can be thousands.
@@ -136,6 +136,18 @@ A run can wait for weeks, so its checkpoint can be older than the server that re
 | W4 | Park and continue in a cluster; state `Waiting`; cancel | Waits in a cluster, with a deadline only |
 | W5 | The same without a cluster | Waits everywhere, with a deadline only |
 | W6 | Signal address and endpoint, designer and monitor, docs | **Done** |
+
+## W3: the wait node
+
+**Built 2026-12-26** (`WaitModule`, `WorkflowExecutor.Waits.cs`). Decisions made on the way:
+
+- **Only the store says how a wait ended.** Messages, the deadline's timer and a regular look are just reasons to ask it.
+- **The node isn't offered in the designer yet**, and isn't in the list of built-in modules. Until W5 it works only with clustering,
+  and until W4 a waiting run stays in memory: a planned stop hands it over only if the workflow resumes on failover.
+- **Without a store for waits** the node fails and says what is missing.
+- A run that is paused takes the answer, but starts nothing until it goes on.
+
+How it works: [W3](../changes/w3-wait-node.md).
 
 ## W2: the store
 

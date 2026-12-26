@@ -226,7 +226,7 @@ public sealed class SqliteRunWaitStore : IRunWaitStore
         public async Task<WaitOutcome> ReadAsync(Guid executionId, string nodeId, CancellationToken ct)
         {
             await using var cmd = Command(
-                "SELECT answered_at, payload, timed_out_at FROM run_waits WHERE execution_id = @id AND node_id = @node",
+                "SELECT answered_at, payload, timed_out_at, since FROM run_waits WHERE execution_id = @id AND node_id = @node",
                 ("@id", executionId), ("@node", nodeId));
             await using var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
             if (!await reader.ReadAsync(ct).ConfigureAwait(false))
@@ -234,12 +234,13 @@ public sealed class SqliteRunWaitStore : IRunWaitStore
                 return new WaitOutcome(WaitState.Open);
             }
 
+            DateTimeOffset? since = reader.IsDBNull(3) ? null : DateTimeOffset.Parse(reader.GetString(3), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind);
             if (!reader.IsDBNull(0))
             {
-                return new WaitOutcome(WaitState.Answered, DateTimeOffset.Parse(reader.GetString(0), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind), (byte[])reader[1]);
+                return new WaitOutcome(WaitState.Answered, DateTimeOffset.Parse(reader.GetString(0), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind), (byte[])reader[1], since);
             }
 
-            return reader.IsDBNull(2) ? new WaitOutcome(WaitState.Open) : new WaitOutcome(WaitState.TimedOut, DateTimeOffset.Parse(reader.GetString(2), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind));
+            return reader.IsDBNull(2) ? new WaitOutcome(WaitState.Open, Since: since) : new WaitOutcome(WaitState.TimedOut, DateTimeOffset.Parse(reader.GetString(2), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind), Since: since);
         }
     }
 }

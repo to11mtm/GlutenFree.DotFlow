@@ -334,7 +334,8 @@ public sealed class ExecutionEntity : ReceiveActor, IWithUnboundedStash
             startOptions,
             sink,
             resumeFrom,
-            () => StillOwnedAsync(svc, id, ownerString, CancellationToken.None)));
+            () => StillOwnedAsync(svc, id, ownerString, CancellationToken.None),
+            svc.RunWaits is { } waits ? new RunWaits(waits, id, ownerString, svc.Protector) : null));
         this.executor = Context.ActorOf(props, $"executor-{this.executionId:N}");
         Context.Watch(this.executor);
         this.Become(this.Running);

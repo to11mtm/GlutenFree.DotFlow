@@ -89,6 +89,7 @@ public abstract class RunWaitStoreContract
         results.Count(r => r == SignalResult.AlreadyAnswered).Should().Be(9);
         var first = Array.IndexOf(results, SignalResult.StoredForParked);
         (await this.Waits.TryWakeAsync(run, B)).Should().BeTrue();
+        (await this.Waits.SettleAsync(run, B, Node, timeOut: false, Now))!.Since.Should().Be(Now, "that is when it was parked");
         (await this.OutcomeAsync(run, B)).Should().Be((WaitState.Answered, Now.AddSeconds(first), first == 0 ? 1 : 2));
     }
 

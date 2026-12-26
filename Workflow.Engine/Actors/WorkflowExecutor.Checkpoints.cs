@@ -34,7 +34,7 @@ public partial class WorkflowExecutor
 
     private bool _ownershipLost;
     private bool _flushQueued;
-    private (int Completed, int Skipped, int Failed, int Constructs, int Handlers) _settled;
+    private (int Completed, int Skipped, int Failed, int Constructs, int Handlers, int Waits) _settled;
 
     /// <summary>
     /// Asks for a checkpoint whenever a message settled something, even if nothing can start yet (a
@@ -46,7 +46,7 @@ public partial class WorkflowExecutor
         var handled = base.AroundReceive(receive, message);
         if (_gate is not null)
         {
-            var settled = (_completedNodes.Count, _skippedNodes.Count, _failedNodes.Count, _constructs.RunningCount, _errorHandlers.RunningCount);
+            var settled = (_completedNodes.Count, _skippedNodes.Count, _failedNodes.Count, _constructs.RunningCount, _errorHandlers.RunningCount, _waits.Count);
             if (settled != _settled)
             {
                 _settled = settled;
@@ -289,6 +289,7 @@ public partial class WorkflowExecutor
             ActivatedNodes = _dispatchCore!.ActivatedNodes.ToList(),
             RetryAttempts = new Dictionary<string, int>(_nodeRetryAttempts),
             StartedNodes = started,
+            Waits = _waits.ToDictionary(w => w.Key, w => w.Value.Deadline),
             NotResumableReason = NotResumableReason(started),
             ResumesWithoutProgress = ResumesWithoutProgressNow(),
         };
@@ -441,6 +442,12 @@ public partial class WorkflowExecutor
             .Where(n => !_completedNodes.Contains(n) && !_skippedNodes.Contains(n) && !_failedNodes.Contains(n))
             .ToList();
 
+        ResumeWaits();
+        if (toStart.Count == 0 && _waits.Count > 0)
+        {
+            return;
+        }
+
         if (toStart.Count == 0)
         {
             if (IsWorkflowComplete())
@@ -486,10 +493,9 @@ public partial class WorkflowExecutor
             return $"the last checkpoint was taken while {reason}, and its inner progress isn't saved";
         }
 
-        // Ignoring them would leave the nodes after them out without a word.
-        if (checkpoint.Waits.Count > 0)
+        if (checkpoint.Waits.Count > 0 && _runWaits is null)
         {
-            return $"node '{checkpoint.Waits.Keys.First()}' was waiting, which this version of DotFlow can't continue";
+            return $"node '{checkpoint.Waits.Keys.First()}' was waiting, and {CannotWait}";
         }
 
         if (checkpoint.Definition.Id != _definition.Id
@@ -504,6 +510,7 @@ public partial class WorkflowExecutor
             .Concat(checkpoint.FailedNodes)
             .Concat(checkpoint.SkippedNodes)
             .Concat(checkpoint.StartedNodes)
+            .Concat(checkpoint.Waits.Keys)
             .Concat(checkpoint.ActivatedNodes)
             .Concat(checkpoint.NodeOutputs.Keys)
             .Concat(checkpoint.RetryAttempts.Keys);
@@ -519,7 +526,7 @@ public partial class WorkflowExecutor
 
         // Everything before a node that is to run has to be settled; anything else is a corrupt checkpoint~
         var settled = checkpoint.CompletedNodes.Concat(checkpoint.SkippedNodes).ToHashSet(StringComparer.Ordinal);
-        foreach (var nodeId in checkpoint.StartedNodes.Where(n => !settled.Contains(n)))
+        foreach (var nodeId in checkpoint.StartedNodes.Concat(checkpoint.Waits.Keys).Where(n => !settled.Contains(n)))
         {
             var unfinished = _nodePredecessors[nodeId].FirstOrDefault(p => !settled.Contains(p));
             if (unfinished is not null)
@@ -551,6 +558,12 @@ public partial class WorkflowExecutor
         {
             _skippedNodes = _skippedNodes.Add(nodeId);
             _context = _context.WithNodeState(nodeId, NodeExecutionState.Skipped);
+        }
+
+        foreach (var (nodeId, deadline) in checkpoint.Waits)
+        {
+            _waits[nodeId] = new OpenWait(deadline);
+            _context = _context.WithNodeState(nodeId, NodeExecutionState.Waiting);
         }
 
         // Handler-only paths count as skipped, as they did when the run started~

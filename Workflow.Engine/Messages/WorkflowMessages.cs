@@ -360,6 +360,23 @@ public record NodeExecutionFailed(
     TimeSpan Duration) : IWorkflowMessage;
 
 /// <summary>
+/// Sent by <see cref="Workflow.Engine.Actors.NodeExecutor"/> instead of <see cref="NodeExecutionCompleted"/> when the
+/// module asks to wait. The node's actor is done; the executor completes the node later.
+/// </summary>
+/// <param name="NodeId">The node.</param>
+/// <param name="Wait">What it waits for.</param>
+public sealed record NodeWaitRequested(string NodeId, Workflow.Core.Models.WaitRequest Wait);
+
+/// <summary>
+/// Tells the executor of an execution that there is an answer for one of its waits. Only a hint: the answer is in the
+/// store, and the executor looks there.
+/// </summary>
+/// <param name="ExecutionId">The execution.</param>
+/// <param name="NodeId">The waiting node.</param>
+[MessagePackObject(keyAsPropertyName: true)]
+public sealed record WaitAnswered(Guid ExecutionId, string NodeId) : IWorkflowMessage;
+
+/// <summary>
 /// 🔁 Sent by <see cref="Workflow.Engine.Actors.NodeExecutor"/> to <c>WorkflowExecutor</c>
 /// BEFORE <see cref="NodeExecutionCompleted"/> when a loop module returns a
 /// <see cref="Workflow.Core.Models.LoopRequest"/> in its <c>ModuleResult</c>~

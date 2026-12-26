@@ -1,0 +1,165 @@
+﻿// <copyright file="WaitModule.cs" company="GlutenFree">
+// Copyright (c) GlutenFree. All rights reserved.
+// </copyright>
+
+namespace Workflow.Modules.Builtin.Flow;
+
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Threading.Tasks;
+using LanguageExt;
+using Workflow.Core.Models;
+using Workflow.Modules.Abstractions;
+
+/// <summary>
+/// <c>builtin.wait</c>: the run goes on here when another system answers, or when a deadline passes.
+/// </summary>
+/// <remarks>
+/// Not in <see cref="BuiltinModules"/> yet: it needs a server that keeps waits, and until step W5 of
+/// docs/architecture/plans/14-durable-wait.md only a clustered one does.
+/// </remarks>
+public sealed partial class WaitModule : IWorkflowModule
+{
+    /// <summary>The module's id.</summary>
+    public const string Id = "builtin.wait";
+
+    private const string DeadlineProperty = "deadline";
+    private const string NoDeadlineProperty = "noDeadline";
+
+    /// <inheritdoc/>
+    public string ModuleId => Id;
+
+    /// <inheritdoc/>
+    public string DisplayName => "Wait for an answer";
+
+    /// <inheritdoc/>
+    public string Category => "Flow Control";
+
+    /// <inheritdoc/>
+    public string Description => "Stops here until another system answers or a deadline passes, for minutes or for weeks";
+
+    /// <inheritdoc/>
+    public string Icon => "⏳";
+
+    /// <inheritdoc/>
+    public Version Version => new(1, 0, 0);
+
+    /// <inheritdoc/>
+    public ModuleSchema Schema => new(
+        Inputs: Arr.create(
+            new PortDefinition(
+                Name: "input",
+                DisplayName: "Input",
+                DataType: typeof(object),
+                Description: "Optional. Connect a previous step to wait after it",
+                IsRequired: false)),
+        Outputs: Arr.create(
+            new PortDefinition(
+                Name: WaitRequest.ReceivedPort,
+                DisplayName: "Received",
+                DataType: typeof(object),
+                Description: "Fires when the answer came. Carries the answer",
+                IsRequired: false),
+            new PortDefinition(
+                Name: WaitRequest.ReceivedAtPort,
+                DisplayName: "Received At",
+                DataType: typeof(DateTimeOffset),
+                Description: "When the answer came",
+                IsRequired: false),
+            new PortDefinition(
+                Name: WaitRequest.TimedOutPort,
+                DisplayName: "Timed Out",
+                DataType: typeof(DateTimeOffset),
+                Description: "Fires when the deadline passed without an answer. Carries the time",
+                IsRequired: false)),
+        Properties: Arr.create(
+            new ModulePropertyDefinition(
+                Name: DeadlineProperty,
+                DisplayName: "Deadline",
+                DataType: typeof(string),
+                Description: "How long to wait, such as 30m, 12h or 2d 6h, or a time with its time zone, such as 2027-01-31T17:00:00+01:00",
+                IsRequired: false,
+                DefaultValue: null,
+                EditorType: PropertyEditorType.Text,
+                SupportsTemplates: true),
+            new ModulePropertyDefinition(
+                Name: NoDeadlineProperty,
+                DisplayName: "No deadline",
+                DataType: typeof(bool),
+                Description: "Wait for as long as it takes. A run whose answer never comes stays until somebody cancels it",
+                IsRequired: false,
+                DefaultValue: false,
+                EditorType: PropertyEditorType.Boolean)));
+
+    /// <inheritdoc/>
+    public ValidationResult ValidateConfiguration(IReadOnlyDictionary<string, object?> configuration)
+    {
+        ArgumentNullException.ThrowIfNull(configuration);
+        return Read(configuration, DateTimeOffset.UtcNow, out _) is { } problem
+            ? ValidationResult.Failure(new ValidationError("WAIT_DEADLINE", problem, PropertyName: DeadlineProperty))
+            : ValidationResult.Success();
+    }
+
+    /// <inheritdoc/>
+    public Task<ModuleResult> ExecuteAsync(ModuleExecutionContext context, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        return Task.FromResult(Read(context.Properties, DateTimeOffset.UtcNow, out var deadline) is { } problem
+            ? ModuleResult.Fail(problem)
+            : ModuleResult.WithWait(new WaitRequest(deadline)));
+    }
+
+    // The problem, or null and the deadline.
+    private static string? Read(IReadOnlyDictionary<string, object?> properties, DateTimeOffset now, out DateTimeOffset? deadline)
+    {
+        deadline = null;
+        var text = (properties.TryGetValue(DeadlineProperty, out var value) ? Convert.ToString(value, CultureInfo.InvariantCulture) : null)?.Trim();
+        var none = properties.TryGetValue(NoDeadlineProperty, out var flag)
+            && (flag is true || (flag is string s && bool.TryParse(s, out var parsed) && parsed));
+        if (string.IsNullOrEmpty(text))
+        {
+            return none ? null : "Set a deadline, or choose 'No deadline'.";
+        }
+
+        if (none)
+        {
+            return "There is a deadline and 'No deadline' is chosen. Remove one of them.";
+        }
+
+        if (DurationPattern().Match(text) is { Success: true } match)
+        {
+            try
+            {
+                var duration = TimeSpan.FromDays(Part(match, "d")) + TimeSpan.FromHours(Part(match, "h"))
+                    + TimeSpan.FromMinutes(Part(match, "m")) + TimeSpan.FromSeconds(Part(match, "s"));
+                deadline = now + duration;
+                return null;
+            }
+            catch (Exception ex) when (ex is OverflowException or ArgumentOutOfRangeException or FormatException)
+            {
+                return $"The deadline '{text}' is too far away.";
+            }
+        }
+
+        // With its time zone: the server's own would be a guess.
+        if (TimePattern().IsMatch(text) && DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.None, out var time))
+        {
+            deadline = time;
+            return null;
+        }
+
+        return $"'{text}' is not a deadline. Use a duration such as 30m, 12h or 2d 6h, or a time with its time zone such as 2027-01-31T17:00:00+01:00.";
+    }
+
+    private static double Part(Match match, string unit)
+        => match.Groups[unit] is { Success: true } group ? double.Parse(group.Value, CultureInfo.InvariantCulture) : 0;
+
+    [GeneratedRegex(@"^(?=\d)(?:(?<d>\d+(?:\.\d+)?)\s*d)?\s*(?:(?<h>\d+(?:\.\d+)?)\s*h)?\s*(?:(?<m>\d+(?:\.\d+)?)\s*m)?\s*(?:(?<s>\d+(?:\.\d+)?)\s*s)?$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex DurationPattern();
+
+    [GeneratedRegex(@"^\d{4}-\d\d-\d\dT\d\d:\d\d(:\d\d(\.\d+)?)?(Z|[+-]\d\d:\d\d)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex TimePattern();
+}

@@ -66,6 +66,25 @@ public class WorkflowSupervisorTests : TestKit
     }
 
     [Fact]
+    public void AWorkflowWithAWaitInALoop_IsNotStarted()
+    {
+        var definition = Findings.FindingDefs.Definition(
+            new[]
+            {
+                Findings.FindingDefs.Node("loop", "builtin.loop.foreach", new[] { ("collection", (object?)new[] { 1 }) }),
+                Findings.FindingDefs.Node("wait", "builtin.wait", new[] { ("deadline", (object?)"1h") }),
+            },
+            new[] { Findings.FindingDefs.Edge("loop", "loopBody", "wait", "input") });
+        var services = Findings.FindingDefs.Services(
+            new Workflow.Modules.Abstractions.IWorkflowModule[] { new Workflow.Modules.Builtin.Flow.ForEachModule(), new Workflow.Modules.Builtin.Flow.WaitModule() },
+            s => s.AddSingleton<WorkflowValidator>());
+
+        Sys.ActorOf(WorkflowSupervisor.Props(services)).Tell(new CreateWorkflowInstance(definition.Id, definition, HashMap<string, object?>.Empty));
+
+        ExpectMsg<Status.Failure>().Cause.Message.Should().Contain("'wait' waits inside the body of 'loop'");
+    }
+
+    [Fact]
     public void AskingTwiceForOneRun_StartsItOnce()
     {
         var supervisor = Sys.ActorOf(WorkflowSupervisor.Props(this.serviceProvider));
