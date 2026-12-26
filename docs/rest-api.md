@@ -119,7 +119,8 @@ only a label for people; nothing has to raise it.
   revisions existed.
 - **A revision doesn't pin everything:** module versions (unless the step pins one), script libraries, stored variables
   and database connections are always the ones in use when the run happens.
-- **SQLite and Postgres only.** With workflows stored in NATS, `revision` is `null`, and asking for one gives `400`.
+- **Every built-in store keeps them:** SQLite, Postgres and NATS (server 2.10 or later). In NATS, don't let an older DotFlow
+  version write to the same bucket: it would show revisions as workflows and drop the numbers.
 
 ## Audit log (`/api/v1/audit`)
 

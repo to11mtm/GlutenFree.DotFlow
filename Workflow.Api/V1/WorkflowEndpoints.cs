@@ -24,7 +24,7 @@ using Workflow.Persistence.Models;
 /// </summary>
 public static class WorkflowEndpoints
 {
-    private const string NoRevisions = "This server's store keeps no workflow revisions (SQLite and Postgres do).";
+    private const string NoRevisions = "This server's store keeps no workflow revisions (SQLite, Postgres and NATS do).";
 
     /// <summary>Registers the <c>/api/v1/workflows</c> endpoints~ 📋.</summary>
     /// <param name="app">The endpoint route builder.</param>

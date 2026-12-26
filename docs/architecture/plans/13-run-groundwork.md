@@ -99,12 +99,46 @@ executions  + workflow_revision   null = unknown (runs from before)
 - **Migration:** each existing workflow becomes revision 1.
 - **Purge** deletes the revisions with the workflow. A normal delete keeps them.
 - **NATS** has no transaction over several keys: no revisions there. `execute?revision=` is refused with a clear message.
+  *(Superseded: see [Revisions in NATS](#revisions-in-nats).)*
 
 **What a revision doesn't pin:** module versions (unless the node pins one), script libraries, stored variables and database
 connections. The execution page should say so, so that nobody reads more into it.
 
 Secrets are no problem here: a secret variable can't have an initial value in a definition (plan 08). Anything typed directly into a
 property or script has always been stored, but now old copies remain after it is removed; `docs/secrets.md` must say so.
+
+### Revisions in NATS
+
+**Built 2026-12-25.** `NatsWorkflowRepository` passes the same `WorkflowRevisionContract` as the SQL stores. This replaces Q5 for
+revisions only.
+
+```text
+WF_WORKFLOWS bucket
+  {workflowId}                      the workflow, with its current revision in full
+  {workflowId}.rev.{lineage}.{n}    each earlier revision
+```
+
+- **A save is two writes:** copy the current revision *n* to its own key, then replace the workflow with *n+1* if nobody else has
+  (compare-and-set). The second write is the save. A crash between them leaves a copy of *n*, which is still current: reads don't
+  use it, and the next save finds it there. Writing *n+1* to its key first would leave a revision that was never saved.
+- **Purge** removes the workflow first, then the revisions. If it is interrupted, nothing can be read any more, and purging again
+  removes the rest.
+- **`lineage`** is made at create. A workflow created again under a purged id can't meet revisions of the old one.
+- **One key per revision, not KV history:** that keeps at most 64 entries, and a delete or restore would use one up.
+- **Delete and restore are conditional too.** They used to write back what they had read, which could undo a save. Creating a
+  workflow whose id exists now fails, as in SQL; it used to replace it.
+- **No newer server needed.** Atomic batch publish would make it one write, but needs NATS server 2.12 and `allow_atomic` on the
+  stream. NATS.Net 2.7.3 can set that flag but has no publisher for it; that is in the package `Synadia.Orbit.JetStream.Publisher`,
+  a preview at the time of writing. The tests run on 2.10.
+
+**An audit log in NATS** (G2) is possible for workflow changes, but not built. Two ways:
+
+| | How | Cost |
+| --- | --- | --- |
+| Atomic batch | The change and an audit key in the same bucket are one write | Server 2.12, a preview package or own batch headers |
+| Same trick as here | The workflow document carries the audit entry of its last change, and the next change first copies it to an audit key | Works on 2.10. Reading must include entries not copied yet. Purge has to write its entry before it removes the workflow, so a crash can leave an entry for a purge that has to be repeated |
+
+Cancelling a run changes no workflow document and is in no transaction with one, so its entry is a separate write either way.
 
 ## G2: audit log
 
@@ -327,4 +361,4 @@ Q1, Q2, Q3 and Q5 were accepted as written on 2026-12-19. Q4 was presented as "l
 | Q2 | Should a run be refused when its history can't be written? | Yes. Without it, none of the promises above hold |
 | Q3 | Is "publishing" (webhooks run the published revision, not the last saved one) part of this? | No. Callers can already ask for a revision. Add it when automations need an approval step before going live |
 | Q4 | Move the settings' own audit lists into the audit log? | Later. They work, but keep only the last 200 or 50 entries |
-| Q5 | Revisions, idempotency and notices on NATS? | No. Refuse them clearly and document SQLite or Postgres as the requirement |
+| Q5 | Revisions, idempotency and notices on NATS? | No. Refuse them clearly and document SQLite or Postgres as the requirement. *Changed 2026-12-25 for revisions: [NATS keeps them](#revisions-in-nats). Idempotency and notices stay refused* |

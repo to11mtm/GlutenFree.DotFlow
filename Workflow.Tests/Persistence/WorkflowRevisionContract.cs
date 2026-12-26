@@ -15,7 +15,7 @@ using Workflow.Persistence.Abstractions;
 using Workflow.Persistence.Models;
 using Xunit;
 
-/// <summary>What every store that keeps workflow revisions must do. Run against SQLite here and Postgres in the integration tests.</summary>
+/// <summary>What every store that keeps workflow revisions must do. Run against SQLite here, and Postgres and NATS in the integration tests.</summary>
 public abstract class WorkflowRevisionContract
 {
     protected abstract IPersistenceProvider Provider { get; }
@@ -23,7 +23,16 @@ public abstract class WorkflowRevisionContract
     private IWorkflowRepository Workflows => this.Provider.Workflows;
 
     /// <summary>Runs SQL on the store, to set up what the repository can't.</summary>
-    protected abstract Task ExecuteSqlAsync(string sql);
+    protected virtual Task ExecuteSqlAsync(string sql) => throw new NotSupportedException("This store has no SQL.");
+
+    /// <summary>
+    /// Takes the place of the record that the next save of a workflow at revision 1 has to write, so that this write,
+    /// and nothing else, fails.
+    /// </summary>
+    protected virtual Task BlockNextRevisionAsync(Guid id) => this.ExecuteSqlAsync($"""
+        INSERT INTO workflow_revisions (workflow_id, revision, definition, version_label, saved_at)
+        SELECT workflow_id, 2, definition, version_label, saved_at FROM workflow_revisions WHERE CAST(workflow_id AS TEXT) = '{id}'
+        """);
 
     private static WorkflowDefinition Make(string name) => new(
         Guid.Empty,
@@ -106,10 +115,7 @@ public abstract class WorkflowRevisionContract
     public async Task If_the_revision_cannot_be_stored_the_workflow_stays_unchanged()
     {
         var id = await this.Workflows.CreateAsync(Make("before"));
-        await this.ExecuteSqlAsync($"""
-            INSERT INTO workflow_revisions (workflow_id, revision, definition, version_label, saved_at)
-            SELECT workflow_id, 2, definition, version_label, saved_at FROM workflow_revisions WHERE CAST(workflow_id AS TEXT) = '{id}'
-            """);
+        await this.BlockNextRevisionAsync(id);
 
         var save = () => this.Workflows.UpdateAsync(id, Make("after"), null);
         await save.Should().ThrowAsync<Exception>();

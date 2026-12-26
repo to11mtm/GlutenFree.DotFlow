@@ -309,13 +309,13 @@ chosen provider has no webhook repository or connection registry, the API uses i
 instead. The Linq Studio table catalog is stored by SQLite and PostgreSQL (also as
 part of a composite, for PostgreSQL), and is in memory otherwise.
 
-| Backend | Workflows | Revisions, audit log | Execution history | Variables | Blobs | Webhooks | DB connections | Notes |
-| --- | :-: | :-: | :-: | :-: | :-: | :-: | :-: | --- |
-| SQLite | ● | ● | ● | ● | ● | ● | ● | Default. `appsettings.json` uses `:memory:`. Connection strings are encrypted with Data Protection. |
-| PostgreSQL | ● | ● | ● | ● | ● | ● | ● | FluentMigrator schema, linq2db entities. Connection strings are encrypted with Data Protection. |
-| NATS | ● | | ● | ● | ● | | | JetStream KV for documents, Object Store for blobs. |
-| S3 | | | | | ● | | | Integration-tested against MinIO. Not in `Workflow.sln`, and the API can't select it yet. |
-| Composite | per store | with workflows | per store | per store | per store | first provider that has it | the PostgreSQL part, if any | Sample config: Postgres for workflows and history, NATS for variables. |
+| Backend | Workflows | Revisions | Audit log | Execution history | Variables | Blobs | Webhooks | DB connections | Notes |
+| --- | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: | --- |
+| SQLite | ● | ● | ● | ● | ● | ● | ● | ● | Default. `appsettings.json` uses `:memory:`. Connection strings are encrypted with Data Protection. |
+| PostgreSQL | ● | ● | ● | ● | ● | ● | ● | ● | FluentMigrator schema, linq2db entities. Connection strings are encrypted with Data Protection. |
+| NATS | ● | ● | | ● | ● | ● | | | JetStream KV for documents, Object Store for blobs. |
+| S3 | | | | | | ● | | | Integration-tested against MinIO. Not in `Workflow.sln`, and the API can't select it yet. |
+| Composite | per store | with workflows | with workflows | per store | per store | per store | first provider that has it | the PostgreSQL part, if any | Sample config: Postgres for workflows and history, NATS for variables. |
 
 The blob store does a lot of quiet work. It holds:
 
@@ -325,7 +325,9 @@ The blob store does a lot of quiet work. It holds:
 - one of the spill-store options
 
 **What is stored about workflows and runs** (SQLite and PostgreSQL). The lines are references by id, not database
-constraints: audit rows, for example, outlive the workflow they name.
+constraints: audit rows, for example, outlive the workflow they name. NATS has no audit log and no run ownership, and keeps the rest as JSON
+documents: a workflow's key holds its current revision, and each earlier one has its own key
+([plan 13](plans/13-run-groundwork.md#revisions-in-nats)).
 
 ```mermaid
 erDiagram
@@ -431,7 +433,8 @@ flowchart TB
 ```
 
 History writes are **best effort**: if the store fails, the run continues and the history can have gaps. The audit log is
-strict: if its row can't be written, the change or the cancel doesn't happen. Plan 13 (G3) makes the run record strict as well.
+strict: if its row can't be written, the change or the cancel doesn't happen. With workflows in NATS there is no audit log, and
+a save is two writes in an order that is safe to interrupt, instead of one transaction. Plan 13 (G3) makes the run record strict as well.
 
 ---
 

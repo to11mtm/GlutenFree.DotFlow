@@ -82,7 +82,7 @@ public sealed class NatsPersistenceProvider : IPersistenceProvider
         var workflowStore = await kv.CreateOrUpdateStoreAsync(
             new NatsKVConfig(NatsWorkflowRepository.BucketName)
             {
-                // No history needed for workflow documents (we store IsActive flag instead of revisions)
+                // No KV history: each earlier workflow revision has a key of its own
                 History = 1,
             },
             ct).ConfigureAwait(false);
