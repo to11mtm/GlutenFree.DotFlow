@@ -4,6 +4,8 @@ Internal architecture reference for GlutenFree.DotFlow: how the system is put to
 These pages sit next to the user guides in [`../`](../README.md). They describe the machinery
 behind those guides, not how to use the product.
 
+What recent feature branches added, one page per step: [change pages](changes/README.md).
+
 Everything here was written from the source at commit `7b8011e` (branch `feature/FSL`). The overview (00) has been
 updated since, and its header says for what. Each page
 names its source files at the top. When code and docs disagree, trust the code, then fix the page.
