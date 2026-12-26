@@ -162,6 +162,8 @@ that returns one must write the notice in the transaction of the end.
 
 - **A start with an idempotency key that the engine didn't answer in time** stays `Pending`, so the repeated request continues it.
   With [G5](g5-idempotent-start.md) alone it ends as `Failed`, and its key can't start it any more.
+- **A start during a rolling restart** could wait 15 seconds and get `503`, because the message that places the run can get lost while
+  a server leaves the cluster. `RunStarter` now asks again after 4 seconds, under the same id.
 - **An error text with a null character** no longer keeps Postgres from recording the end of a run. The character is replaced.
 
 ## Limits
