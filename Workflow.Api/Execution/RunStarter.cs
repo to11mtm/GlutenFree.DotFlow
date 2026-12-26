@@ -67,13 +67,15 @@ internal sealed class RunStarter
     /// <param name="inputs">The inputs.</param>
     /// <param name="options">The start options.</param>
     /// <param name="revision">The revision to insist on; <c>null</c> runs the current one.</param>
+    /// <param name="request">What the caller told about the run.</param>
     /// <param name="ct">Cancellation token.</param>
-    /// <returns>How it went.</returns>
-    public async Task<StartResult> StartAsync(
+    /// <returns>How it went; <c>null</c> when the request's key already has a run.</returns>
+    public async Task<StartResult?> StartAsync(
         WorkflowDefinition definition,
         IReadOnlyDictionary<string, object?> inputs,
         ExecutionStartOptions? options,
         int? revision,
+        RunRequest? request,
         CancellationToken ct)
     {
         var id = Guid.NewGuid();
@@ -82,15 +84,20 @@ internal sealed class RunStarter
             try
             {
                 // Without the inputs: which of them are secret is known only once the executor has the stored variables.
-                await this.history.AcceptExecutionAsync(
+                var accepted = await this.history.AcceptExecutionAsync(
                     new ExecutionRecord(
                         id,
                         definition.Id,
                         ExecutionState.Pending,
                         DateTimeOffset.UtcNow,
-                        TriggeredBy: string.IsNullOrWhiteSpace(options?.CallerId) ? "system" : options.CallerId,
-                        WorkflowRevision: definition.Revision),
+                        TriggeredBy: StartReference.CallerOf(options),
+                        WorkflowRevision: definition.Revision,
+                        Request: request),
                     ct).ConfigureAwait(false);
+                if (!accepted && request?.Key is not null)
+                {
+                    return null;
+                }
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
             {
@@ -99,6 +106,28 @@ internal sealed class RunStarter
             }
         }
 
+        return await this.PlaceAsync(id, definition, inputs, options, revision, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Asks the engine to start a run that is on record. Asking again for the same run is safe: only one executor
+    /// can begin it.
+    /// </summary>
+    /// <param name="id">The run.</param>
+    /// <param name="definition">The definition as loaded for this request.</param>
+    /// <param name="inputs">The inputs.</param>
+    /// <param name="options">The start options.</param>
+    /// <param name="revision">The revision to insist on; <c>null</c> runs the current one.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns>How it went.</returns>
+    public async Task<StartResult> PlaceAsync(
+        Guid id,
+        WorkflowDefinition definition,
+        IReadOnlyDictionary<string, object?> inputs,
+        ExecutionStartOptions? options,
+        int? revision,
+        CancellationToken ct)
+    {
         var create = new CreateWorkflowInstance(
             definition.Id,
             definition,
@@ -120,7 +149,7 @@ internal sealed class RunStarter
                 switch (reply)
                 {
                     case WorkflowInstanceCreated created:
-                        return this.Started(created.ExecutionId);
+                        return this.Started(created.ExecutionId, created.AlreadyStarted);
 
                     case StartPostponed:
                         postponed = true;
@@ -157,11 +186,11 @@ internal sealed class RunStarter
 
     private static StartResult Failed(params string[] errors) => new(false, Guid.Empty, errors);
 
-    private StartResult Started(Guid executionId)
+    private StartResult Started(Guid executionId, bool already = false)
     {
         // The end is counted for every run by ExecutionMetricsRecorder, never here. With clustering the run may
         // execute on another node, and that node counts the start too.
-        if (!this.clustered)
+        if (!this.clustered && !already)
         {
             this.metrics?.RecordStarted();
         }

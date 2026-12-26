@@ -66,5 +66,35 @@ public class ExecutionEntity
     [Column("begin_token")]
     [Nullable]
     public string? BeginToken { get; set; }
+
+    /// <summary>Gets or sets part of the run's <c>RunRequest</c>.</summary>
+    [Column("request_caller")]
+    [Nullable]
+    public string? RequestCaller { get; set; }
+
+    /// <summary>Gets or sets part of the run's <c>RunRequest</c>.</summary>
+    [Column("request_key")]
+    [Nullable]
+    public string? RequestKey { get; set; }
+
+    /// <summary>Gets or sets part of the run's <c>RunRequest</c>.</summary>
+    [Column("request_salt")]
+    [Nullable]
+    public string? RequestSalt { get; set; }
+
+    /// <summary>Gets or sets part of the run's <c>RunRequest</c>.</summary>
+    [Column("request_hash")]
+    [Nullable]
+    public string? RequestHash { get; set; }
+
+    /// <summary>Gets or sets part of the run's <c>RunRequest</c>.</summary>
+    [Column("correlation_id")]
+    [Nullable]
+    public string? CorrelationId { get; set; }
+
+    /// <summary>Gets or sets part of the run's <c>RunRequest</c>.</summary>
+    [Column("on_behalf_of")]
+    [Nullable]
+    public string? OnBehalfOf { get; set; }
 }
 

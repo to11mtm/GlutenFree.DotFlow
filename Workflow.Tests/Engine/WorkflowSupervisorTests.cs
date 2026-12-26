@@ -65,6 +65,23 @@ public class WorkflowSupervisorTests : TestKit
         response.Cause.Should().BeOfType<InvalidOperationException>();
     }
 
+    [Fact]
+    public void AskingTwiceForOneRun_StartsItOnce()
+    {
+        var supervisor = Sys.ActorOf(WorkflowSupervisor.Props(this.serviceProvider));
+        var definition = new WorkflowDefinition(
+            Guid.NewGuid(), "twice", null, new Version(1, 0),
+            Arr.create(new NodeDefinition("n", "test.module", "N", HashMap<string, System.Text.Json.JsonElement>.Empty)),
+            Arr<ConnectionDefinition>.Empty, HashMap<string, VariableDefinition>.Empty);
+        var create = new CreateWorkflowInstance(definition.Id, definition, HashMap<string, object?>.Empty, ExecutionId: Guid.NewGuid());
+
+        supervisor.Tell(create);
+        supervisor.Tell(create);
+
+        ExpectMsg<WorkflowInstanceCreated>().Should().Be(new WorkflowInstanceCreated(create.ExecutionId!.Value, definition.Id));
+        ExpectMsg<WorkflowInstanceCreated>().Should().Be(new WorkflowInstanceCreated(create.ExecutionId!.Value, definition.Id, AlreadyStarted: true));
+    }
+
     /// <summary>
     /// Test that creating a workflow instance returns a valid execution ID.
     /// </summary>

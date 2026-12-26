@@ -41,6 +41,7 @@ public sealed class ExecutionEntity : ReceiveActor, IWithUnboundedStash
 
     private Guid executionId;
     private bool ownsRow;
+    private bool neverStarted;
     private bool terminal;
     private string? cancellation;
     private EndState endState;
@@ -266,20 +267,25 @@ public sealed class ExecutionEntity : ReceiveActor, IWithUnboundedStash
         this.ReceiveAny(_ => this.Stash.Stash());
     }
 
+    private static WorkflowInstanceCreated AlreadyStarted(PlaceExecution place)
+        => new(place.ExecutionId, place.Create.WorkflowId, AlreadyStarted: true);
+
     private void OnCreated(CreateResult result)
     {
         this.acquiring = false;
         switch (result.Outcome)
         {
             case CreateOutcome.Duplicate:
-                this.log.Warning("Execution {0} already has an ownership row; not starting it again", this.executionId);
-                result.Requester.Tell(new Status.Failure(new InvalidOperationException($"Execution {this.executionId} already exists")));
+                // Asked for twice (a repeated request): it is one run, and somebody has it or recovers it.
+                this.log.Info("Execution {0} already has an ownership row; not starting it again", this.executionId);
+                result.Requester.Tell(AlreadyStarted(result.Place));
                 this.BecomeFinishing();
                 this.Passivate();
                 return;
 
             case CreateOutcome.StoreFailed:
                 this.log.Error(result.Error, "Could not record ownership of execution {0}; not starting it", this.executionId);
+                this.neverStarted = true;
                 result.Requester.Tell(new Status.Failure(result.Error!));
                 this.BecomeFinishing();
                 this.Passivate();
@@ -299,6 +305,7 @@ public sealed class ExecutionEntity : ReceiveActor, IWithUnboundedStash
         catch (Exception ex)
         {
             this.log.Error(ex, "Could not start the executor of execution {0}", this.executionId);
+            this.neverStarted = true;
             result.Requester.Tell(new Status.Failure(ex));
             this.BecomeFinishing();
             this.RemoveRow();
@@ -360,7 +367,7 @@ public sealed class ExecutionEntity : ReceiveActor, IWithUnboundedStash
         // Only now may a draining node stop waiting for this run: the terminal event comes before the history write.
         this.Receive<ExecutionEndRecorded>(_ => this.SettleThenLeave());
         this.Receive<EndSettled>(_ => this.OnEndSettled());
-        this.Receive<PlaceExecution>(m => this.Sender.Tell(new Status.Failure(new InvalidOperationException($"Execution {m.ExecutionId} already exists"))));
+        this.Receive<PlaceExecution>(m => this.Sender.Tell(AlreadyStarted(m)));
         this.Receive<RecoverExecution>(_ => { /* we hold this run: the dead owner's claim is stale */ });
         this.Receive<Terminated>(t =>
         {
@@ -408,7 +415,9 @@ public sealed class ExecutionEntity : ReceiveActor, IWithUnboundedStash
         {
             this.Receive<GetWorkflowStatus>(m => this.NotFound(m, passivate: false));
             this.Receive<CancelExecution>(m => this.NotFound(m, passivate: false));
-            this.Receive<PlaceExecution>(m => this.Sender.Tell(new Status.Failure(new InvalidOperationException($"Execution {m.ExecutionId} already exists"))));
+            this.Receive<PlaceExecution>(m => this.Sender.Tell(this.neverStarted
+                ? new Status.Failure(new InvalidOperationException($"Execution {m.ExecutionId} could not be started"))
+                : AlreadyStarted(m)));
             this.Receive<FailureWritten>(this.OnFailureWritten);
             this.Receive<OwnershipChecked>(this.OnOwnershipChecked);
             this.Receive<EndSettled>(_ =>

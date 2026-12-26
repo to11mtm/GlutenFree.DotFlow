@@ -96,6 +96,20 @@ public sealed class ExecutionPlacementTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task ARunAskedForManyTimes_ThroughEveryNode_StartsOnce_AndEveryAnswerIsThatRun()
+    {
+        var nodes = new[] { await this.harness.AddNodeAsync("n1"), await this.harness.AddNodeAsync("n2") };
+        var definition = ClusterHarness.Definition();
+        var create = new CreateWorkflowInstance(definition.Id, definition, HashMap<string, object?>.Empty, ExecutionId: Guid.NewGuid());
+
+        var answers = await Task.WhenAll(Enumerable.Range(0, 10).Select(i => nodes[i % 2].Supervisor.Ask<object>(create, TimeSpan.FromSeconds(30))));
+
+        answers.Should().AllBeOfType<WorkflowInstanceCreated>().And.OnlyContain(a => ((WorkflowInstanceCreated)a).ExecutionId == create.ExecutionId);
+        answers.Count(a => !((WorkflowInstanceCreated)a).AlreadyStarted).Should().Be(1);
+        this.harness.Starts.Should().ContainSingle();
+    }
+
+    [Fact]
     public async Task ARunIsNotPassivatedWhileItIsRunning()
     {
         var node = await this.harness.AddNodeAsync("n1");
@@ -118,11 +132,11 @@ public sealed class ExecutionPlacementTests : IAsyncLifetime
         await ClusterHarness.Eventually(() => this.harness.Executors.ContainsKey(created.ExecutionId));
         var definition = ClusterHarness.Definition();
 
-        var reply = await node.Region.Ask<Status.Failure>(
+        var reply = await node.Region.Ask<WorkflowInstanceCreated>(
             new PlaceExecution(created.ExecutionId, new CreateWorkflowInstance(definition.Id, definition, HashMap<string, object?>.Empty)),
             TimeSpan.FromSeconds(10));
 
-        reply.Cause.Message.Should().Contain("already exists");
+        reply.Should().Be(new WorkflowInstanceCreated(created.ExecutionId, definition.Id, AlreadyStarted: true));
         await Task.Delay(500);
         this.harness.Starts.Count(s => s.ExecutionId == created.ExecutionId).Should().Be(1);
         (await node.Supervisor.Ask<WorkflowStatusResponse>(new GetWorkflowStatus(created.ExecutionId), TimeSpan.FromSeconds(10))).State.Should().Be(ExecutionState.Running);
@@ -136,11 +150,11 @@ public sealed class ExecutionPlacementTests : IAsyncLifetime
         var definition = ClusterHarness.Definition();
         (await this.harness.Ownership.TryCreateAsync(id, definition.Id, "someone:1#1", false)).Should().BeTrue();
 
-        var reply = await node.Region.Ask<Status.Failure>(
+        var reply = await node.Region.Ask<WorkflowInstanceCreated>(
             new PlaceExecution(id, new CreateWorkflowInstance(definition.Id, definition, HashMap<string, object?>.Empty)),
             TimeSpan.FromSeconds(20));
 
-        reply.Cause.Message.Should().Contain("already exists");
+        reply.Should().Be(new WorkflowInstanceCreated(id, definition.Id, AlreadyStarted: true));
         this.harness.Starts.Should().BeEmpty();
         (await this.harness.Ownership.GetAsync(id))!.Owner.Should().Be("someone:1#1", because: "the existing row is not touched");
     }

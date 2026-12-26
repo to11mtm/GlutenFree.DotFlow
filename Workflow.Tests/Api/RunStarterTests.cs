@@ -81,7 +81,7 @@ public sealed class RunStarterTests : TestKit
 
         var id = await launcher.LaunchAsync(WebhookRegistration.Create("hook", Workflow.Id), new Dictionary<string, object?>());
 
-        (known!.ExecutionId, known.State, known.TriggeredBy).Should().Be((id, ExecutionState.Pending, "system"));
+        (known!.ExecutionId, known.State, known.TriggeredBy).Should().Be((id, ExecutionState.Pending, "webhook:hook"));
         this.metrics.Snapshot().Started.Should().Be(1);
     }
 
@@ -123,8 +123,8 @@ public sealed class RunStarterTests : TestKit
     public async Task AnEngineThatAnswersTooLate_DoesNotRunTheRefusedRunAfterAll()
     {
         CreateWorkflowInstance? asked = null;
-        var result = await this.Starter((create, _) => asked = create, TimeSpan.FromMilliseconds(300))
-            .StartAsync(Workflow, new Dictionary<string, object?>(), null, null, CancellationToken.None);
+        var result = (await this.Starter((create, _) => asked = create, TimeSpan.FromMilliseconds(300))
+            .StartAsync(Workflow, new Dictionary<string, object?>(), null, null, null, CancellationToken.None))!;
 
         (result.Success, result.Unavailable).Should().Be((false, true));
         var id = asked!.ExecutionId!.Value;
@@ -137,14 +137,14 @@ public sealed class RunStarterTests : TestKit
     public async Task ARunThatBegan_IsAStartedRun_EvenIfTheEngineDidNotSaySoInTime()
     {
         var id = Guid.Empty;
-        var result = await this.Starter(
+        var result = (await this.Starter(
                 (create, _) =>
                 {
                     id = create.ExecutionId!.Value;
                     this.history.BeginExecutionAsync(new ExecutionRecord(id, Workflow.Id, ExecutionState.Running, DateTimeOffset.UtcNow, BeginToken: Guid.NewGuid()));
                 },
                 TimeSpan.FromMilliseconds(300))
-            .StartAsync(Workflow, new Dictionary<string, object?>(), null, null, CancellationToken.None);
+            .StartAsync(Workflow, new Dictionary<string, object?>(), null, null, null, CancellationToken.None))!;
 
         (result.Success, result.ExecutionId).Should().Be((true, id));
         this.history[id]!.State.Should().Be(ExecutionState.Running);
@@ -179,6 +179,39 @@ public sealed class RunStarterTests : TestKit
         (record.State, record.Error).Should().Be((ExecutionState.Cancelled, "Cancelled by ann"));
     }
 
+    [Fact]
+    public async Task AKeyThatTheStoreCannotKeep_IsRefused_AndNothingStarts()
+    {
+        var asked = 0;
+        var nats = new Mock<IExecutionHistoryRepository>(); // SupportsRequestKeys is false
+        var service = this.Service((_, _) => asked++, nats.Object);
+
+        var result = await service.StartAsync(Workflow.Id, new Dictionary<string, object?>(), new ExecutionStartOptions(), reference: new StartReference("w", "key"));
+
+        result.Success.Should().BeFalse();
+        result.Errors.Single().Should().Contain("SQLite or Postgres");
+        asked.Should().Be(0);
+        nats.Verify(h => h.AcceptExecutionAsync(It.IsAny<ExecutionRecord>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task ARepeatedStart_IsCountedOnce_AndRunsTheRevisionThatWasAccepted()
+    {
+        var asked = new List<CreateWorkflowInstance>();
+        var service = this.Service((create, reply) =>
+        {
+            asked.Add(create);
+            reply(new WorkflowInstanceCreated(create.ExecutionId!.Value, create.WorkflowId, AlreadyStarted: asked.Count > 1));
+        });
+        Task<StartResult> Start() => service.StartAsync(Workflow.Id, new Dictionary<string, object?>(), new ExecutionStartOptions(), reference: new StartReference("w", "key"));
+
+        var (first, second) = (await Start(), await Start());
+
+        (second.ExecutionId, second.Replayed).Should().Be((first.ExecutionId, true));
+        this.metrics.Snapshot().Started.Should().Be(1);
+        asked.Select(a => a.Revision).Should().Equal(null, 7);
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -207,6 +240,7 @@ public sealed class RunStarterTests : TestKit
     private static IWorkflowRepository Workflows()
     {
         var workflows = new Mock<IWorkflowRepository>();
+        workflows.Setup(w => w.SupportsRevisions).Returns(true);
         workflows.Setup(w => w.GetByIdAsync(Workflow.Id, It.IsAny<CancellationToken>())).ReturnsAsync(Workflow);
         return workflows.Object;
     }

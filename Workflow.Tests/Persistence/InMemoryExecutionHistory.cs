@@ -78,10 +78,25 @@ public class InMemoryExecutionHistory : IExecutionHistoryRepository
         return Task.FromResult(id);
     }
 
+    public bool SupportsRequestKeys => true;
+
+    public Task<ExecutionRecord?> FindByRequestKeyAsync(string caller, string key, CancellationToken ct = default)
+    {
+        lock (this.sync)
+        {
+            return Task.FromResult(this.Find(caller, key));
+        }
+    }
+
     public virtual Task<bool> AcceptExecutionAsync(ExecutionRecord record, CancellationToken ct = default)
     {
         lock (this.sync)
         {
+            if (record.Request?.Key is { } key && this.Find(key.Caller, key.Key) is not null)
+            {
+                return Task.FromResult(false);
+            }
+
             return Task.FromResult(this.runs.TryAdd(record.ExecutionId, record with { State = ExecutionState.Pending, Inputs = null, BeginToken = null }));
         }
     }
@@ -99,7 +114,7 @@ public class InMemoryExecutionHistory : IExecutionHistoryRepository
                 return Task.FromResult(false);
             }
 
-            this.runs[record.ExecutionId] = record with { State = ExecutionState.Running, TriggeredBy = record.TriggeredBy ?? known?.TriggeredBy };
+            this.runs[record.ExecutionId] = record with { State = ExecutionState.Running, TriggeredBy = record.TriggeredBy ?? known?.TriggeredBy, Request = known?.Request ?? record.Request };
             return Task.FromResult(true);
         }
     }
@@ -143,12 +158,14 @@ public class InMemoryExecutionHistory : IExecutionHistoryRepository
 
     public virtual Task<ExecutionRecord?> GetExecutionAsync(Guid executionId, CancellationToken ct = default) => Task.FromResult(this[executionId]);
 
-    public Task<PagedResult<ExecutionRecord>> GetExecutionsForWorkflowAsync(Guid workflowId, ExecutionFilter filter, Pagination pagination, CancellationToken ct = default)
+    public Task<PagedResult<ExecutionRecord>> FindExecutionsAsync(Guid? workflowId, ExecutionFilter filter, Pagination pagination, CancellationToken ct = default)
     {
         lock (this.sync)
         {
             var all = this.runs.Values
-                .Where(r => r.WorkflowId == workflowId && (filter.States is not { Length: > 0 } || filter.States.Contains(r.State)))
+                .Where(r => (workflowId is null || r.WorkflowId == workflowId)
+                    && (filter.CorrelationId is null || r.Request?.CorrelationId == filter.CorrelationId)
+                    && (filter.States is not { Length: > 0 } || filter.States.Contains(r.State)))
                 .OrderByDescending(r => r.StartedAt)
                 .ToList();
             return Task.FromResult(new PagedResult<ExecutionRecord>(
@@ -168,4 +185,7 @@ public class InMemoryExecutionHistory : IExecutionHistoryRepository
 
     public Task<IReadOnlyList<NodeExecutionRecord>> GetNodeExecutionsAsync(Guid executionId, CancellationToken ct = default)
         => Task.FromResult<IReadOnlyList<NodeExecutionRecord>>(this.Nodes.Where(n => n.ExecutionId == executionId).ToList());
+
+    private ExecutionRecord? Find(string caller, string key)
+        => this.runs.Values.SingleOrDefault(r => r.Request?.Key is { } known && known.Caller == caller && known.Key == key);
 }

@@ -51,6 +51,12 @@ public record StartResult(bool Success, Guid ExecutionId, IReadOnlyList<string> 
 
     /// <summary>Gets a value indicating whether nothing is wrong with the request: the server can't start runs right now.</summary>
     public bool Unavailable { get; init; }
+
+    /// <summary>Gets a value indicating whether the run was there before: the request repeats an earlier one.</summary>
+    public bool Replayed { get; init; }
+
+    /// <summary>Gets a value indicating whether the idempotency key belongs to a run that was started by another request.</summary>
+    public bool KeyReused { get; init; }
 }
 
 /// <summary>
@@ -64,6 +70,7 @@ public interface IWorkflowExecutionService
     /// <param name="inputs">The initial inputs.</param>
     /// <param name="options">Execution start options (caller id, variable write mode).</param>
     /// <param name="revision">The saved revision to run; <c>null</c> runs the current one.</param>
+    /// <param name="reference">What the caller told about the run. With an idempotency key, a repeated request returns the run that is there.</param>
     /// <param name="ct">Cancellation token.</param>
     /// <returns>The start result.</returns>
     Task<StartResult> StartAsync(
@@ -71,6 +78,21 @@ public interface IWorkflowExecutionService
         IReadOnlyDictionary<string, object?> inputs,
         ExecutionStartOptions options,
         int? revision = null,
+        StartReference? reference = null,
+        CancellationToken ct = default);
+
+    /// <summary>Finds the run of an earlier, equal request, without starting anything.</summary>
+    /// <param name="inputs">The inputs.</param>
+    /// <param name="options">The start options, with the caller.</param>
+    /// <param name="revision">The revision asked for.</param>
+    /// <param name="reference">What the caller told about the run.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns>The answer to the request; <c>null</c> when it still has to be started.</returns>
+    Task<StartResult?> FindRepeatedAsync(
+        IReadOnlyDictionary<string, object?> inputs,
+        ExecutionStartOptions options,
+        int? revision,
+        StartReference reference,
         CancellationToken ct = default);
 
     /// <summary>Gets the current status of an execution (live actor, else persisted history)~ 📊.</summary>
@@ -92,6 +114,7 @@ public interface IWorkflowExecutionService
     /// <param name="options">Execution start options.</param>
     /// <param name="timeout">The wait timeout.</param>
     /// <param name="revision">The saved revision to run; <c>null</c> runs the current one.</param>
+    /// <param name="reference">What the caller told about the run. With an idempotency key, a repeated request returns the run that is there.</param>
     /// <param name="ct">Cancellation token.</param>
     /// <returns>The start result + final status (null when it timed out before terminal) + timedOut flag.</returns>
     Task<(StartResult Start, ExecutionStatusResult? Final, bool TimedOut)> StartAndWaitAsync(
@@ -100,5 +123,6 @@ public interface IWorkflowExecutionService
         ExecutionStartOptions options,
         TimeSpan timeout,
         int? revision = null,
+        StartReference? reference = null,
         CancellationToken ct = default);
 }

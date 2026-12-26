@@ -51,6 +51,8 @@ public static class AuthServiceCollectionExtensions
                 p, AuthConstants.AdminRole, AuthConstants.DeveloperRole));
             authz.AddPolicy(AuthConstants.AdminPolicy, p => BuildPolicy(
                 p, AuthConstants.AdminRole));
+            authz.AddPolicy(AuthConstants.DelegatePolicy, p => BuildPolicy(
+                p, AuthConstants.DelegateRole));
             authz.AddPolicy(AuthConstants.ScriptApprovePolicy, p => BuildPolicy(
                 p, AuthConstants.AdminRole, AuthConstants.ScriptApproverRole));
             authz.AddPolicy(AuthConstants.ScriptApprovalReadPolicy, p => BuildPolicy(

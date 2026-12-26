@@ -55,6 +55,7 @@ Send `Authorization: Bearer <token>`. Configure validation under `Api:Auth:Jwt`:
 | `WorkflowWrite`    | Admin, Developer                  | POST/PUT workflows, PUT/DELETE variables (workflow/execution scope) |
 | `WorkflowExecute`  | Admin, Developer                  | execute / cancel                             |
 | `Admin`            | Admin                             | DELETE workflow, PUT/DELETE **global** variables |
+| `Delegate`         | Delegate                          | `onBehalfOf` when starting a run, in addition to `WorkflowExecute` |
 
 When auth is disabled every policy is a no-op. The authenticated caller id flows into execution
 audit (`TriggeredBy`); an unauthenticated request may still set `X-Caller-Id` for dev.
@@ -154,7 +155,7 @@ API can't change or delete rows.
 | …`?revision=n` on any of the three              | Run that saved [revision](#revisions) instead of the current one |
 | `GET /executions/{executionId}`                 | Status (state/progress/node states/error/outputs/outputsSaved) |
 | `POST /executions/{executionId}/cancel`         | Cancel a running execution                                 |
-| `GET /executions?workflowId=&status=&from=&to=` | List execution history for a workflow (paginated)          |
+| `GET /executions?workflowId=&correlationId=&status=&from=&to=` | List runs of a workflow, or with a correlation id, or both (paginated) |
 
 The execution lifecycle states are `Pending → Running → (Completed | Failed | Cancelled)`.
 
@@ -165,10 +166,35 @@ The execution lifecycle states are `Pending → Running → (Completed | Failed 
 - **`outputsSaved: false`** on a completed run means that its result was not saved: a value couldn't be stored, or the run is
   from before results were saved. A run without results has `outputs: {}` and `outputsSaved: true`.
 - **`503` on a start** means that the run couldn't be recorded or no server could take it in time. It didn't run; try again later.
-  A repeated request is a new run.
+  With an [`Idempotency-Key`](#repeating-a-start-safely) a repeated request continues the same run; without one it is a new run.
+- **`correlationId`** and **`onBehalfOf`** in the body of a start (up to 200 characters each) are kept with the run and shown in its
+  detail. DotFlow never interprets them. `onBehalfOf` names the person a calling system acts for; it gives no rights,
+  `triggeredBy` stays the system, and with authentication on the caller needs the role `Delegate`.
+- **`triggeredBy`** is the caller, or `webhook:{id}` for a webhook.
 - **After a crash** of a server without clustering, its unfinished runs are marked `Failed` when it is back, up to a minute after
   the start (`RunCleanup:HostLeaseSeconds`, default 60). A run that is `Pending` for 5 minutes is marked `Failed` as never started
   (`RunCleanup:PendingLimitSeconds`, default 300). Don't let two servers use one database without [clustering](clustering.md).
+
+### Repeating a start safely
+
+If a start request times out, you can't know whether the workflow runs. Send an `Idempotency-Key` header (up to 200 characters, for
+example your order number) with every start, and send the same request with the same key again:
+
+```bash
+curl -X POST http://localhost:5000/api/v1/workflows/{id}/execute \
+  -H "Idempotency-Key: order-4711" -H "Content-Type: application/json" \
+  -d '{ "inputs": { "order": 4711 }, "correlationId": "order-4711" }'
+```
+
+| The key's run | Answer |
+| --- | --- |
+| There is none | The run starts |
+| It exists, for the same request | Its id, with the header `Idempotency-Replayed: true`. `execute/sync` waits for it or returns its result |
+| It exists, for a different request | `422`, nothing starts |
+
+- Keys belong to the caller: two callers can use the same key.
+- A key stays with its run. **A failed run isn't started again by its key**; use a new key for a new attempt.
+- Run history in NATS can't keep keys; a request with one gets `400`. Use SQLite or Postgres.
 
 ## Modules 📦 (`/api/v1/modules`)
 
