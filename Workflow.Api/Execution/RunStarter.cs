@@ -106,7 +106,7 @@ internal sealed class RunStarter
             }
         }
 
-        return await this.PlaceAsync(id, definition, inputs, options, revision, ct).ConfigureAwait(false);
+        return await this.PlaceAsync(id, definition, inputs, options, revision, repeatable: request?.Key is not null, ct).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -118,6 +118,10 @@ internal sealed class RunStarter
     /// <param name="inputs">The inputs.</param>
     /// <param name="options">The start options.</param>
     /// <param name="revision">The revision to insist on; <c>null</c> runs the current one.</param>
+    /// <param name="repeatable">
+    /// Whether the caller can repeat the request for this very run, with its idempotency key. Then an engine that doesn't
+    /// answer in time doesn't end the run.
+    /// </param>
     /// <param name="ct">Cancellation token.</param>
     /// <returns>How it went.</returns>
     public async Task<StartResult> PlaceAsync(
@@ -126,6 +130,7 @@ internal sealed class RunStarter
         IReadOnlyDictionary<string, object?> inputs,
         ExecutionStartOptions? options,
         int? revision,
+        bool repeatable,
         CancellationToken ct)
     {
         var create = new CreateWorkflowInstance(
@@ -175,6 +180,13 @@ internal sealed class RunStarter
         catch (OperationCanceledException ex) when (!ct.IsCancellationRequested)
         {
             this.logger.LogError(ex, "Starting workflow {WorkflowId} took too long", definition.Id);
+            if (repeatable && await this.IsPendingAsync(id).ConfigureAwait(false))
+            {
+                // The key stays with this run, so ending it would leave the caller with a run that can't be started. If
+                // nobody asks again, the clean-up of runs that never started ends it.
+                return Failed("The workflow engine did not respond in time. Send the same request again.") with { Unavailable = true };
+            }
+
             return await this.RefusedAsync(id, definition, inputs, Failed("The workflow engine did not respond in time.") with { Unavailable = true }).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -196,6 +208,21 @@ internal sealed class RunStarter
         }
 
         return new StartResult(true, executionId, Array.Empty<string>());
+    }
+
+    // Also when nobody can tell: the run must not be ended then.
+    private async Task<bool> IsPendingAsync(Guid id)
+    {
+        try
+        {
+            return this.history is not null
+                && await this.history.GetExecutionAsync(id).ConfigureAwait(false) is not { State: not ExecutionState.Pending };
+        }
+        catch (Exception ex)
+        {
+            this.logger.LogWarning(ex, "Could not read run {ExecutionId}", id);
+            return true;
+        }
     }
 
     // The run gets an end, with the reason. Only from pending: when the engine merely answered too late, the run may

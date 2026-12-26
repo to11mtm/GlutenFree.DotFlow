@@ -109,7 +109,7 @@ public sealed class PostgresExecutionHistoryRepository : IExecutionHistoryReposi
             .Where(Unfinished(onlyFrom))
             .Set(e => e.State, state.ToString())
             .Set(e => e.CompletedAt, completedAt)
-            .Set(e => e.Error, error)
+            .Set(e => e.Error, Text(error))
             .Set(e => e.Outputs, savedOutputs)
             .UpdateAsync(token: ct)
             .ConfigureAwait(false);
@@ -234,7 +234,7 @@ public sealed class PostgresExecutionHistoryRepository : IExecutionHistoryReposi
             CompletedAt = nodeRecord.CompletedAt,
             Inputs = nodeRecord.Inputs is not null ? JsonSerializer.Serialize(nodeRecord.Inputs, JsonOptions) : null,
             Outputs = nodeRecord.Outputs is not null ? JsonSerializer.Serialize(nodeRecord.Outputs, JsonOptions) : null,
-            Error = nodeRecord.Error,
+            Error = Text(nodeRecord.Error),
             DurationMs = nodeRecord.Duration == default ? null : (long)nodeRecord.Duration.TotalMilliseconds,
             LoopId = nodeRecord.LoopId,
             LoopIteration = nodeRecord.LoopIteration,
@@ -270,7 +270,7 @@ public sealed class PostgresExecutionHistoryRepository : IExecutionHistoryReposi
         CompletedAt = record.CompletedAt,
         Inputs = record.Inputs is not null ? JsonSerializer.Serialize(record.Inputs, JsonOptions) : null,
         Outputs = record.Outputs is not null ? JsonSerializer.Serialize(record.Outputs, JsonOptions) : null,
-        Error = record.Error,
+        Error = Text(record.Error),
         TriggeredBy = record.TriggeredBy,
         WorkflowRevision = record.WorkflowRevision,
         BeginToken = record.BeginToken,
@@ -282,6 +282,10 @@ public sealed class PostgresExecutionHistoryRepository : IExecutionHistoryReposi
         OnBehalfOf = record.Request?.OnBehalfOf,
         CallbackEndpoint = record.Request?.Callback,
     };
+
+    // Postgres takes no null character in a text, and an error message can quote anything. Refused, the end of a run
+    // would be tried again for ever.
+    private static string? Text(string? value) => value?.Replace('\0', '\uFFFD');
 
     private static System.Linq.Expressions.Expression<Func<ExecutionEntity, bool>> Unfinished(ExecutionState? onlyFrom)
     {
