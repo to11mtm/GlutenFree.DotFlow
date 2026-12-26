@@ -1,18 +1,19 @@
 # Architecture overview
 
 > How DotFlow is put together: processes, the engine, the module system, the project graph and
-> persistence. Drawn from the source at commit `7b8011e` (branch `feature/FSL`), not from the phase
-> plans. A richer visual version of this page is in [`overview.html`](overview.html). Open it in a
-> browser.
+> persistence. Drawn from the source, not from the phase plans, and updated on 2026-12-25 for clustering, workflow
+> revisions and the audit log (branch `feature/g2-audit-log`). An older visual version of this page, from before those
+> three, is in [`overview.html`](overview.html). Open it in a browser.
 
 **Contents:** [System overview](#1-system-overview) · [Inside a run](#2-inside-a-run) ·
 [Module system](#3-module-system) · [Project layers](#4-project-layers) ·
-[Persistence](#5-persistence) · [Observations](#6-observations)
+[Persistence](#5-persistence) · [From save to history](#6-from-save-to-history) ·
+[Several nodes](#7-several-nodes) · [Observations](#8-observations)
 
-DotFlow is a visual workflow engine on .NET 8:
+DotFlow is a visual workflow engine on .NET 10:
 
 - A Blazor WebAssembly designer builds workflow graphs.
-- A single ASP.NET Core process stores and runs them.
+- An ASP.NET Core process stores and runs them. Several of them can form a [cluster](#7-several-nodes).
 - Each run becomes a tree of Akka.NET actors that call pluggable modules (HTTP, SQL, files, cloud
   storage, scripts).
 - Persistence is swappable per store.
@@ -20,9 +21,9 @@ DotFlow is a visual workflow engine on .NET 8:
 | | |
 | --- | --- |
 | Projects | 22 in `Workflow.sln`, plus `Workflow.Persistence.S3` outside it |
-| Target | `net8.0` throughout |
+| Target | `net10.0` throughout |
 | Tests | ~2,400 xUnit/bUnit test methods in 3 suites |
-| Key libraries | Akka.NET 1.5, linq2db, Roslyn, Jint, MoonSharp, Polly, LanguageExt |
+| Key libraries | Akka.NET 1.6 (beta), linq2db, Roslyn, Jint, MoonSharp, Polly, LanguageExt |
 
 ---
 
@@ -65,7 +66,7 @@ flowchart TB
     end
 
     subgraph Persist["Workflow.Persistence — IPersistenceProvider"]
-        Stores["Workflows · Execution history · Variables<br/>Blobs · Webhooks · DB connections"]
+        Stores["Workflows + revisions · Audit log<br/>Execution history · Variables<br/>Blobs · Webhooks · DB connections"]
         Backends["SQLite (default) · PostgreSQL · NATS · Composite"]
     end
     Outside["<b>Systems workflows reach</b><br/>REST APIs · SQL (Postgres/SQLite/Oracle)<br/>S3 · Azure Blob · local files · spill store"]
@@ -173,7 +174,8 @@ See [03 — Streaming & spill](03-streaming-and-spill.md).
 **Expressions.** The default `IExpressionEvaluator` is Jint (sandboxed JavaScript). DynamicExpresso
 is registered under the `"csharp"` key. Both sit behind `KeyedExpressionEvaluatorFactory`. Jint
 backs `{{…}}` expressions, `builtin.condition` and `builtin.loop.while`.
-`ConnectionDefinition.Condition` is in the model, but the engine doesn't evaluate it.
+It also evaluates
+the conditions on connections ([conditional edges](../conditional-edges.md)).
 
 ---
 
@@ -241,7 +243,7 @@ flowchart BT
     Lua["Scripting.Lua — 2"]
     Roslyn["Scripting.Roslyn — 2"]
     Modules["Modules — 2"]
-    Providers["Persistence.Postgres / Nats / S3 — 2"]
+    Providers["Persistence.Nats / S3 — 2"]
 
     Database["Modules.Database — 3"]
     Cloud["Modules.Cloud — 3"]
@@ -249,7 +251,7 @@ flowchart BT
     Engine["Engine — 3"]
 
     Linq["Modules.Database.Linq — 4"]
-    Sqlite["Persistence.Sqlite — 4"]
+    Sql["Persistence.Sqlite / Postgres — 4"]
 
     Api["<b>Api</b> — host"]
     UI["UI → UI.Client<br/>(no project refs)"]
@@ -265,10 +267,11 @@ flowchart BT
     Cloud --> Modules
     TScript --> Modules & Roslyn
     Engine --> Modules & Persistence
-    Linq --> Database & Persistence
-    Sqlite --> Persistence
-    Sqlite -. "persisted DB-connection registry" .-> Database
-    Api --> Engine & Linq & TScript & Cloud & Sqlite & Lua & Providers
+    Linq --> Database & Persistence & Roslyn
+    Sql --> Persistence
+    Sql -. "persisted DB-connection registry" .-> Database
+    Api --> Engine & Linq & TScript & Cloud & Sql & Lua
+    Api -- "Nats only" --> Providers
 ```
 
 The dotted edges are the two references that cross family lines in less obvious ways. `Api`
@@ -276,16 +279,16 @@ references 12 projects; only the highest-level ones are drawn.
 
 | Project | Core | Scripting | Persistence | Modules | Mod.Database | Roslyn | Also references |
 | --- | :-: | :-: | :-: | :-: | :-: | :-: | --- |
-| Engine | ● | | ● | ● | | | Akka, Akka.Streams, Akka.Cluster (not configured yet), Jint, DynamicExpresso |
+| Engine | ● | | ● | ● | | | Akka, Akka.Streams, Akka.Cluster (sharding, singleton, pub-sub), Jint, DynamicExpresso |
 | Modules | ● | ● | | | | | Polly.Core, JsonPath.Net, JsonSchema.Net, CsvHelper |
 | Modules.Database | ● | | | ● | | | linq2db (+PostgreSQL, Oracle), Npgsql, Microsoft.Data.Sqlite |
-| Modules.Database.Linq | | | ● | ● | ● | | Microsoft.CodeAnalysis.CSharp (own Roslyn host) |
+| Modules.Database.Linq | | | ● | ● | ● | ● | Microsoft.CodeAnalysis.CSharp (own Roslyn host) |
 | Modules.Cloud | ● | | | ● | | | AWSSDK.S3, Azure.Storage.Blobs |
 | Modules.Transform.Script | | | | ● | | ● | |
 | Scripting.Roslyn | | ● | ● | | | | Microsoft.CodeAnalysis.CSharp, Basic.Reference.Assemblies |
 | Scripting.Lua | | ● | | | | | MoonSharp |
-| Persistence.Sqlite | | | ● | | ● | | linq2db, FluentMigrator (6 migrations) |
-| Persistence.Postgres | | | ● | | | | linq2db, Npgsql, FluentMigrator (3 migrations) |
+| Persistence.Sqlite | | | ● | | ● | | linq2db, FluentMigrator (11 migrations) |
+| Persistence.Postgres | | | ● | | ● | | linq2db, Npgsql, FluentMigrator (10 migrations) |
 | Persistence.Nats | | | ● | | | | NATS.Net (KV + Object Store) |
 | Persistence.S3 | | | ● | | | | AWSSDK.S3 |
 | UI.Client | | | | | | | Blazor WebAssembly, SignalR client, Monaco via JS interop |
@@ -306,13 +309,13 @@ chosen provider has no webhook repository or connection registry, the API uses i
 instead. The Linq Studio table catalog is stored by SQLite and PostgreSQL (also as
 part of a composite, for PostgreSQL), and is in memory otherwise.
 
-| Backend | Workflows | Execution history | Variables | Blobs | Webhooks | DB connections | Notes |
-| --- | :-: | :-: | :-: | :-: | :-: | :-: | --- |
-| SQLite | ● | ● | ● | ● | ● | ● | Default. `appsettings.json` uses `:memory:`. Connection strings are encrypted with Data Protection. |
-| PostgreSQL | ● | ● | ● | ● | ● | ● | FluentMigrator schema, linq2db entities. Connection strings are encrypted with Data Protection. |
-| NATS | ● | ● | ● | ● | | | JetStream KV for documents, Object Store for blobs. |
-| S3 | | | | ● | | | Integration-tested against MinIO. Not in `Workflow.sln`, and the API can't select it yet. |
-| Composite | per store | per store | per store | per store | first provider that has it | the PostgreSQL part, if any | Sample config: Postgres for workflows and history, NATS for variables. |
+| Backend | Workflows | Revisions, audit log | Execution history | Variables | Blobs | Webhooks | DB connections | Notes |
+| --- | :-: | :-: | :-: | :-: | :-: | :-: | :-: | --- |
+| SQLite | ● | ● | ● | ● | ● | ● | ● | Default. `appsettings.json` uses `:memory:`. Connection strings are encrypted with Data Protection. |
+| PostgreSQL | ● | ● | ● | ● | ● | ● | ● | FluentMigrator schema, linq2db entities. Connection strings are encrypted with Data Protection. |
+| NATS | ● | | ● | ● | ● | | | JetStream KV for documents, Object Store for blobs. |
+| S3 | | | | | ● | | | Integration-tested against MinIO. Not in `Workflow.sln`, and the API can't select it yet. |
+| Composite | per store | with workflows | per store | per store | per store | first provider that has it | the PostgreSQL part, if any | Sample config: Postgres for workflows and history, NATS for variables. |
 
 The blob store does a lot of quiet work. It holds:
 
@@ -321,15 +324,170 @@ The blob store does a lot of quiet work. It holds:
 - module state when `Modules:StateStore=repository`
 - one of the spill-store options
 
+**What is stored about workflows and runs** (SQLite and PostgreSQL). The lines are references by id, not database
+constraints: audit rows, for example, outlive the workflow they name.
+
+```mermaid
+erDiagram
+    workflows ||--|{ workflow_revisions : "every save adds one"
+    workflows ||--o{ executions : "is run as"
+    workflow_revisions |o--o{ executions : "is what ran"
+    executions ||--o{ execution_nodes : "one per step run"
+    executions ||--o| execution_ownership : "while unfinished, in a cluster"
+    workflows ||--o{ audit_log : "who changed it"
+    executions ||--o{ audit_log : "who cancelled it"
+
+    workflows {
+        id id PK
+        json definition "current"
+        int revision "current"
+        bool is_active "false: deleted, can be restored"
+    }
+    workflow_revisions {
+        id workflow_id PK
+        int revision PK
+        json definition "never changed"
+        text saved_by
+    }
+    executions {
+        id id PK
+        id workflow_id
+        int workflow_revision "null: not known"
+        text state
+        text triggered_by
+        text error
+    }
+    execution_nodes {
+        int id PK
+        id execution_id
+        text node_id
+        json inputs
+        json outputs
+    }
+    execution_ownership {
+        id execution_id PK
+        text owner "the node that runs it"
+        bytes checkpoint "encrypted, only if resumable"
+    }
+    audit_log {
+        int id PK
+        text actor
+        bool actor_verified "false: only claimed"
+        text action
+        id target_id
+    }
+```
+
 ---
 
-## 6. Observations
+## 6. From save to history
+
+What happens to a workflow from the designer to the run record, on one node. In a cluster only the start and the owner
+of the run differ ([below](#7-several-nodes)).
+
+```mermaid
+flowchart TB
+    subgraph Save["Save"]
+        direction TB
+        Edit["Designer or API client<br/>sends the workflow + the revision it is based on"]
+        Valid{"Valid?"}
+        Based{"Still the current<br/>revision?"}
+        Tx["<b>One transaction</b><br/>workflows: revision + 1<br/>workflow_revisions: new row<br/>audit_log: who saved it"]
+        E422["422 with the problems"]
+        E409["409 — nothing is overwritten"]
+        Edit --> Based
+        Based -- no --> E409
+        Based -- "yes, or none sent" --> Valid
+        Valid -- no --> E422
+        Valid -- yes --> Tx
+    end
+    subgraph Run["Run"]
+        direction TB
+        Start["Run button · API · webhook"]
+        Load["WorkflowSupervisor loads the current revision,<br/>or exactly the one asked for"]
+        Check{"Workflow and<br/>modules valid?"}
+        Refuse["Refused — no run"]
+        Exec["WorkflowExecutor<br/>runs the steps, routes their outputs"]
+        End(["Completed · Failed · Cancelled"])
+        Start --> Load --> Check
+        Check -- no --> Refuse
+        Check -- yes --> Exec --> End
+    end
+    subgraph Look["Look back"]
+        direction TB
+        Hist["executions + execution_nodes<br/>state, revision, steps, errors"]
+        View["Execution monitor · designer history<br/>drawn on the revision that ran"]
+        Audit["GET /api/v1/audit<br/>who changed or cancelled what"]
+        Hist --> View
+    end
+    Cancel["Cancel"]
+
+    Tx --> Load
+    Exec -- "records as it goes (best effort)" --> Hist
+    Exec -. "live events (SignalR)" .-> View
+    Tx --> Audit
+    Cancel -- "audit row first" --> Audit
+    Cancel -- "then" --> Exec
+```
+
+History writes are **best effort**: if the store fails, the run continues and the history can have gaps. The audit log is
+strict: if its row can't be written, the change or the cancel doesn't happen. Plan 13 (G3) makes the run record strict as well.
+
+---
+
+## 7. Several nodes
+
+With `Cluster:Enabled`, several API processes form one Akka cluster over a shared PostgreSQL database. It is off by
+default, and then none of this is started. Guide: [clustering](../clustering.md).
+
+```mermaid
+flowchart TB
+    LB["Load balancer<br/>any node can answer"]
+
+    subgraph A["Node A"]
+        ASup["API + WorkflowSupervisor"]
+        AReg["Shard region"]
+        AHub["Event bridge + SignalR hub"]
+    end
+    subgraph B["Node B"]
+        BReg["Shard region"]
+        BEnt["<b>ExecutionEntity</b><br/>one per run, owns it"]
+        BExec["WorkflowExecutor<br/>and its step actors"]
+        BHub["Event bridge + SignalR hub"]
+        BReg --> BEnt --> BExec
+    end
+    subgraph C["Node C"]
+        Rec["<b>RecoveryCoordinator</b><br/>one in the whole cluster"]
+        CReg["Shard region"]
+    end
+    DB[("PostgreSQL<br/>workflows · history · execution_ownership<br/>checkpoints · audit log · locks")]
+
+    LB --> ASup
+    ASup -- "PlaceExecution, status, cancel" --> AReg
+    AReg -- "to the node that has the run's shard" --> BReg
+    BEnt -- "claims the run before starting it" --> DB
+    BExec -- "history, checkpoints" --> DB
+    BExec --> BHub
+    BHub -- "events to the other nodes (pub-sub)" --> AHub
+    Rec -- "finds runs whose node is gone" --> DB
+    Rec -- "RecoverExecution" --> CReg
+```
+
+- **One owner per run.** The `execution_ownership` row names the node, and it is written before the run starts. Only its
+  owner may end the run.
+- **A dead node's runs** are taken over by another entity. It continues from the last checkpoint if the workflow has
+  `resumeOnFailover`, and marks the run Failed otherwise.
+- **Roles:** a node without the `worker` role has only a proxy to the region: it answers requests but runs nothing.
+
+---
+
+## 8. Observations
 
 These are the architectural observations. Each deep dive ends with a **Findings to verify**
 section, which lists concrete code-level issues found while writing it. The
 [index](README.md#findings-at-a-glance) collects them in one table.
 
-- **WorkflowExecutor is the center of gravity.** At 3,146 lines it holds the run's state machine,
+- **WorkflowExecutor is the center of gravity.** At about 3,400 lines (plus 590 for checkpoints) it holds the run's state machine,
   persistence callbacks, scope stacks, retries and six spawn sites. `DispatchCore` already
   extracted the routing it shares with `SubGraphExecutor`. Scope handling and the persistence
   callbacks look like the next candidates to extract.
@@ -339,9 +497,8 @@ section, which lists concrete code-level issues found while writing it. The
 - **The UI deliberately shares no code.** `Workflow.UI.Client` doesn't reference `Workflow.Core`,
   which keeps a future React port additive. DTOs and graph logic (`StreamGraph`, split preview) are
   mirrored and kept honest by drift-guard tests.
-- **It runs on a single node today.** `ActorSystem.Create("dotflow")` has no cluster configuration,
-  even though `Akka.Cluster` is referenced. Clustering (Phase 4.4) and "streaming as a second mode"
-  (`new-feature-design/snaplogic-analysis/10-…`) are the open architectural moves.
+- **History is a copy, not the truth.** The state of a run lives in its executor, and history writes are best effort. Making
+  the run record come first is step G3 of [plan 13](plans/13-run-groundwork.md).
 - **Roslyn is quarantined.** Everything that compiles user C# (Scripting.Roslyn, Database.Linq,
   Transform.Script) sits outside the core module assembly and is wired by the host.
   `AddDatabaseModules()` is also registered separately, to avoid a circular reference.
