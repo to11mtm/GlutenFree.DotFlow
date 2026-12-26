@@ -5,10 +5,13 @@
 namespace Workflow.Persistence.Postgres.Repositories;
 
 using LanguageExt;
-using Npgsql;
-using NpgsqlTypes;
+using LinqToDB;
+using LinqToDB.Async;
+using LinqToDB.Data;
 using Workflow.Core.Models;
 using Workflow.Persistence.Abstractions;
+using Workflow.Persistence.Postgres.Data;
+using Workflow.Persistence.Postgres.Data.Entities;
 
 /// <summary>
 /// Postgres <see cref="IWebhookRegistrationRepository"/>, shared by every node on the same database.
@@ -19,17 +22,13 @@ using Workflow.Persistence.Abstractions;
 /// </remarks>
 public sealed class PostgresWebhookRegistrationRepository : IWebhookRegistrationRepository
 {
-    private const string Columns =
-        "webhook_id, workflow_def_id, allowed_methods, secret_key, signature_scheme, created_at, enabled";
-
-    private readonly string _connectionString;
+    private readonly WorkflowDataConnectionFactory _factory;
 
     /// <summary>Initializes a new instance of the <see cref="PostgresWebhookRegistrationRepository"/> class.</summary>
-    /// <param name="connectionString">The Npgsql connection string.</param>
-    public PostgresWebhookRegistrationRepository(string connectionString)
+    /// <param name="factory">The data connection factory.</param>
+    public PostgresWebhookRegistrationRepository(WorkflowDataConnectionFactory factory)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(connectionString);
-        _connectionString = connectionString;
+        _factory = factory ?? throw new ArgumentNullException(nameof(factory));
     }
 
     /// <inheritdoc/>
@@ -37,15 +36,26 @@ public sealed class PostgresWebhookRegistrationRepository : IWebhookRegistration
     {
         ArgumentNullException.ThrowIfNull(registration);
 
-        // One statement, so two nodes registering the same id can't both succeed.
-        var inserted = await ExecuteAsync(
-            $"INSERT INTO webhook_registrations ({Columns}) " +
-            "VALUES (@id, @wf, @methods, @secret, @scheme, @created, @enabled) " +
-            "ON CONFLICT (lower(webhook_id)) DO NOTHING",
+        // One statement, so two nodes registering the same id can't both succeed. SQL, because linq2db can't
+        // name an index on an expression as the conflict.
+        await using var db = _factory.Create();
+        var inserted = await db.ExecuteAsync(
+            """
+            INSERT INTO webhook_registrations
+                (webhook_id, workflow_def_id, allowed_methods, secret_key, signature_scheme, created_at, enabled)
+            VALUES (@id, @workflow, @methods, @secret, @scheme, @created, @enabled)
+            ON CONFLICT (lower(webhook_id)) DO NOTHING
+            """,
             ct,
-            ToParameters(registration)).ConfigureAwait(false);
+            new DataParameter("id", registration.WebhookId, DataType.Text),
+            new DataParameter("workflow", registration.WorkflowDefinitionId),
+            new DataParameter("methods", registration.AllowedMethods.ToArray()),
+            new DataParameter("secret", OrNull(registration.SecretKey), DataType.Text),
+            new DataParameter("scheme", OrNull(registration.SignatureScheme), DataType.Text),
+            new DataParameter("created", registration.CreatedAt.ToUniversalTime()),
+            new DataParameter("enabled", registration.Enabled)).ConfigureAwait(false);
 
-        return inserted
+        return inserted == 1
             ? WebhookRegistrationResult.Ok(registration)
             : WebhookRegistrationResult.Conflict(registration.WebhookId);
     }
@@ -55,83 +65,66 @@ public sealed class PostgresWebhookRegistrationRepository : IWebhookRegistration
     {
         ArgumentNullException.ThrowIfNull(registration);
 
-        var updated = await ExecuteAsync(
-            "UPDATE webhook_registrations SET webhook_id = @id, workflow_def_id = @wf, allowed_methods = @methods, " +
-            "secret_key = @secret, signature_scheme = @scheme, created_at = @created, enabled = @enabled " +
-            "WHERE lower(webhook_id) = lower(@id)",
-            ct,
-            ToParameters(registration)).ConfigureAwait(false);
+        var id = registration.WebhookId;
+        await using var db = _factory.Create();
+        var updated = await db.WebhookRegistrations
+            .Where(w => PostgresFunctions.EqualIgnoringCase(w.WebhookId, id))
+            .Set(w => w.WebhookId, id)
+            .Set(w => w.WorkflowDefId, registration.WorkflowDefinitionId)
+            .Set(w => w.AllowedMethods, registration.AllowedMethods.ToArray())
+            .Set(w => w.SecretKey, OrNull(registration.SecretKey))
+            .Set(w => w.SignatureScheme, OrNull(registration.SignatureScheme))
+            .Set(w => w.CreatedAt, registration.CreatedAt.ToUniversalTime())
+            .Set(w => w.Enabled, registration.Enabled)
+            .UpdateAsync(token: ct)
+            .ConfigureAwait(false);
 
-        return updated
+        return updated == 1
             ? WebhookRegistrationResult.Ok(registration)
             : WebhookRegistrationResult.NotFound(registration.WebhookId);
     }
 
     /// <inheritdoc/>
-    public Task<bool> DeleteAsync(string webhookId, CancellationToken ct = default)
-        => ExecuteAsync(
-            "DELETE FROM webhook_registrations WHERE lower(webhook_id) = lower(@id)",
-            ct,
-            Text("id", webhookId));
+    public async Task<bool> DeleteAsync(string webhookId, CancellationToken ct = default)
+    {
+        await using var db = _factory.Create();
+        return await db.WebhookRegistrations
+            .Where(w => PostgresFunctions.EqualIgnoringCase(w.WebhookId, webhookId))
+            .DeleteAsync(token: ct)
+            .ConfigureAwait(false) == 1;
+    }
 
     /// <inheritdoc/>
     public async Task<WebhookRegistration?> GetAsync(string webhookId, CancellationToken ct = default)
     {
-        var rows = await QueryAsync("WHERE lower(webhook_id) = lower(@id)", ct, Text("id", webhookId)).ConfigureAwait(false);
-        return rows.Count == 0 ? null : rows[0];
+        await using var db = _factory.Create();
+        var row = await db.WebhookRegistrations
+            .FirstOrDefaultAsync(w => PostgresFunctions.EqualIgnoringCase(w.WebhookId, webhookId), token: ct)
+            .ConfigureAwait(false);
+        return row is null ? null : ToRegistration(row);
     }
 
     /// <inheritdoc/>
     public async Task<IReadOnlyList<WebhookRegistration>> ListAsync(CancellationToken ct = default)
-        => await QueryAsync("ORDER BY lower(webhook_id)", ct).ConfigureAwait(false);
-
-    private static NpgsqlParameter Text(string name, string? value)
-        => new(name, NpgsqlDbType.Text) { Value = (object?)value ?? DBNull.Value };
-
-    private static NpgsqlParameter[] ToParameters(WebhookRegistration registration) =>
-    [
-        Text("id", registration.WebhookId),
-        new("wf", registration.WorkflowDefinitionId),
-        new("methods", NpgsqlDbType.Array | NpgsqlDbType.Text) { Value = registration.AllowedMethods.ToArray() },
-        Text("secret", registration.SecretKey.MatchUnsafe(s => s, () => null)),
-        Text("scheme", registration.SignatureScheme.MatchUnsafe(s => s, () => null)),
-        new("created", NpgsqlDbType.TimestampTz) { Value = registration.CreatedAt.ToUniversalTime() },
-        new("enabled", registration.Enabled),
-    ];
-
-    private static Option<string> ReadOption(NpgsqlDataReader reader, int ordinal)
-        => reader.IsDBNull(ordinal) ? Option<string>.None : Option<string>.Some(reader.GetString(ordinal));
-
-    private async Task<List<WebhookRegistration>> QueryAsync(string filter, CancellationToken ct, params NpgsqlParameter[] parameters)
     {
-        await using var conn = new NpgsqlConnection(_connectionString);
-        await conn.OpenAsync(ct).ConfigureAwait(false);
-        await using var cmd = new NpgsqlCommand($"SELECT {Columns} FROM webhook_registrations {filter}", conn);
-        cmd.Parameters.AddRange(parameters);
-        await using var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
-
-        var rows = new List<WebhookRegistration>();
-        while (await reader.ReadAsync(ct).ConfigureAwait(false))
-        {
-            rows.Add(new WebhookRegistration(
-                WebhookId: reader.GetString(0),
-                WorkflowDefinitionId: reader.GetGuid(1),
-                AllowedMethods: Arr.create(reader.GetFieldValue<string[]>(2)),
-                SecretKey: ReadOption(reader, 3),
-                SignatureScheme: ReadOption(reader, 4),
-                CreatedAt: reader.GetFieldValue<DateTimeOffset>(5),
-                Enabled: reader.GetBoolean(6)));
-        }
-
-        return rows;
+        await using var db = _factory.Create();
+        var rows = await db.WebhookRegistrations
+            .OrderBy(w => w.WebhookId.ToLower())
+            .ToListAsync(token: ct)
+            .ConfigureAwait(false);
+        return rows.Select(ToRegistration).ToList();
     }
 
-    private async Task<bool> ExecuteAsync(string sql, CancellationToken ct, params NpgsqlParameter[] parameters)
-    {
-        await using var conn = new NpgsqlConnection(_connectionString);
-        await conn.OpenAsync(ct).ConfigureAwait(false);
-        await using var cmd = new NpgsqlCommand(sql, conn);
-        cmd.Parameters.AddRange(parameters);
-        return await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false) > 0;
-    }
+    private static string? OrNull(Option<string> text) => text.MatchUnsafe(s => s, () => null);
+
+    private static Option<string> OrNone(string? text) => text is null ? Option<string>.None : Option<string>.Some(text);
+
+    private static WebhookRegistration ToRegistration(WebhookRegistrationEntity row) => new(
+        WebhookId: row.WebhookId,
+        WorkflowDefinitionId: row.WorkflowDefId,
+        AllowedMethods: Arr.create(row.AllowedMethods),
+        SecretKey: OrNone(row.SecretKey),
+        SignatureScheme: OrNone(row.SignatureScheme),
+        CreatedAt: row.CreatedAt,
+        Enabled: row.Enabled);
 }

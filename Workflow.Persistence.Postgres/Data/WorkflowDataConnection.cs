@@ -43,6 +43,12 @@ public class WorkflowDataConnection : DataConnection
     /// <summary>Gets the <c>table_catalog</c> table.</summary>
     public ITable<TableCatalogEntity> TableCatalog => this.GetTable<TableCatalogEntity>();
 
+    /// <summary>Gets the <c>webhook_registrations</c> table.</summary>
+    public ITable<WebhookRegistrationEntity> WebhookRegistrations => this.GetTable<WebhookRegistrationEntity>();
+
+    /// <summary>Gets the <c>db_connections</c> table.</summary>
+    public ITable<DbConnectionEntity> DbConnections => this.GetTable<DbConnectionEntity>();
+
     /// <summary>Gets the <c>completion_notices</c> table.</summary>
     public ITable<CompletionNoticeEntity> CompletionNotices => this.GetTable<CompletionNoticeEntity>();
 

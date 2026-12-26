@@ -6,9 +6,12 @@ namespace Workflow.Persistence.Postgres.Repositories;
 
 using System.Security.Cryptography;
 using LanguageExt;
-using Npgsql;
-using NpgsqlTypes;
+using LinqToDB;
+using LinqToDB.Async;
+using LinqToDB.Data;
 using Workflow.Modules.Database.Abstractions;
+using Workflow.Persistence.Postgres.Data;
+using Workflow.Persistence.Postgres.Data.Entities;
 
 /// <summary>
 /// Postgres <see cref="IDbConnectionRegistry"/>, shared by every node on the same database. Connection
@@ -21,18 +24,15 @@ using Workflow.Modules.Database.Abstractions;
 /// </remarks>
 public sealed class PostgresDbConnectionRegistry : IDbConnectionRegistry
 {
-    private const string Columns = "connection_id, provider_key, connection_string_encrypted, display_name, enabled";
-
-    private readonly string _connectionString;
+    private readonly WorkflowDataConnectionFactory _factory;
     private readonly IConnectionStringProtector _protector;
 
     /// <summary>Initializes a new instance of the <see cref="PostgresDbConnectionRegistry"/> class.</summary>
-    /// <param name="connectionString">The Npgsql connection string of the persistence database.</param>
+    /// <param name="factory">The data connection factory.</param>
     /// <param name="protector">Encrypts the stored connection strings.</param>
-    public PostgresDbConnectionRegistry(string connectionString, IConnectionStringProtector protector)
+    public PostgresDbConnectionRegistry(WorkflowDataConnectionFactory factory, IConnectionStringProtector protector)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(connectionString);
-        _connectionString = connectionString;
+        _factory = factory ?? throw new ArgumentNullException(nameof(factory));
         _protector = protector ?? throw new ArgumentNullException(nameof(protector));
     }
 
@@ -40,74 +40,72 @@ public sealed class PostgresDbConnectionRegistry : IDbConnectionRegistry
     public async Task<Option<DbConnectionDescriptor>> GetAsync(string id, CancellationToken ct = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(id);
-        var rows = await QueryAsync("WHERE lower(connection_id) = lower(@id)", ct, Text("id", id)).ConfigureAwait(false);
-        return rows.Count == 0 ? Option<DbConnectionDescriptor>.None : Option<DbConnectionDescriptor>.Some(rows[0]);
+        await using var db = _factory.Create();
+        var row = await db.DbConnections
+            .FirstOrDefaultAsync(c => PostgresFunctions.EqualIgnoringCase(c.ConnectionId, id), token: ct)
+            .ConfigureAwait(false);
+        return row is null ? Option<DbConnectionDescriptor>.None : Option<DbConnectionDescriptor>.Some(ToDescriptor(row));
     }
 
     /// <inheritdoc/>
     public async Task<IReadOnlyList<DbConnectionDescriptor>> ListAsync(CancellationToken ct = default)
-        => await QueryAsync("ORDER BY lower(connection_id)", ct).ConfigureAwait(false);
+    {
+        await using var db = _factory.Create();
+        var rows = await db.DbConnections
+            .OrderBy(c => c.ConnectionId.ToLower())
+            .ToListAsync(token: ct)
+            .ConfigureAwait(false);
+        return rows.Select(ToDescriptor).ToList();
+    }
 
     /// <inheritdoc/>
-    public Task UpsertAsync(DbConnectionDescriptor descriptor, CancellationToken ct = default)
+    public async Task UpsertAsync(DbConnectionDescriptor descriptor, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(descriptor);
         ArgumentException.ThrowIfNullOrWhiteSpace(descriptor.Id);
 
-        return ExecuteAsync(
-            $"INSERT INTO db_connections ({Columns}) VALUES (@id, @provider, @cs, @display, @enabled) " +
-            "ON CONFLICT (lower(connection_id)) DO UPDATE SET " +
-            "connection_id = excluded.connection_id, provider_key = excluded.provider_key, " +
-            "connection_string_encrypted = excluded.connection_string_encrypted, " +
-            "display_name = excluded.display_name, enabled = excluded.enabled",
+        // SQL, because linq2db can't name an index on an expression as the conflict.
+        await using var db = _factory.Create();
+        await db.ExecuteAsync(
+            """
+            INSERT INTO db_connections (connection_id, provider_key, connection_string_encrypted, display_name, enabled)
+            VALUES (@id, @provider, @connection, @display, @enabled)
+            ON CONFLICT (lower(connection_id)) DO UPDATE SET
+                connection_id = excluded.connection_id,
+                provider_key = excluded.provider_key,
+                connection_string_encrypted = excluded.connection_string_encrypted,
+                display_name = excluded.display_name,
+                enabled = excluded.enabled
+            """,
             ct,
-            Text("id", descriptor.Id),
-            Text("provider", descriptor.ProviderKey),
-            Text("cs", _protector.Protect(descriptor.ConnectionString ?? string.Empty)),
-            Text("display", descriptor.DisplayName),
-            new NpgsqlParameter("enabled", descriptor.Enabled));
+            new DataParameter("id", descriptor.Id, DataType.Text),
+            new DataParameter("provider", descriptor.ProviderKey, DataType.Text),
+            new DataParameter("connection", _protector.Protect(descriptor.ConnectionString ?? string.Empty), DataType.Text),
+            new DataParameter("display", descriptor.DisplayName, DataType.Text),
+            new DataParameter("enabled", descriptor.Enabled)).ConfigureAwait(false);
     }
 
     /// <inheritdoc/>
-    public Task<bool> DeleteAsync(string id, CancellationToken ct = default)
+    public async Task<bool> DeleteAsync(string id, CancellationToken ct = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(id);
-        return ExecuteAsync("DELETE FROM db_connections WHERE lower(connection_id) = lower(@id)", ct, Text("id", id));
+
+        await using var db = _factory.Create();
+        return await db.DbConnections
+            .Where(c => PostgresFunctions.EqualIgnoringCase(c.ConnectionId, id))
+            .DeleteAsync(token: ct)
+            .ConfigureAwait(false) == 1;
     }
 
-    private static NpgsqlParameter Text(string name, string? value)
-        => new(name, NpgsqlDbType.Text) { Value = (object?)value ?? DBNull.Value };
-
-    private async Task<List<DbConnectionDescriptor>> QueryAsync(string filter, CancellationToken ct, params NpgsqlParameter[] parameters)
+    private DbConnectionDescriptor ToDescriptor(DbConnectionEntity row)
     {
-        await using var conn = new NpgsqlConnection(_connectionString);
-        await conn.OpenAsync(ct).ConfigureAwait(false);
-        await using var cmd = new NpgsqlCommand($"SELECT {Columns} FROM db_connections {filter}", conn);
-        cmd.Parameters.AddRange(parameters);
-        await using var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
-
-        var rows = new List<DbConnectionDescriptor>();
-        while (await reader.ReadAsync(ct).ConfigureAwait(false))
-        {
-            var usable = TryUnprotect(reader.GetString(2), out var plaintext);
-            rows.Add(new DbConnectionDescriptor(
-                Id: reader.GetString(0),
-                ProviderKey: reader.GetString(1),
-                ConnectionString: plaintext,
-                DisplayName: reader.IsDBNull(3) ? null : reader.GetString(3),
-                Enabled: usable && reader.GetBoolean(4)));
-        }
-
-        return rows;
-    }
-
-    private async Task<bool> ExecuteAsync(string sql, CancellationToken ct, params NpgsqlParameter[] parameters)
-    {
-        await using var conn = new NpgsqlConnection(_connectionString);
-        await conn.OpenAsync(ct).ConfigureAwait(false);
-        await using var cmd = new NpgsqlCommand(sql, conn);
-        cmd.Parameters.AddRange(parameters);
-        return await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false) > 0;
+        var usable = TryUnprotect(row.ConnectionStringEncrypted, out var plaintext);
+        return new DbConnectionDescriptor(
+            Id: row.ConnectionId,
+            ProviderKey: row.ProviderKey,
+            ConnectionString: plaintext,
+            DisplayName: row.DisplayName,
+            Enabled: usable && row.Enabled);
     }
 
     private bool TryUnprotect(string stored, out string plaintext)
