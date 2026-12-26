@@ -50,7 +50,7 @@ public sealed class SqlitePersistenceProvider : IPersistenceProvider
         Blobs = new SqliteBlobStore(_factory);
         Webhooks = new SqliteWebhookRegistrationRepository(_factory);
         Locks = new SqliteDistributedLock(connectionString);
-        RunWaits = new SqliteRunWaitStore(connectionString);
+        RunWaits = new SqliteRunWaitStore(_factory);
         ExecutionOwnership = new SqliteExecutionOwnershipStore(_factory);
     }
 
