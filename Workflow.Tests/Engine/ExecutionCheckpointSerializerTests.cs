@@ -45,8 +45,8 @@ namespace Workflow.Tests.Engine;
 public sealed class ExecutionCheckpointSerializerTests
 {
     // A checkpoint of format version 1 written by this serializer. If a change makes this fail, the format
-    // changed: bump ExecutionCheckpoint.CurrentVersion, then write a reader for the old version or accept
-    // that old checkpoints are not resumed, and regenerate this constant (see GoldenPayload_Regenerate).
+    // changed: bump ExecutionCheckpoint.CurrentVersion, keep a reader for this version, and add a constant for the
+    // new one (see GoldenPayload_Regenerate). Never regenerate this one: it stands for runs that are waiting out there.
     private const string GoldenBase64 =
         "AAAAAZPHCmLSAAAD7dIAAAKoxQLh8wPeABarRXhlY3V0aW9uSWTZJDIBABAtCAALBQAEAQDwAqhTZXF1ZW5jZQOqRGVmaW5pPQCz" +
         "xQHIeyJpZCI6IjMBABAtCAALBQAEAQDwCyIsIm5hbWUiOiJHb2xkZW4iLCJkZXNjcmlwTADyCCI6InBpbm5lZCBmb3JtYXQiLCJ2" +
@@ -432,7 +432,7 @@ public sealed class ExecutionCheckpointSerializerTests
     [Fact]
     public void VersionOtherThanCurrent_IsRefusedOnWrite()
     {
-        var act = () => ExecutionCheckpointSerializer.Serialize(Checkpoint() with { Version = 2 });
+        var act = () => ExecutionCheckpointSerializer.Serialize(Checkpoint() with { Version = 1 });
 
         act.Should().Throw<ArgumentException>();
     }
@@ -443,7 +443,7 @@ public sealed class ExecutionCheckpointSerializerTests
 
     [Theory]
     [InlineData(0)]
-    [InlineData(2)]
+    [InlineData(3)]
     [InlineData(-1)]
     [InlineData(int.MaxValue)]
     public void OtherVersion_IsRefusedBeforeAnythingElseIsRead(int version)
@@ -457,13 +457,19 @@ public sealed class ExecutionCheckpointSerializerTests
         ex.FoundVersion.Should().Be(version);
         ex.IsOtherVersion.Should().BeTrue();
         ex.Message.Should().Contain($"version {version}");
-        ex.Message.Should().Contain("reads only version");
+        ex.Message.Should().Contain("reads versions 1 to 2");
     }
 
     [Fact]
     public void EveryTruncation_IsRefused()
     {
-        var bytes = ExecutionCheckpointSerializer.Serialize(FullCheckpoint());
+        EveryTruncationIsRefused(FullCheckpoint());
+        EveryTruncationIsRefused(FullCheckpoint() with { Waits = Waits });
+    }
+
+    private static void EveryTruncationIsRefused(ExecutionCheckpoint checkpoint)
+    {
+        var bytes = ExecutionCheckpointSerializer.Serialize(checkpoint);
 
         for (var length = 0; length < bytes.Length; length++)
         {
@@ -486,7 +492,7 @@ public sealed class ExecutionCheckpointSerializerTests
         {
             var act = () => ExecutionCheckpointSerializer.Deserialize(bytes);
             var ex = act.Should().Throw<ExecutionCheckpointFormatException>().Which;
-            ex.FoundVersion.Should().Be(ExecutionCheckpoint.CurrentVersion);
+            ex.FoundVersion.Should().Be(1);
             ex.IsOtherVersion.Should().BeFalse();
         }
     }
@@ -546,7 +552,7 @@ public sealed class ExecutionCheckpointSerializerTests
 
         AssertSameCheckpoint(GoldenCheckpoint(), restored);
         ExecutionCheckpointSerializer.Serialize(restored).Should().Equal(bytes, "a changed layout must bump ExecutionCheckpoint.CurrentVersion");
-        BinaryPrimitives.ReadInt32BigEndian(bytes).Should().Be(ExecutionCheckpoint.CurrentVersion);
+        BinaryPrimitives.ReadInt32BigEndian(bytes).Should().Be(1);
     }
 
     // The same checkpoint written before ResumesWithoutProgress existed (nothing was released with that layout).
@@ -577,11 +583,70 @@ public sealed class ExecutionCheckpointSerializerTests
         restored.Sequence.Should().Be(GoldenCheckpoint().Sequence);
     }
 
+    // Format version 2: the same checkpoint with two waits. Never regenerate it either.
+    private const string GoldenWithWaits =
+        "AAAAApPHCmLSAAAD+dIAAAL3xQLt8w+DqkNoZWNrcG9pbnTeABarRXhlY3V0aW9uSWTZJDIBABAtCAALBQAEAQDwAqhTZXF1ZW5jZQOq" +
+        "RGVmaW5pPQCzxQHIeyJpZCI6IjMBABAtCAALBQAEAQDwCyIsIm5hbWUiOiJHb2xkZW4iLCJkZXNjcmlwTADyCCI6InBpbm5lZCBmb3Jt" +
+        "YXQiLCJ2ZXJzGgAwMS4yPgBzb2RlcyI6W3QAsGEiLCJtb2R1bGVJgwCwYnVpbHRpbi5sb2csAAJqAMBBIiwicHJvcGVydGk8AIB7Im1l" +
+        "c3NhZ4YA4GhpIn19XSwiY29ubmVjhAACXQCSc291cmNlTm9kWAAAZwACEwBSUG9ydE5YACBvdaEAZXRhcmdldCoAFWITAAcqABBp6ACw" +
+        "cHJpb3JpdHkiOjByAHJ2YXJpYWJskQBEdiI6exkBEHZCAIF5cGUiOjEsImUBYmFsVmFsdREA8SdzZWVkIjowLCJpc1NlY3JldCI6ZmFs" +
+        "c2V9fSwiY3JlYXRlZEF0IjoiMjAyNi0wMS0wMVQwMDoDABErBgD0BCIsInJlc3VtZU9uRmFpbG92ZXJDAPEEqUlucHV0S2V5c5KhaaRs" +
+        "aXN0qxIAAX4A8AtzkoWjVGFno2kzMqRUZXh0oTGlQnl0ZXPApDEAgcClSXRlbXPAJAAgpXQ8AAEmAE+jc3RyKAAAEZEoAAAdAAEmAC+h" +
+        "eCQAAIHArFN0YXJ0TxoC0XOCqENhbGxlcklkpmc6AiOxVkEBsVdyaXRlTW9kZQCpMQAAAQEl2SEAAcIyVDAzOjA0OjA1LjABAHQrMDE6" +
+        "MDCsQAAAvwBkkqF2oWSuEgAK8AAiNjSkAB8ypAABAcgAUaRkYXRlJQAWqncADy4AAbCuQ29tcGxldGVkTscCQJGhYauEAQMPAHOQrFNr" +
+        "aXBwDgCRkaFjq091dHB1XAIALAASqg8AALAA8AeRlKRyb3dzpmNvdW50c6VlcnJvcqVijwESrCUAAsMAcJGUhaNUYWfFAazwHaV0bGlz" +
+        "dKRUZXh0pnJvZGljdKVCeXRlc8CkS2V5c8ClSXRlbXORhaNUYWekHgABKgAYwCQAkpKiaWSkbmFtZSwAEZIsAEGjaTY0KwAooTEsAANQ" +
+        "ABLAJAAyc3RyJAAfbiQABiWldHUASKNpMzIoADKRoWFyAAKeAAAfAAJOAA9yAAdSpXdmZXJ0AAnDAAOXABuWlwAYRW8AAyQADLsAH20k" +
+        "ABAfYSQABlGkbnVsbLYAD5AAAQNsADFkdG8jAPII2SEyMDI2LTAxLTAyVDAzOjA0OjA1LjABAG8rMDA6MDBpACogpWL5AQFrAAOOAEjE" +
+        "AgECCALwBMCtSW5hY3RpdmVFZGdlc5EBrkEOAPMDYXRlZE5vZGVzkaFiqlJldHJ5DgAhYasOANdDb3VudHORAaxTdGFyLADxBrJOb3RS" +
+        "ZXN1bWFibGVSZWFzb27AthEA8Qhlc1dpdGhvdXRQcm9ncmVzcwKpV2FpdFcA8ASSqGFwcHJvdmFsp2ZvcmV2ZXKtHACkRGVhZGxpbmVz" +
+        "kigBUTItMDNUJQHwAzowNi4wMDcwMDAwKzAxOjAwwA==";
+
+    [Fact]
+    public void GoldenPayloadWithWaits_StillDeserializesAndReserializesToTheSameBytes()
+    {
+        var bytes = Convert.FromBase64String(GoldenWithWaits);
+
+        var restored = ExecutionCheckpointSerializer.Deserialize(bytes);
+
+        AssertSameCheckpoint(GoldenCheckpoint() with { Waits = Waits }, restored);
+        ExecutionCheckpointSerializer.Serialize(restored).Should().Equal(bytes, "a changed layout must bump ExecutionCheckpoint.CurrentVersion");
+        BinaryPrimitives.ReadInt32BigEndian(bytes).Should().Be(2);
+    }
+
+    [Fact]
+    public void ACheckpointWithWaits_RoundTripsEveryField_AndWaitsThatDoNotMatchAreRefused()
+    {
+        var original = FullCheckpoint() with { Waits = Waits };
+        var bytes = ExecutionCheckpointSerializer.Serialize(original);
+
+        AssertSameCheckpoint(original, ExecutionCheckpointSerializer.Deserialize(bytes));
+
+        var wire = MessagePackSerializer.Deserialize<ExecutionCheckpointWire2>(bytes[4..], MsgPack2Setup.WorkflowOptions);
+        foreach (var bad in new[]
+        {
+            wire with { WaitNodes = new[] { "only one" } },
+            wire with { WaitNodes = new[] { "same", "same" } },
+            wire with { WaitDeadlines = new[] { "tomorrow", null } },
+        })
+        {
+            var body = MessagePackSerializer.Serialize(bad, MsgPack2Setup.WorkflowOptions);
+            var act = () => ExecutionCheckpointSerializer.Deserialize(bytes[..4].Concat(body).ToArray());
+            act.Should().Throw<ExecutionCheckpointFormatException>().Which.IsOtherVersion.Should().BeFalse();
+        }
+    }
+
     [Fact(Skip = "Run by hand to print a new golden payload after a deliberate format change.")]
     public void GoldenPayload_Regenerate() =>
-        throw new InvalidOperationException(Convert.ToBase64String(ExecutionCheckpointSerializer.Serialize(GoldenCheckpoint())));
+        throw new InvalidOperationException(Convert.ToBase64String(ExecutionCheckpointSerializer.Serialize(GoldenCheckpoint() with { Waits = Waits })));
 
     #region Helpers
+
+    private static readonly Dictionary<string, DateTimeOffset?> Waits = new()
+    {
+        ["approval"] = new DateTimeOffset(2026, 2, 3, 4, 5, 6, 7, TimeSpan.FromHours(1)),
+        ["forever"] = null,
+    };
 
     private static ExecutionCheckpoint RoundTrip(ExecutionCheckpoint checkpoint) =>
         ExecutionCheckpointSerializer.Deserialize(ExecutionCheckpointSerializer.Serialize(checkpoint));
@@ -616,7 +681,7 @@ public sealed class ExecutionCheckpointSerializerTests
     {
         var body = MessagePackSerializer.Serialize(wire, MsgPack2Setup.WorkflowOptions);
         var bytes = new byte[4 + body.Length];
-        BinaryPrimitives.WriteInt32BigEndian(bytes, ExecutionCheckpoint.CurrentVersion);
+        BinaryPrimitives.WriteInt32BigEndian(bytes, 1);
         body.CopyTo(bytes, 4);
         return bytes;
     }
@@ -748,6 +813,7 @@ public sealed class ExecutionCheckpointSerializerTests
         actual.InactiveEdges.Should().Equal(expected.InactiveEdges);
         actual.ActivatedNodes.Should().Equal(expected.ActivatedNodes);
         actual.StartedNodes.Should().Equal(expected.StartedNodes);
+        actual.Waits.Should().Equal(expected.Waits);
         actual.RetryAttempts.Should().Equal(expected.RetryAttempts);
         actual.NotResumableReason.Should().Be(expected.NotResumableReason);
         actual.ResumesWithoutProgress.Should().Be(expected.ResumesWithoutProgress);

@@ -497,7 +497,10 @@ public sealed class ExecutorCheckpointTests : TestKit
         var wrongVersion = RunToEnd(g.Build(), g.Services(), id, new RecordingSink(), good with { Version = 99 });
         var wrongExecution = RunToEnd(g.Build(), g.Services(), id, new RecordingSink(), good with { ExecutionId = Guid.NewGuid() });
 
-        foreach (var result in new[] { wrongVersion, wrongExecution })
+        var waiting = RunToEnd(g.Build(), g.Services(), id, new RecordingSink(), good with { Waits = new Dictionary<string, DateTimeOffset?> { ["b"] = null } });
+        ((WorkflowFailed)waiting).Error.Message.Should().Contain("node 'b' was waiting", because: "leaving a wait out would skip everything after it");
+
+        foreach (var result in new[] { wrongVersion, wrongExecution, waiting })
         {
             result.Should().BeOfType<WorkflowFailed>().Which.Error.Message
                 .Should().Contain("could not be resumed after a node failure");

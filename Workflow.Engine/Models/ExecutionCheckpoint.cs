@@ -13,9 +13,16 @@ using Workflow.Engine.Messages;
 /// </summary>
 public sealed record ExecutionCheckpoint
 {
-    /// <summary>Bump when the shape or meaning changes; other versions are not resumed.</summary>
-    public const int CurrentVersion = 1;
+    /// <summary>
+    /// The newest format. Bump it when the shape or meaning changes, and keep reading every older one: a run can wait
+    /// longer than a release lasts (docs/architecture/plans/14-durable-wait.md). Newer versions are not resumed.
+    /// </summary>
+    public const int CurrentVersion = 2;
 
+    /// <summary>
+    /// The version of this object, not of the bytes it came from: older formats are converted when they are read, and
+    /// the oldest one that can hold the checkpoint is written.
+    /// </summary>
     public int Version { get; init; } = CurrentVersion;
 
     public required Guid ExecutionId { get; init; }
@@ -51,6 +58,12 @@ public sealed record ExecutionCheckpoint
 
     /// <summary>Nodes cleared to start but not settled; these run (again) on resume.</summary>
     public required IReadOnlyList<string> StartedNodes { get; init; }
+
+    /// <summary>
+    /// The nodes that wait for a signal, with their deadlines (<c>null</c>: none). They are not in
+    /// <see cref="StartedNodes"/>: a wait isn't started again, it goes on.
+    /// </summary>
+    public IReadOnlyDictionary<string, DateTimeOffset?> Waits { get; init; } = new Dictionary<string, DateTimeOffset?>();
 
     /// <summary>Why this checkpoint can't be resumed (for example a loop in flight), or <c>null</c>.</summary>
     public string? NotResumableReason { get; init; }
