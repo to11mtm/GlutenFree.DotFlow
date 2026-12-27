@@ -81,8 +81,11 @@ public sealed class WaitNodeTests : TestKit, IAsyncLifetime
         var received = this.steps["yes"].Input.Should().BeAssignableTo<IReadOnlyDictionary<string, object?>>().Subject;
         received["approved"].Should().Be(true);
         done.Outputs.Should().NotBeEmpty();
-        var record = (await this.store.ExecutionHistory.GetNodeExecutionsAsync(this.id)).Single(n => n.NodeId == "approval");
-        record.State.Should().Be(NodeExecutionState.Completed);
+        NodeExecutionRecord? record = null; // written beside the run, so it can come a moment after its end
+        await this.AwaitConditionAsync(
+            async () => (record = (await this.store.ExecutionHistory.GetNodeExecutionsAsync(this.id)).SingleOrDefault(n => n.NodeId == "approval")) is not null,
+            TimeSpan.FromSeconds(20));
+        record!.State.Should().Be(NodeExecutionState.Completed);
         record.Outputs!.Keys.Should().BeEquivalentTo("received", "receivedAt");
         record.Duration.Should().BeGreaterThan(TimeSpan.FromMilliseconds(300), "it says how long the wait was");
     }
