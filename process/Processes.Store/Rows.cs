@@ -41,6 +41,9 @@ internal sealed class TaskRow
     [Column("tenant", CanBeNull = false)]
     public string Tenant { get; set; } = string.Empty;
 
+    [Column("client", CanBeNull = false)]
+    public string Client { get; set; } = string.Empty;
+
     [Column("type", CanBeNull = false)]
     public string Type { get; set; } = string.Empty;
 
@@ -91,6 +94,75 @@ internal sealed class TaskRow
 
     [Column("next_at"), Nullable]
     public long? NextAt { get; set; }
+}
+
+/// <summary>A version of a task type.</summary>
+[Table("task_types")]
+internal sealed class TypeRow
+{
+    [PrimaryKey(0), Column("tenant", CanBeNull = false)]
+    public string Tenant { get; set; } = string.Empty;
+
+    [PrimaryKey(1), Column("name", CanBeNull = false)]
+    public string Name { get; set; } = string.Empty;
+
+    [PrimaryKey(2), Column("version", CanBeNull = false)]
+    public int Version { get; set; }
+
+    [Column("definition", CanBeNull = false)]
+    public string Definition { get; set; } = string.Empty;
+
+    [Column("page", CanBeNull = false)]
+    public string Page { get; set; } = string.Empty;
+
+    [Column("parts", CanBeNull = false)]
+    public string Parts { get; set; } = string.Empty;
+
+    [Column("fingerprint", CanBeNull = false)]
+    public string Fingerprint { get; set; } = string.Empty;
+
+    [Column("published_at", CanBeNull = false)]
+    public long PublishedAt { get; set; }
+
+    [Column("published_by", CanBeNull = false)]
+    public string PublishedBy { get; set; } = string.Empty;
+}
+
+/// <summary>A system that may ask.</summary>
+[Table("systems")]
+internal sealed class SystemRow
+{
+    [PrimaryKey, Column("key_hash", CanBeNull = false)]
+    public string KeyHash { get; set; } = string.Empty;
+
+    [Column("tenant", CanBeNull = false)]
+    public string Tenant { get; set; } = string.Empty;
+
+    [Column("name", CanBeNull = false)]
+    public string Name { get; set; } = string.Empty;
+
+    [Column("types"), Nullable]
+    public string? Types { get; set; }
+
+    [Column("may_publish", CanBeNull = false)]
+    public bool MayPublish { get; set; }
+
+    [Column("created_at", CanBeNull = false)]
+    public long CreatedAt { get; set; }
+
+    [Column("disabled_at"), Nullable]
+    public long? DisabledAt { get; set; }
+}
+
+/// <summary>A key of the server.</summary>
+[Table("server_keys")]
+internal sealed class ServerKeyRow
+{
+    [PrimaryKey, Column("name", CanBeNull = false)]
+    public string Name { get; set; } = string.Empty;
+
+    [Column("xml", CanBeNull = false)]
+    public string Xml { get; set; } = string.Empty;
 }
 
 /// <summary>What the caller sent.</summary>

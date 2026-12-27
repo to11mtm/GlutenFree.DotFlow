@@ -171,6 +171,12 @@ internal sealed class Db(DataOptions options) : DataConnection(options)
 
     public ITable<SubjectRow> Subjects => this.GetTable<SubjectRow>();
 
+    public ITable<TypeRow> Types => this.GetTable<TypeRow>();
+
+    public ITable<SystemRow> Systems => this.GetTable<SystemRow>();
+
+    public ITable<ServerKeyRow> ServerKeys => this.GetTable<ServerKeyRow>();
+
     public ITable<OutboxRow> Outbox => this.GetTable<OutboxRow>();
 
     /// <summary>Gets a value indicating whether nothing of this transaction is to be kept.</summary>

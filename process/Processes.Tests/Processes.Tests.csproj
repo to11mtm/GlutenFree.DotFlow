@@ -26,6 +26,7 @@
 
     <ItemGroup>
         <ProjectReference Include="..\Processes.Core\Processes.Core.csproj" />
+        <ProjectReference Include="..\Processes.Types\Processes.Types.csproj" />
         <ProjectReference Include="..\Processes.Templates\Processes.Templates.csproj" />
     </ItemGroup>
 

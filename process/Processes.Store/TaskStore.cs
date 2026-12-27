@@ -83,6 +83,7 @@ public enum CreateOutcome
 
 /// <summary>A task with what the caller sent.</summary>
 /// <param name="Id">Its id.</param>
+/// <param name="Client">The system that asked.</param>
 /// <param name="Task">The task.</param>
 /// <param name="Events">What happened to it.</param>
 /// <param name="Title">The headline.</param>
@@ -90,7 +91,7 @@ public enum CreateOutcome
 /// <param name="Content">What the caller sent.</param>
 /// <param name="AnswerTo">Where the answer goes, encrypted.</param>
 /// <param name="CorrelationId">The caller's reference.</param>
-public sealed record StoredTask(Guid Id, TaskState Task, IReadOnlyList<TaskEvent> Events, string Title, string Summary, string Content, string? AnswerTo, string? CorrelationId);
+public sealed record StoredTask(Guid Id, string Client, TaskState Task, IReadOnlyList<TaskEvent> Events, string Title, string Summary, string Content, string? AnswerTo, string? CorrelationId);
 
 /// <summary>What came of a change.</summary>
 /// <param name="Task">The task afterwards; <c>null</c>: there is none.</param>
@@ -183,7 +184,7 @@ public sealed class TaskStore(ProcessesDatabase database, string tenant)
                 await db.Content.InsertAsync(
                     () => new ContentRow { Task = key.Task, Content = task.Content, AnswerTo = task.AnswerTo, CorrelationId = task.CorrelationId },
                     ct).ConfigureAwait(false);
-                var changes = new List<Change> { new(task.Id, null, events, 0, task.AnswerTo is not null) { Title = Clean(task.Title), Summary = Clean(task.Summary) } };
+                var changes = new List<Change> { new(task.Id, null, events, 0, task.AnswerTo is not null) { Client = task.Client, Title = Clean(task.Title), Summary = Clean(task.Summary) } };
                 foreach (var old in await LoadAsync(db, plan.Replaces, ct).ConfigureAwait(false))
                 {
                     changes.Add(old.With(TaskDecisions.Replace(old.Before!, task.Id, now).Events));
@@ -218,7 +219,7 @@ public sealed class TaskStore(ProcessesDatabase database, string tenant)
     {
         var text = Text(id);
         var found = await db.Tasks.Where(t => t.Id == text && t.Tenant == tenant)
-            .Join(db.Content, t => t.Id, c => c.Task, (t, c) => new { t.Title, t.Summary, Content = c })
+            .Join(db.Content, t => t.Id, c => c.Task, (t, c) => new { t.Client, t.Title, t.Summary, Content = c })
             .FirstOrDefaultAsync(ct).ConfigureAwait(false);
         if (found is null)
         {
@@ -227,7 +228,7 @@ public sealed class TaskStore(ProcessesDatabase database, string tenant)
 
         var events = await db.Events.Where(e => e.Task == text).OrderBy(e => e.Version).Select(e => new { e.Name, e.Json }).ToListAsync(ct).ConfigureAwait(false);
         var read = events.ConvertAll(e => TaskEventJson.Read(e.Name, e.Json));
-        return new StoredTask(id, TaskState.From(read), read, found.Title, found.Summary, found.Content.Content, found.Content.AnswerTo, found.Content.CorrelationId);
+        return new StoredTask(id, found.Client, TaskState.From(read), read, found.Title, found.Summary, found.Content.Content, found.Content.AnswerTo, found.Content.CorrelationId);
     });
 
     /// <summary>Lists what somebody can decide, the most urgent first.</summary>
@@ -576,6 +577,7 @@ public sealed class TaskStore(ProcessesDatabase database, string tenant)
         {
             Id = Text(change.Id),
             Tenant = tenant,
+            Client = change.Client!,
             Type = task.Type,
             TypeVersion = task.TypeVersion,
             Subject = task.Subject,
@@ -627,6 +629,8 @@ public sealed class TaskStore(ProcessesDatabase database, string tenant)
     private sealed record Change(Guid Id, TaskState? Before, IReadOnlyList<TaskEvent> All, int Known, bool HasCaller)
     {
         public TaskState After { get; } = TaskState.From(All);
+
+        public string? Client { get; init; }
 
         public string? Title { get; init; }
 
