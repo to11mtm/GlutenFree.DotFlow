@@ -2,7 +2,7 @@
 
 **Status:** proposal, 2026-12-19. Direction from the owner the same day: probably cover **both** cases, automations with an
 approval and long processes between people. **Steps 1 and 2 of the [order](#order) are built since** (2026-12-27, plans 13 and 14); the rest
-is undecided. The descriptions of what DotFlow lacks are from before that. Code facts are from `feature/FSL` @ `98b1e69` and
+was decided the same day, see [Decisions](#decisions). The descriptions of what DotFlow lacks are from before that. Code facts are from `feature/FSL` @ `98b1e69` and
 `feature/phase-4.4-shared-stores` @ `6cd720d` (not merged yet), by reading the code, not by running it.
 
 **Question:** should DotFlow itself become a workflow engine for business processes, usable by business analysts (BAs), QAs
@@ -52,10 +52,10 @@ It builds on the checkpoints of the clustering branch, with four changes:
 | :-: | --- | --- |
 | 1 ✅ | Merge the clustering branches; P1 to P6 [below](#dotflow-changes-worth-making-either-way). Design: [plan 13](13-run-groundwork.md) | Runs that can be explained and linked |
 | 2 ✅ | The wait node (limited A3). Design: [plan 14](14-durable-wait.md); more ways to answer: [plan 15](15-answer-triggers.md) | Automations can wait for any system that can send a signal |
-| 3 | Task service (plan 12, milestone 1) | **Case 1 complete:** approvals with inbox and audit |
+| 3 (next) | Task service (plan 12, milestone 1) | **Case 1 complete:** approvals with inbox and audit |
 | 4 | Process core and the rest (plan 12, milestones 2 to 7) | **Case 2** |
 
-Each step is useful if the next one never happens. Product comparison (Q4) belongs before step 3.
+Each step is useful if the next one never happens. The product comparison for step 3 is [done](12a-cases-and-products.md).
 
 The rest of this page is the comparison behind this: what each option would mean **alone**.
 
@@ -148,15 +148,19 @@ P1 to P5 are what plan 12 needs from DotFlow. P1 and P6 are also phases A1 and p
 
 ## Before building B: check existing products
 
+**Done on 2026-12-27:** [cases and products](12a-cases-and-products.md). What follows is the state before.
+
 Elsa Workflows and Workflow Core (.NET libraries), Camunda (BPMN, human tasks, decision tables) and Temporal (durable code
 workflows) cover parts of this. I haven't compared their current features or licences. If one fits, "existing product +
 DotFlow for automation" could replace most of plan 12. Use plan 12's first process as the test for each candidate.
 
-## Decisions needed
+## Decisions
 
-| # | Question | Suggested answer |
+By the owner on 2026-12-27.
+
+| # | Question | Decision |
 | --- | --- | --- |
-| Q1 | Which real cases come first? | Both kinds are wanted. Write down two of each; they decide the order and test the "which one to use" rule |
-| Q2 | Who will use it: your own organisation, customers, or open-source users? | Decides tenancy, sign-in and how much polish is needed |
-| Q3 | Is there a formal audit requirement (SOX, GxP, ISO 27001...)? | If so, get the rules first: they decide retention, signatures and evidence |
-| Q4 | Build the process solution, or adopt a product? | Compare products before milestone 1 of plan 12 |
+| Q1 | Which real cases come first? | Import approval and release approval (automations), purchase request and onboarding (processes), all [written down](12a-cases-and-products.md#the-cases) |
+| Q2 | Who will use it: your own organisation, customers, or open-source users? | Open-source users first, with good docs. Use inside a company and with customers must be easy to add later |
+| Q3 | Is there a formal audit requirement (SOX, GxP, ISO 27001...)? | Perhaps. So it is an option: a strict mode on top of a trail that is always on |
+| Q4 | Build the process solution, or adopt a product? | Build our own. Products were compared to learn from them, with UX in view |

@@ -11,7 +11,8 @@
 > Up: [architecture findings](../README.md#findings-at-a-glance) ·
 > [04 — Modules, plugins & scripting §9](../04-modules-plugins-and-scripting.md#9-findings-to-verify)
 
-**Status:** proposed. Nothing built yet.
+**Status:** built. The text below describes the state before the fixes; what was fixed, and when, is in the
+[findings table](../README.md#findings-at-a-glance).
 
 | # | Finding | Sev | Guard test |
 | --- | --- | :-: | --- |

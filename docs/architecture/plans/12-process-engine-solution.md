@@ -2,7 +2,8 @@
 
 **Status:** proposal, 2026-12-19. This is the process half of [plan 11](11-business-process-options.md), which has the
 comparison, the overall order and the DotFlow half. **What it needs from DotFlow (P1 to P5 and the wait node) is built since** (2026-12-27);
-of this plan itself, nothing is. "The process solution" is a placeholder name.
+of this plan itself, nothing is. **The owner decided on 2026-12-27 to build it**, for open-source users first. The cases, the product
+comparison and what they change here are in [12a](12a-cases-and-products.md); where the two differ, 12a wins. "The process solution" is a placeholder name.
 
 ## Goal
 
@@ -133,13 +134,13 @@ Test this with real BAs from the mock-up in milestone 0 on. It is the riskiest a
 
 ## Milestones
 
-First process: **purchase request.** Submit a form → a rule checks the amount → the manager approves, rejects or sends it back
+The four cases and which milestone each proves: [12a](12a-cases-and-products.md#the-order). First process: **purchase request.** Submit a form → a rule checks the amount → the manager approves, rejects or sends it back
 → above a limit, Finance and Legal approve in parallel → DotFlow creates the order → end. An unanswered approval escalates
 after two days.
 
 | # | Delivers | Done when |
 | --- | --- | --- |
-| 0 | Two real cases of each kind written down, a product comparison, clickable designer mock-up | Q1 to Q4 of plan 11 are answered; two BAs have tried the mock-up |
+| 0 | Four real cases and a product comparison ([done](12a-cases-and-products.md)); clickable mock-up of inbox, task, request and designer | A few people, two BAs among them, have tried the mock-up with the four cases |
 | 1 | **Task service:** event store, timers, outbox, sign-in, simple forms, inbox | A DotFlow workflow waits for an approval from the inbox; restarting either system loses and repeats nothing (needs P3, P5 and the wait node from plan 11) |
 | 2 | Process core and API; process defined in a file | The purchase request runs through every path, with a simulated automation; killing the process at any point loses and repeats nothing in the core |
 | 3 | Full forms, request history, parallel approvals in the inbox | Real people complete a request without help |

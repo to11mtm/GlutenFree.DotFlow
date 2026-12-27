@@ -10,7 +10,8 @@
 > Up: [architecture findings](../README.md#findings-at-a-glance) ·
 > [04 — Modules, plugins & scripting §9](../04-modules-plugins-and-scripting.md#9-findings-to-verify)
 
-**Status:** proposed. Nothing here is built yet.
+**Status:** built. The text below describes the state before the fixes; what was fixed, and when, is in the
+[findings table](../README.md#findings-at-a-glance).
 
 **Threat model in one line:** a workflow author (or anyone who can submit a `builtin.script` node or a
 typed C# / LINQ node) is treated as *untrusted* by the `allowNetwork` / `allowFileSystem` gates and
