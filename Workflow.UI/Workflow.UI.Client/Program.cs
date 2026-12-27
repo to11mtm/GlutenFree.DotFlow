@@ -24,6 +24,14 @@ builder.Services.AddSingleton(apiOptions);
 builder.Services.AddSingleton<AuthState>();
 builder.Services.AddTransient<AuthMessageHandler>();
 
+// Signs in and renews tokens. One for the whole app, so that a token is renewed once; and with a client of
+// its own, because the stamped one below asks it for the token.
+builder.Services.AddHttpClient("auth", client => client.BaseAddress = new Uri(apiOptions.BaseUrl.TrimEnd('/') + "/"));
+builder.Services.AddSingleton(sp => new SessionClient(
+    sp.GetRequiredService<IHttpClientFactory>().CreateClient("auth"),
+    sp.GetRequiredService<AuthState>(),
+    sp.GetRequiredService<Workflow.UI.Client.Services.ILocalStorage>()));
+
 // 🌐 A single auth-stamped HttpClient pointed at the API, shared by the typed clients~
 builder.Services.AddHttpClient("api", client => client.BaseAddress = new Uri(apiOptions.BaseUrl.TrimEnd('/') + "/"))
     .AddHttpMessageHandler<AuthMessageHandler>();
@@ -51,7 +59,7 @@ builder.Services.AddScoped(sp =>
 
 // 🔔 App services: toasts + localStorage~
 builder.Services.AddScoped<Workflow.UI.Client.Services.ToastService>();
-builder.Services.AddScoped<Workflow.UI.Client.Services.ILocalStorage, Workflow.UI.Client.Services.BrowserLocalStorage>();
+builder.Services.AddSingleton<Workflow.UI.Client.Services.ILocalStorage, Workflow.UI.Client.Services.BrowserLocalStorage>();
 builder.Services.AddScoped<Workflow.UI.Client.Services.IFileDownloader, Workflow.UI.Client.Services.BrowserFileDownloader>();
 builder.Services.AddScoped<Workflow.UI.Client.Services.PaletteDragState>();
 builder.Services.AddScoped<Workflow.UI.Client.Designer.State.DesignerClipboard>();
@@ -63,7 +71,7 @@ builder.Services.AddScoped<Workflow.UI.Client.Execution.State.MonitorState>();
 // 📡 Real-time hub client (SignalR)~
 builder.Services.AddScoped(sp => new RealTimeClient(
     sp.GetRequiredService<ApiClientOptions>(),
-    sp.GetRequiredService<AuthState>()));
+    sp.GetRequiredService<SessionClient>()));
 
 var host = builder.Build();
 

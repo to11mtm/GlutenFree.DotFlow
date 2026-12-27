@@ -34,6 +34,7 @@ public sealed class ShellAndListTests : TestContext
     {
         this.JSInterop.Mode = JSRuntimeMode.Loose;
         this.Services.AddSingleton(this.auth);
+        this.Services.AddSingleton(sp => TestSession.For(sp.GetRequiredService<AuthState>()));
         this.Services.AddSingleton(this.toasts);
         this.Services.AddSingleton<ILocalStorage>(this.storage);
         this.Services.AddSingleton(new ApiClientOptions { BaseUrl = "http://localhost" });

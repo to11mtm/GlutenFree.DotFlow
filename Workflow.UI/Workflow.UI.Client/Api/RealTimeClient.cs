@@ -18,18 +18,18 @@ using Workflow.UI.Client.Api.Dtos;
 public sealed class RealTimeClient : IAsyncDisposable
 {
     private readonly ApiClientOptions options;
-    private readonly AuthState auth;
+    private readonly SessionClient session;
     private HubConnection? connection;
     private Guid? subscribedExecution;
     private bool subscribedAll;
 
     /// <summary>Initializes a new instance of the <see cref="RealTimeClient"/> class~ 📡.</summary>
     /// <param name="options">The API options (for the hub URL).</param>
-    /// <param name="auth">The auth state (for the access token).</param>
-    public RealTimeClient(ApiClientOptions options, AuthState auth)
+    /// <param name="session">Where the access token comes from.</param>
+    public RealTimeClient(ApiClientOptions options, SessionClient session)
     {
         this.options = options;
-        this.auth = auth;
+        this.session = session;
     }
 
     /// <summary>Raised when an execution starts~ 🚀.</summary>
@@ -98,7 +98,8 @@ public sealed class RealTimeClient : IAsyncDisposable
         var builder = new HubConnectionBuilder()
             .WithUrl(this.options.HubUrl, o =>
             {
-                o.AccessTokenProvider = () => Task.FromResult(this.auth.Token);
+                // SignalR asks again for every connect and reconnect, so an expired token is renewed by then.
+                o.AccessTokenProvider = () => this.session.GetTokenAsync();
             })
             .WithAutomaticReconnect();
 

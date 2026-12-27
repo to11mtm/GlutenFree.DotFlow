@@ -34,6 +34,31 @@ Send your key in the `X-API-Key` header. Keys are configured **hashed at rest** 
 
 Generate a hash with the built-in helper (`Workflow.Api.Auth.ApiKeyHasher.Hash("my-raw-key")`).
 
+### Sign-in with an API key (browsers)
+
+A browser can't send headers when it opens a WebSocket, and shouldn't keep a key that never expires. It
+exchanges the key for tokens instead:
+
+| Request | Body | Answer |
+| --- | --- | --- |
+| `POST /api/v1/auth/token` | `{ "apiKey": "…" }` | `200` with the tokens, `401` when the key is unknown |
+| `POST /api/v1/auth/refresh` | `{ "refreshToken": "…" }` | `200` with a new pair, `401` when the session has ended: sign in again |
+
+```json
+{ "accessToken": "dfs_…", "expiresIn": 900, "refreshToken": "dfs_…", "refreshExpiresIn": 1209600, "tokenType": "Bearer" }
+```
+
+Send the access token as `Authorization: Bearer <accessToken>`; it has the caller id and the roles of the key.
+For `/hubs/*` it may also be the `access_token` query value. An API key is never accepted in an address.
+
+- `Api:Auth:Session:AccessTokenMinutes` (default 15) and `Api:Auth:Session:RefreshTokenDays` (default 14) set the
+  lifetimes. Every refresh starts the days again.
+- Removing a key from `Api:Auth:ApiKeys` ends its sessions, and a change of its roles applies to them at once. A hub
+  connection that is already open stays open.
+- Tokens are not stored, so a single one can't be taken back: signing out in the UI only forgets it there.
+- They are encrypted with the Data Protection keys. All servers behind one address must share those
+  (`DataProtection:KeyStorage`), and losing them signs everyone out.
+
 ### JWT bearer
 
 Send `Authorization: Bearer <token>`. Configure validation under `Api:Auth:Jwt`:

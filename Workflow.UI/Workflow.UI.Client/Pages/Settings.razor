@@ -2,6 +2,7 @@
 @namespace Workflow.UI.Client.Pages
 @rendermode RenderModes.InteractiveWasm
 @inject Workflow.UI.Client.Api.AuthState Auth
+@inject Workflow.UI.Client.Api.SessionClient Sessions
 @inject Workflow.UI.Client.Api.SystemClient System
 @inject Workflow.UI.Client.Api.ApiClientOptions ApiOptions
 @inject Workflow.UI.Client.Services.ILocalStorage Storage
@@ -29,7 +30,11 @@
         </div>
         <div class="df-field">
             <label class="df-label" for="apikey">…or API key</label>
-            <input id="apikey" class="df-input" @bind="apiKey" placeholder="X-API-Key value" />
+            <input id="apikey" type="password" autocomplete="off" class="df-input" @bind="apiKey" placeholder="paste an API key…" />
+            @if (Auth.Session is not null)
+            {
+                <div class="df-field-help" data-testid="settings-session">Signed in with an API key. The key itself is not kept.</div>
+            }
         </div>
         <div class="df-row">
             <label><input type="checkbox" @bind="remember" /> Remember on this device</label>
@@ -91,7 +96,6 @@
     {
         await SavedCredential.RestoreAsync(Auth, Storage);
         this.token = Auth.Token ?? string.Empty;
-        this.apiKey = Auth.ApiKey ?? string.Empty;
 
         try
         {
@@ -110,18 +114,24 @@
             Auth.SetToken(this.token);
             if (this.remember)
             {
-                await Storage.SetAsync(SavedCredential.TokenKey, this.token.Trim());
-                await Storage.RemoveAsync(SavedCredential.ApiKeyKey);
+                await SavedCredential.SaveTokenAsync(Storage, this.token.Trim());
             }
         }
         else if (!string.IsNullOrWhiteSpace(this.apiKey))
         {
-            Auth.SetApiKey(this.apiKey);
-            if (this.remember)
+            try
             {
-                await Storage.SetAsync(SavedCredential.ApiKeyKey, this.apiKey.Trim());
-                await Storage.RemoveAsync(SavedCredential.TokenKey);
+                await Sessions.SignInAsync(this.apiKey, this.remember);
             }
+            catch (ApiException ex)
+            {
+                this.statusOk = false;
+                this.status = ex.Error.Summarize();
+                return;
+            }
+
+            this.apiKey = string.Empty;
+            this.status = null;
         }
 
         Toasts.Success("Credential saved");
@@ -132,8 +142,7 @@
         Auth.Clear();
         this.token = string.Empty;
         this.apiKey = string.Empty;
-        await Storage.RemoveAsync(SavedCredential.TokenKey);
-        await Storage.RemoveAsync(SavedCredential.ApiKeyKey);
+        await SavedCredential.ClearAsync(Storage);
         Toasts.Info("Credential cleared");
     }
 

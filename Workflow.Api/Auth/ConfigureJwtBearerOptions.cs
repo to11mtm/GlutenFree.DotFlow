@@ -75,6 +75,12 @@ public sealed class ConfigureJwtBearerOptions : IConfigureNamedOptions<JwtBearer
                     context.Token = accessToken;
                 }
 
+                // A session token is no JWT: ApiKeyAuthenticationHandler reads it.
+                if (ApiKeyAuthenticationHandler.SessionTokenOf(context.Request) is not null)
+                {
+                    context.NoResult();
+                }
+
                 return Task.CompletedTask;
             },
         };

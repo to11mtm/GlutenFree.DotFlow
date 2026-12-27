@@ -128,6 +128,7 @@ Configured via `Workflow.Api/appsettings*.json` (and environment variables). The
 | `Persistence:Composite` | per-concern providers (Workflows / ExecutionHistory / Variables / Blobs) |
 | `Api:Auth:Require` | `false` in dev (anonymous); set `true` to enforce policies |
 | `Api:Auth:ApiKeys` | hashed API keys for the `X-API-Key` header |
+| `Api:Auth:Session` | how long a sign-in with an API key lasts: `AccessTokenMinutes` (15), `RefreshTokenDays` (14) |
 | `Api:Auth:Jwt` | JWT bearer validation settings |
 | `Api:RealTime:AllowedOrigins` | CORS origins allowed to connect to the SignalR hub |
 | `Scripting` | host ceilings for the script sandbox (timeout/memory/network/file) |

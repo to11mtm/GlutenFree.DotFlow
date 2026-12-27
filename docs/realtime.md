@@ -56,6 +56,10 @@ The hub is protected by the same policies as the REST API and requires the
 - **Browser clients** can't set headers on the WebSocket handshake, so the JWT is read from
   the **`access_token` query string** — but only for the `/hubs/*` path. The SignalR JS
   client's `accessTokenFactory` handles this automatically.
+- **Browser clients with an API key** sign in first and use the short-lived access token in the
+  same way; see [Sign-in with an API key](rest-api.md#sign-in-with-an-api-key-browsers). Return a
+  fresh token from `accessTokenFactory`: it is asked again on every reconnect. The key itself is
+  not accepted in the query string.
 
 The admin firehose (`SubscribeToAll`) additionally requires the **`Admin`** policy.
 
