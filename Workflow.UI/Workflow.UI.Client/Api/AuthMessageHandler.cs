@@ -4,40 +4,47 @@
 
 namespace Workflow.UI.Client.Api;
 
+using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Threading;
 using System.Threading.Tasks;
 
 /// <summary>
-/// 🔐 Phase 3.3.a.0 — A <see cref="DelegatingHandler"/> that stamps the current credential from
-/// <see cref="AuthState"/> onto every REST request: <c>Authorization: Bearer</c> for a JWT, or
-/// the <c>X-API-Key</c> header for an API key (D9)~ ✨.
+/// 🔐 Phase 3.3.a.0 — A <see cref="DelegatingHandler"/> that stamps the current token from
+/// <see cref="SessionClient"/> onto every REST request as <c>Authorization: Bearer</c> (D9)~ ✨.
 /// </summary>
 public sealed class AuthMessageHandler : DelegatingHandler
 {
-    /// <summary>The API-key header name (matches <c>AuthConstants.ApiKeyHeader</c>)~ 🔑.</summary>
-    public const string ApiKeyHeader = "X-API-Key";
-
-    private readonly AuthState auth;
+    private readonly SessionClient session;
 
     /// <summary>Initializes a new instance of the <see cref="AuthMessageHandler"/> class~ 🔐.</summary>
-    /// <param name="auth">The auth state.</param>
-    public AuthMessageHandler(AuthState auth) => this.auth = auth;
+    /// <param name="session">Where the token comes from.</param>
+    public AuthMessageHandler(SessionClient session) => this.session = session;
 
     /// <inheritdoc/>
-    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
-        if (!string.IsNullOrWhiteSpace(this.auth.Token))
+        var token = await this.session.GetTokenAsync(cancellationToken);
+        if (token is null)
         {
-            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", this.auth.Token);
-        }
-        else if (!string.IsNullOrWhiteSpace(this.auth.ApiKey))
-        {
-            request.Headers.Remove(ApiKeyHeader);
-            request.Headers.Add(ApiKeyHeader, this.auth.ApiKey);
+            return await base.SendAsync(request, cancellationToken);
         }
 
-        return base.SendAsync(request, cancellationToken);
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        var response = await base.SendAsync(request, cancellationToken);
+        if (response.StatusCode != HttpStatusCode.Unauthorized
+            || await this.session.ReplaceAsync(token, cancellationToken) is not { } other
+            || !CanSendAgain(request.Content))
+        {
+            return response;
+        }
+
+        response.Dispose();
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", other);
+        return await base.SendAsync(request, cancellationToken);
     }
+
+    /// <summary>An upload reads its stream once; everything else the clients send is kept in memory.</summary>
+    private static bool CanSendAgain(HttpContent? content) => content is not (StreamContent or MultipartContent);
 }

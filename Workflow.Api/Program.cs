@@ -539,6 +539,9 @@ app.MapCompletionNoticeEndpoints();
 app.MapExecutionEndpoints();
 app.MapSignalEndpoints();
 
+// Sign-in with an API key: short-lived tokens for browsers (/api/v1/auth)
+app.MapSessionEndpoints();
+
 // 📦 Phase 2.7.3 — Module discovery endpoints (/api/v1/modules)~
 app.MapModuleEndpoints();
 

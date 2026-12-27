@@ -38,10 +38,15 @@ public sealed class SavedCredentialReloadTests : TestContext
     private readonly AuthState auth = new();
     private readonly InMemoryLocalStorage storage = new();
     private readonly FakeHttpMessageHandler api;
+    private readonly FakeSignInServer signIn = new() { Keys = { "key-abc" } };
+    private readonly SessionClient session;
 
     public SavedCredentialReloadTests()
     {
         this.JSInterop.Mode = JSRuntimeMode.Loose;
+
+        this.session = new SessionClient(this.signIn.CreateClient(), this.auth, this.storage);
+        this.Services.AddSingleton(this.session);
 
         // Like an API with Api:Auth:Require=true: no credential, no answer.
         var page = new PageDto<WorkflowSummaryDto>(
@@ -54,7 +59,7 @@ public sealed class SavedCredentialReloadTests : TestContext
         this.api = new FakeHttpMessageHandler(req => Credential(req) is null
             ? new HttpResponseMessage(HttpStatusCode.Unauthorized)
             : new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(json, Encoding.UTF8, "application/json") });
-        var client = new HttpClient(new AuthMessageHandler(this.auth) { InnerHandler = this.api })
+        var client = new HttpClient(new AuthMessageHandler(this.session) { InnerHandler = this.api })
         {
             BaseAddress = new Uri("http://localhost/"),
         };
@@ -72,7 +77,7 @@ public sealed class SavedCredentialReloadTests : TestContext
 
     [Theory]
     [InlineData("dotflow.token", "jwt-abc", "Bearer jwt-abc")]
-    [InlineData("dotflow.apikey", "key-abc", "key-abc")]
+    [InlineData("dotflow.apikey", "key-abc", "Bearer access-1")]
     public async Task ReloadOnTheWorkflowList_SendsTheSavedCredential_FromTheFirstRequest(string key, string saved, string expected)
     {
         this.storage.Store[key] = saved;
@@ -85,18 +90,46 @@ public sealed class SavedCredentialReloadTests : TestContext
         cut.WaitForAssertion(() => cut.Markup.Should().Contain("order-pipeline"));
     }
 
-    [Theory]
-    [InlineData("dotflow.token", "jwt-abc", "#token")]
-    [InlineData("dotflow.apikey", "key-abc", "#apikey")]
-    public async Task Settings_ShowsTheRestoredCredential(string key, string saved, string field)
+    [Fact]
+    public async Task Settings_ShowsTheRestoredJwt()
     {
         this.UsePageServices("http://localhost");
-        this.storage.Store[key] = saved;
+        this.storage.Store["dotflow.token"] = "jwt-abc";
 
         await this.StartAppAsync();
         var cut = this.RenderComponent<Settings>();
 
-        cut.WaitForAssertion(() => cut.Find(field).GetAttribute("value").Should().Be(saved));
+        cut.WaitForAssertion(() => cut.Find("#token").GetAttribute("value").Should().Be("jwt-abc"));
+    }
+
+    [Fact]
+    public async Task Settings_SignsInWithAKey_AndAReloadGoesOnWithTheSession()
+    {
+        this.UsePageServices("http://localhost");
+        var cut = this.RenderComponent<Settings>();
+        cut.Find("#apikey").Change("key-abc");
+        cut.FindAll("button").Single(b => b.TextContent == "Save credential").Click();
+
+        cut.WaitForAssertion(() => cut.Find("[data-testid=settings-session]"));
+        cut.Find("#apikey").GetAttribute("value").Should().BeNullOrEmpty();
+        this.storage.Store.Values.Should().Equal("refresh-1");
+
+        this.auth.Clear();
+        await this.StartAppAsync();
+        (await this.session.GetTokenAsync()).Should().Be("access-2");
+    }
+
+    [Fact]
+    public void Settings_SaysWhenAKeyIsRefused()
+    {
+        this.UsePageServices("http://localhost");
+        var cut = this.RenderComponent<Settings>();
+        cut.Find("#apikey").Change("wrong");
+        cut.FindAll("button").Single(b => b.TextContent == "Save credential").Click();
+
+        cut.WaitForAssertion(() => cut.Find(".df-status-dot--bad"));
+        this.auth.HasCredential.Should().BeFalse();
+        this.storage.Store.Should().BeEmpty();
     }
 
     [Fact]
@@ -105,11 +138,11 @@ public sealed class SavedCredentialReloadTests : TestContext
         this.UsePageServices("http://localhost");
         this.storage.Store["dotflow.token"] = "old-saved";
         await this.StartAppAsync();
-        this.auth.SetApiKey("only-this-session");
+        await this.session.SignInAsync("key-abc", remember: false);
 
         var cut = this.RenderComponent<Settings>();
 
-        cut.WaitForAssertion(() => cut.Find("#apikey").GetAttribute("value").Should().Be("only-this-session"));
+        cut.WaitForAssertion(() => cut.Find("[data-testid=settings-session]"));
         this.auth.Token.Should().BeNull();
     }
 
@@ -127,6 +160,31 @@ public sealed class SavedCredentialReloadTests : TestContext
 
         var headers = await firstRequest.WaitAsync(TimeSpan.FromSeconds(30));
         headers.Should().Contain("/hubs/workflow/negotiate").And.Contain("Authorization: Bearer jwt-abc");
+    }
+
+    [Fact]
+    public async Task ReloadOnTheMonitor_ConnectsToTheHubWithTheSession_AndRenewsItForTheNextTry()
+    {
+        using var hub = new TcpListener(IPAddress.Loopback, 0);
+        hub.Start();
+        var firstRequest = ReadHeadersAsync(hub);
+        this.UsePageServices($"http://127.0.0.1:{((IPEndPoint)hub.LocalEndpoint).Port}");
+        this.signIn.ExpiresIn = 30;
+        await this.session.SignInAsync("key-abc", remember: true);
+        this.auth.Clear();
+
+        await this.StartAppAsync();
+        this.RenderComponent<ExecutionMonitor>();
+        var first = Bearer(await firstRequest.WaitAsync(TimeSpan.FromSeconds(30)));
+
+        // The refused start left the connection closed: the next subscription connects again.
+        var nextRequest = ReadHeadersAsync(hub);
+        var retry = this.Services.GetRequiredService<RealTimeClient>().SubscribeToAllAsync();
+        var next = Bearer(await nextRequest.WaitAsync(TimeSpan.FromSeconds(30)));
+
+        first.Should().StartWith("Bearer access-");
+        next.Should().StartWith("Bearer access-").And.NotBe(first);
+        await retry.ContinueWith(_ => { }, TaskScheduler.Default);
     }
 
     [Fact]
@@ -167,15 +225,16 @@ public sealed class SavedCredentialReloadTests : TestContext
         return headers.ToString();
     }
 
-    private static string? Credential(HttpRequestMessage req)
-        => req.Headers.Authorization?.ToString()
-            ?? (req.Headers.TryGetValues(AuthMessageHandler.ApiKeyHeader, out var values) ? values.Single() : null);
+    private static string? Credential(HttpRequestMessage req) => req.Headers.Authorization?.ToString();
+
+    private static string? Bearer(string headers)
+        => headers.Split('\n').Select(l => l.Trim()).SingleOrDefault(l => l.StartsWith("Authorization: ", StringComparison.Ordinal))?["Authorization: ".Length..];
 
     private void UsePageServices(string baseUrl)
     {
         var options = new ApiClientOptions { BaseUrl = baseUrl };
         this.Services.AddSingleton(options);
-        this.Services.AddSingleton(new RealTimeClient(options, this.auth));
+        this.Services.AddSingleton(new RealTimeClient(options, this.session));
         this.Services.AddSingleton(new MonitorState());
     }
 

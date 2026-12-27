@@ -30,11 +30,15 @@ through the public REST endpoints + the SignalR hub — no server-side designer 
 
 ## Authentication
 
-Open **⚙ Settings** and paste a JWT (or an API key). "Remember on this device" persists it
-to `localStorage`; it is read back when the app starts, so a reload or a direct link to any page
-sends it from the first request on. Without the tick a new credential lasts until the next reload,
-and one saved earlier is used again after it; **Clear** forgets both. The live hub accepts only a
-JWT: with an API key the monitor polls instead of showing live events.
+Open **⚙ Settings** and paste a JWT (or an API key). An API key is sent once, to sign in: the designer
+gets a short-lived access token for it, renews that by itself, and does not keep the key.
+"Remember on this device" persists the JWT, or the session's refresh token, to `localStorage`; it is
+read back when the app starts, so a reload or a direct link to any page sends a credential from the
+first request on. Without the tick a new credential lasts until the next reload, and one saved earlier
+is used again after it; **Clear** forgets both. The live hub accepts a JWT and an API-key sign-in alike;
+the monitor's list of all runs is live for the `Admin` role only and polls for others.
+You are signed out when the API key is removed from the server, or after 14 days without use
+(see [Sign-in with an API key](rest-api.md#sign-in-with-an-api-key-browsers)).
 **Test connection** pings `GET /api/v1/status`. When the API runs with
 `Api:Auth:Require=false` (dev default) the designer works anonymously.
 
