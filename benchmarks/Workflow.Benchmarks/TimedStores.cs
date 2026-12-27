@@ -174,4 +174,6 @@ internal sealed class TimedWaits(IRunWaitStore inner) : IRunWaitStore
 
     public Task<IReadOnlyList<Guid>> FindDueAsync(DateTimeOffset now, int limit, CancellationToken ct = default)
         => Probe.TimeAsync("wait.due", () => inner.FindDueAsync(now, limit, ct));
+
+    public Task<IReadOnlyList<RunWait>> ListOpenAsync(Guid executionId, CancellationToken ct = default) => inner.ListOpenAsync(executionId, ct);
 }
