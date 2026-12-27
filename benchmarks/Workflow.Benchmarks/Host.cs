@@ -71,7 +71,7 @@ internal sealed class Host : IAsyncDisposable
         var host = new Host(store);
         if (store.Provider is { } provider)
         {
-            host.History = new TimedHistory(provider.ExecutionHistory, store.OneWriter);
+            host.History = new TimedHistory(store);
             host.Ownership = new TimedOwnership(provider.ExecutionOwnership!);
             host.Waits = new TimedWaits(provider.RunWaits!);
         }

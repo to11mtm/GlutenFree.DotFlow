@@ -7,9 +7,18 @@ using Workflow.Persistence.Abstractions;
 using Workflow.Persistence.Models;
 
 /// <summary>The history of the real store, timed; it also tells when the end of a run is saved.</summary>
-internal sealed class TimedHistory(IExecutionHistoryRepository inner, bool oneWriter = false) : IExecutionHistoryRepository
+internal sealed class TimedHistory : IExecutionHistoryRepository
 {
-    private readonly SemaphoreSlim? gate = oneWriter ? new SemaphoreSlim(1, 1) : null;
+    private readonly IExecutionHistoryRepository inner;
+    private readonly SemaphoreSlim? gate;
+    private readonly NodeBatches? batches;
+
+    public TimedHistory(Store store)
+    {
+        this.inner = store.Provider!.ExecutionHistory;
+        this.gate = store.OneWriter ? new SemaphoreSlim(1, 1) : null;
+        this.batches = store.Batches ? new NodeBatches(store, this.gate) : null;
+    }
     private int nodesUnderWay;
     private int nodesLost;
 
@@ -62,6 +71,12 @@ internal sealed class TimedHistory(IExecutionHistoryRepository inner, bool oneWr
         Interlocked.Increment(ref this.nodesUnderWay);
         try
         {
+            if (this.batches is { } writer)
+            {
+                await Probe.TimeAsync("history.node", () => writer.SaveAsync(nodeRecord)).ConfigureAwait(false);
+                return;
+            }
+
             await this.WriteAsync("history.node", async () =>
             {
                 await inner.RecordNodeExecutionAsync(nodeRecord, ct).ConfigureAwait(false);

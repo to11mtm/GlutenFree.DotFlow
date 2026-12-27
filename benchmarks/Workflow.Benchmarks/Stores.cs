@@ -30,6 +30,9 @@ internal sealed class Store : IAsyncDisposable
     /// <summary>The benchmark lets the writes of the history through one at a time. The product doesn't.</summary>
     public bool OneWriter { get; private init; }
 
+    /// <summary>The benchmark saves the node records of all runs together, see <see cref="NodeBatches"/>. The product doesn't.</summary>
+    public bool Batches { get; private init; }
+
     public IPersistenceProvider? Provider { get; }
 
     public string? ConnectionString { get; }
@@ -37,6 +40,7 @@ internal sealed class Store : IAsyncDisposable
     /// <summary>
     /// none, sqlite (a file) or postgres. Two that show what a change would bring: sqlite-wal has write-ahead logging, which the
     /// product doesn't switch on, and with "-serial" behind it the writes of the history also queue up in this process.
+    /// "-batch" at the end: node records are saved together. postgres-async: commits don't wait for the disk.
     /// </summary>
     public static async Task<Store> OpenAsync(string kind)
     {
@@ -45,11 +49,11 @@ internal sealed class Store : IAsyncDisposable
             case "none":
                 return new Store(kind, null, null, null, null);
 
-            case "sqlite" or "sqlite-wal" or "sqlite-serial" or "sqlite-wal-serial":
+            case "sqlite" or "sqlite-wal" or "sqlite-serial" or "sqlite-wal-serial" or "sqlite-wal-serial-batch":
                 var path = Path.Combine(Environment.GetEnvironmentVariable("DOTFLOW_BENCH_DIR") ?? Path.GetTempPath(), $"dotflow-bench-{Guid.NewGuid():N}.db");
                 var sqlite = new SqlitePersistenceProvider($"Data Source={path}");
                 await Quietly(() => sqlite.InitializeAsync());
-                var file = new Store(kind, sqlite, sqlite.ConnectionString, null, path) { OneWriter = kind.EndsWith("-serial", StringComparison.Ordinal) };
+                var file = new Store(kind, sqlite, sqlite.ConnectionString, null, path) { OneWriter = kind.Contains("-serial", StringComparison.Ordinal), Batches = kind.EndsWith("-batch", StringComparison.Ordinal) };
                 if (kind.StartsWith("sqlite-wal", StringComparison.Ordinal))
                 {
                     await file.ExecuteAsync("PRAGMA journal_mode=WAL;"); // stays with the file
@@ -57,7 +61,7 @@ internal sealed class Store : IAsyncDisposable
 
                 return file;
 
-            case "postgres":
+            case "postgres" or "postgres-batch" or "postgres-async":
                 var container = new PostgreSqlBuilder()
                     .WithImage(Image)
                     .WithLogger(Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance)
@@ -69,12 +73,18 @@ internal sealed class Store : IAsyncDisposable
                 await container.StartAsync();
                 var postgres = new PostgresPersistenceProvider(container.GetConnectionString());
                 await Quietly(() => postgres.InitializeAsync());
-                var store = new Store(kind, postgres, postgres.ConnectionString, container, null);
+                var store = new Store(kind, postgres, postgres.ConnectionString, container, null) { Batches = kind.EndsWith("-batch", StringComparison.Ordinal) };
+                if (kind == "postgres-async")
+                {
+                    await store.ExecuteAsync("ALTER DATABASE bench SET synchronous_commit = off;");
+                    NpgsqlConnection.ClearAllPools();
+                }
+
                 await store.ExecuteAsync("CREATE EXTENSION pg_stat_statements;");
                 return store;
 
             default:
-                throw new ArgumentException($"Unknown store '{kind}'. There are none, sqlite, sqlite-serial, sqlite-wal, sqlite-wal-serial and postgres.");
+                throw new ArgumentException($"Unknown store '{kind}'. There are none, sqlite, sqlite-serial, sqlite-wal, sqlite-wal-serial, sqlite-wal-serial-batch, postgres, postgres-async and postgres-batch.");
         }
     }
 
@@ -115,7 +125,7 @@ internal sealed class Store : IAsyncDisposable
     public async Task<long> BytesAsync() => this.Kind switch
     {
         "none" => 0,
-        "postgres" => (long)(await this.QueryAsync("SELECT pg_database_size(current_database())"))[0][0]!,
+        _ when this.container is not null => (long)(await this.QueryAsync("SELECT pg_database_size(current_database())"))[0][0]!,
         _ => new FileInfo(this.path!).Length,
     };
 

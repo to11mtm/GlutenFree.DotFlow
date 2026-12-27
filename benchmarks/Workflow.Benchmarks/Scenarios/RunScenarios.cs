@@ -38,8 +38,49 @@ internal static class RunScenarios
                 var definition = await host.SaveAsync(Workflows.All[shape]());
 
                 // SQLite is an order of magnitude slower than the others.
-                var runs = options.Number("runs", (kind == "none" ? 40 : kind == "postgres" ? 20 : 1) * Math.Max(25, atOnce), 8);
+                var runs = options.Number("runs", (kind == "none" ? 40 : kind.StartsWith("postgres", StringComparison.Ordinal) ? 20 : 1) * Math.Max(25, atOnce), 8);
                 report.Add($"{shape}, {kind}, {atOnce} at once", await Measure.RunsAsync(host, definition, runs / 2, options.Number("rounds", kind.StartsWith("sqlite", StringComparison.Ordinal) ? 3 : 5, 1), runs, atOnce));
+            }
+        }
+    }
+
+    /// <summary>One row every 10 seconds, so a slowdown after the first executors stop is seen.</summary>
+    public static async Task SustainedAsync(Options options, Report report)
+    {
+        foreach (var kind in options.List("store", "postgres"))
+        {
+            foreach (var grace in options.Numbers("grace", "60,0", "1"))
+            {
+                await using var store = await Store.OpenAsync(kind);
+                await using var host = await Host.StartAsync(store, Settings(options) with { Grace = TimeSpan.FromSeconds(grace) });
+                var definition = await host.SaveAsync(Workflows.All[options.Text("shape", "chain10")]());
+                await Measure.RoundAsync(host, definition, 200, 8);
+                var clock = Stopwatch.StartNew();
+                var until = TimeSpan.FromSeconds(options.Number("seconds", 120, 4));
+                var step = TimeSpan.FromSeconds(options.Smoke ? 2 : 10);
+                for (var slot = 1; clock.Elapsed < until; slot++)
+                {
+                    var times = new System.Collections.Concurrent.ConcurrentBag<double>();
+                    var (from, cpu, paused) = (clock.Elapsed, Process.GetCurrentProcess().TotalProcessorTime, GC.GetTotalPauseDuration());
+                    await Task.WhenAll(Enumerable.Range(0, options.Number("at-once", 32, 4)).Select(_ => Task.Run(async () =>
+                    {
+                        while (clock.Elapsed < slot * step)
+                        {
+                            times.Add((await host.RunAsync(definition).ConfigureAwait(false)).TotalMs);
+                        }
+                    })));
+                    var seconds = (clock.Elapsed - from).TotalSeconds;
+                    report.Add($"{kind}, executors stay {grace} s, until second {slot * step.TotalSeconds:0}", new Dictionary<string, object?>
+                    {
+                        ["runs"] = times.Count,
+                        ["runsPerSecond"] = times.Count / seconds,
+                        ["p50Ms"] = Measure.Percentile(times, 50),
+                        ["p99Ms"] = Measure.Percentile(times, 99),
+                        ["cpuCores"] = (Process.GetCurrentProcess().TotalProcessorTime - cpu).TotalSeconds / seconds,
+                        ["gcPauseMs"] = (GC.GetTotalPauseDuration() - paused).TotalMilliseconds,
+                        ["heapMb"] = GC.GetTotalMemory(false) / 1048576.0,
+                    });
+                }
             }
         }
     }
@@ -103,6 +144,13 @@ internal static class RunScenarios
 
     public static async Task LoggingAsync(Options options, Report report)
     {
+        // Whichever level came first would also pay for the compiler.
+        await using (var none = await Store.OpenAsync("none"))
+        await using (var first = await Host.StartAsync(none, Settings(options)))
+        {
+            await Measure.RoundAsync(first, Workflows.Chain(10), options.Number("warmup", 10_000, 5), 16);
+        }
+
         foreach (var level in options.List("level", "OFF,ERROR,INFO"))
         {
             foreach (var atOnce in options.Numbers("at-once", "1,32", "4"))
@@ -163,6 +211,9 @@ internal static class RunScenarios
     public static async Task GrowthAsync(Options options, Report report)
     {
         var runs = options.Number("runs", 5000, 50);
+
+        // A timer of 30 s for its last writes holds on to a stopped executor.
+        var settle = TimeSpan.FromSeconds(options.Number("settle", 35, 1));
         foreach (var (kind, snapshots) in new[] { ("none", false), ("none", true), ("postgres", true) })
         {
             if (!options.List("store", "none,postgres").Contains(kind))
@@ -174,10 +225,10 @@ internal static class RunScenarios
             await using var host = await Host.StartAsync(store, Settings(options) with { Grace = TimeSpan.Zero, Snapshots = snapshots });
             var definition = await host.SaveAsync(Workflows.All[options.Text("shape", "chain10")]());
             await Measure.RoundAsync(host, definition, runs / 5, 16);
-            await Task.Delay(1000);
+            await Task.Delay(settle);
             var (live, bytes) = (Measure.LiveMb(), await store.BytesAsync());
             await Measure.RoundAsync(host, definition, runs, 16);
-            await Task.Delay(1000);
+            await Task.Delay(settle);
             var after = Measure.LiveMb();
             report.Add($"{kind}, snapshots {(snapshots ? "kept (as in the API host)" : "off")}", new Dictionary<string, object?>
             {
