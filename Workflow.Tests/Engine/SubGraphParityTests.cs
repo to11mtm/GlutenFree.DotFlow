@@ -153,6 +153,45 @@ public class SubGraphParityTests : TestKit
         after.SeenVariable("count").Select(AsInt).Should().Equal(new[] { 3 });
     }
 
+    // ── maxIterations: exactly the limit completes, one more fails ───────────────────────────────
+
+    [Theory]
+    [InlineData(2, true)]
+    [InlineData(3, true)]
+    [InlineData(4, false)]
+    public void ForEach_CompletesUpToMaxIterations_AndFailsBeyond(int items, bool completes)
+    {
+        var body = new ScriptedModule("sp.limitbody", (_, _) => Ok());
+        var loopProps = new (string, object?)[] { ("collection", Enumerable.Range(0, items).ToArray()), ("maxIterations", 3) };
+        var definition = Workflow(
+            new[] { Node("loop", "builtin.loop.foreach", properties: loopProps), Node("body", "sp.limitbody") },
+            new[] { Edge("loop", "loopBody", "body") });
+
+        var terminal = this.Run(definition, body);
+
+        AssertLimit(terminal, completes);
+        body.Calls.Should().Be(Math.Min(items, 3), because: "the body never runs more often than the limit");
+    }
+
+    [Theory]
+    [InlineData(2, true)]
+    [InlineData(3, true)]
+    [InlineData(4, false)]
+    public void While_CompletesUpToMaxIterations_AndFailsBeyond(int rounds, bool completes)
+    {
+        var body = new ScriptedModule("sp.limitwhile", (ctx, _) => Ok(writes: ("count", AsInt(ctx.Variables["count"]) + 1)));
+        var whileProps = new (string, object?)[] { ("condition", $"count < {rounds}"), ("maxIterations", 3) };
+        var definition = Workflow(
+            new[] { Node("loop", "builtin.loop.while", properties: whileProps), Node("body", "sp.limitwhile") },
+            new[] { Edge("loop", "loopBody", "body") },
+            new VariableDefinition("count", PropertyType.Int, JsonSerializer.SerializeToElement(0)));
+
+        var terminal = this.Run(definition, new IWorkflowModule[] { new WhileModule(), body }, withExpressions: true);
+
+        AssertLimit(terminal, completes);
+        body.Calls.Should().Be(Math.Min(rounds, 3), because: "the body never runs more often than the limit");
+    }
+
     // ── §10.3: parallel branches — isolated, merged in branch order ──────────────────────────────
 
     [Fact]
@@ -230,6 +269,19 @@ public class SubGraphParityTests : TestKit
     }
 
     // ── Helpers ──────────────────────────────────────────────────────────────────────────────────
+
+    private static void AssertLimit(object terminal, bool completes)
+    {
+        if (completes)
+        {
+            terminal.Should().BeOfType<WorkflowCompleted>();
+        }
+        else
+        {
+            terminal.Should().BeOfType<WorkflowFailed>()
+                .Which.Error.ToString().Should().Contain("exceeded maxIterations limit of 3");
+        }
+    }
 
     private object Run(WorkflowDefinition definition, params ScriptedModule[] modules)
         => this.Run(definition, new IWorkflowModule[] { new ForEachModule() }.Concat(modules).ToArray());
