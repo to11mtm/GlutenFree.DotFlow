@@ -1,0 +1,3 @@
+# As the code of DotFlow is really written.
+[*.cs]
+indent_style = space

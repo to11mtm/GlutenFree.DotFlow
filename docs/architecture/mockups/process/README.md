@@ -53,7 +53,8 @@ Write the results here, one line per person and task, without names:
 
 ## The engine
 
-[template.js](template.js) is the templating engine and knows nothing of the mock-up. Its tests, with Node 20 or later:
+[template.js](template.js) is the templating engine and knows nothing of the mock-up. The product has the same one in .NET, and both have to pass
+[template.examples.json](template.examples.json). Its tests, with Node 20 or later:
 
 ```powershell
 node --test docs/architecture/mockups/process/template.test.mjs

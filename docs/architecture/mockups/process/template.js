@@ -2,28 +2,29 @@
 // Template.read(text) -> model; Template.check(model, parts) -> problems; Template.render(model, data, options) -> what to show.
 // A template can't contain HTML or code. It always ends: the only repetition is over a list that was given.
 (function (root) {
-  const LIMITS = { rows: 200, blocks: 2000, depth: 5, text: 20000 };
+  const LIMITS = { rows: 200, blocks: 2000, depth: 5, text: 20000, nesting: 20, size: 500000 };
   const TYPES = ['text', 'number', 'list', 'yes/no', 'group'];
   const esc = s => String(s).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
   const own = (o, k) => o != null && typeof o == 'object' && Object.prototype.hasOwnProperty.call(o, k);
   const fail = m => { throw new Error(m); };
-  const num = v => { const n = typeof v == 'number' ? v : typeof v == 'string' && v.trim() ? Number(v) : NaN; return Number.isFinite(n) ? n : fail(`“${show(v)}” is not a number`); };
+  const num = v => { const n = typeof v == 'number' ? v : typeof v == 'string' && /^\s*-?\d+(\.\d+)?\s*$/.test(v) ? Number(v) : NaN; return Number.isFinite(n) ? n : fail(`“${show(v)}” is not a number`); };
   const show = v => v == null ? '' : v === true ? 'yes' : v === false ? 'no' : typeof v == 'number' ? String(v) : typeof v == 'string' ? v : Array.isArray(v) ? v.map(show).join(', ') : fail('a group can’t be shown as text, choose one of its values');
-  const grouped = (n, d = 0, most = 6) => n.toLocaleString('en-GB', { minimumFractionDigits: d, maximumFractionDigits: most }).replace('-', '−');
+  const grouped = (n, d = 0, most = 6) => { const s = Math.abs(n).toLocaleString('en-GB', { minimumFractionDigits: d, maximumFractionDigits: most }); return (n < 0 && /[1-9]/.test(s) ? '−' : '') + s; };
+  const digits = d => Number.isInteger(num(d)) && num(d) >= 0 && num(d) <= 6 ? num(d) : fail('use 0 to 6 decimals');
   const round = n => Math.round(n * 1e6) / 1e6;
 
   // name: [fewest arguments, most arguments, what it does]
   const FORMATS = {
-    number: [0, 1, (v, d) => d == null ? grouped(num(v)) : grouped(num(v), num(d), num(d))],
-    money: [0, 1, (v, c = '€') => { const n = num(v), d = Number.isInteger(n) ? 0 : 2; return (n < 0 ? '−' : '') + c + grouped(Math.abs(n), d, d); }],
+    number: [0, 1, (v, d) => d == null ? grouped(num(v)) : grouped(num(v), digits(d), digits(d))],
+    money: [0, 1, (v, c = '€') => { const n = num(v), d = Number.isInteger(n) ? 0 : 2; const s = grouped(n, d, d); return s[0] == '−' ? '−' + show(c) + s.slice(1) : show(c) + s; }],
     percent: [0, 0, v => grouped(num(v) * 100, 0, 1) + '%'],
-    days: [0, 0, v => { const d = num(v); return d > 1 ? `in ${d} days` : d == 1 ? 'tomorrow' : d == 0 ? 'today' : d == -1 ? 'yesterday' : `${-d} days ago`; }],
+    days: [0, 0, v => { const d = num(v); if (!Number.isInteger(d)) fail('a number of days has to be whole'); return d > 1 ? `in ${d} days` : d == 1 ? 'tomorrow' : d == 0 ? 'today' : d == -1 ? 'yesterday' : `${-d} days ago`; }],
     plus: [1, 1, (v, x) => round(num(v) + num(x))],
     minus: [1, 1, (v, x) => round(num(v) - num(x))],
     times: [1, 1, (v, x) => round(num(v) * num(x))],
     count: [0, 0, v => Array.isArray(v) ? v.length : fail('only a list can be counted')],
-    join: [0, 1, (v, s = ', ') => Array.isArray(v) ? v.map(show).join(s) : fail('only a list can be joined')],
-    plural: [2, 2, (v, one, many) => grouped(num(v)) + ' ' + (num(v) == 1 ? one : many)],
+    join: [0, 1, (v, s = ', ') => Array.isArray(v) ? v.map(show).join(show(s)) : fail('only a list can be joined')],
+    plural: [2, 2, (v, one, many) => grouped(num(v)) + ' ' + (num(v) == 1 ? show(one) : show(many))],
     default: [1, 1, v => v],
   };
 
@@ -53,8 +54,9 @@
   }
   const whole = text => { const t = tokens(text), v = value(t); return t.length ? fail(`I don’t understand “${t[0].op ?? t[0].path ?? t[0].v}” here`) : v; };
   function condition(text) {
-    const t = tokens(text), word = w => t[0]?.path == w && t.shift();
-    const one = () => {
+    let deep = 0; const t = tokens(text), word = w => t[0]?.path == w && t.shift();
+    const one = () => { if (++deep > LIMITS.nesting) fail('this condition is nested too deeply'); try { return single(); } finally { deep--; } };
+    const single = () => {
       if (word('not')) return { not: one() };
       if (word('has')) return { has: operand(t) };
       if (t[0]?.op == '(') { t.shift(); const c = any(); if (t.shift()?.op != ')') fail('a “)” is missing'); return c; }
@@ -67,8 +69,8 @@
   // Text with {{…}} in it: a list of plain text and values.
   function mixed(text) {
     const r = []; let at = 0;
-    for (const m of text.matchAll(/\{\{(.*?)\}\}/g)) { if (m.index > at) r.push(text.slice(at, m.index)); r.push(whole(m[1])); at = m.index + m[0].length; }
-    const rest = text.slice(at); if (rest.includes('{{')) fail('a “}}” is missing'); if (rest) r.push(rest); return r;
+    for (let from; (from = text.indexOf('{{', at)) >= 0;) { const to = text.indexOf('}}', from); if (to < 0) fail('a “}}” is missing'); if (from > at) r.push(text.slice(at, from)); r.push(whole(text.slice(from + 2, to))); at = to + 2; }
+    if (at < text.length) r.push(text.slice(at)); return r;
   }
 
   // ---------- reading
@@ -102,7 +104,9 @@
       while (open.at(-1).indent >= indent) open.pop();
       open.at(-1).kids.push(n); open.push(n);
     });
-    const body = parent => {
+    let deep = 0;
+    const body = parent => { if (++deep > LIMITS.nesting) fail('this is nested too deeply'); try { return lines(parent); } finally { deep--; } };
+    const lines = parent => {
       const r = []; if (!parent.kids.length) fail('add something below this line, two spaces further in');
       for (const n of parent.kids) {
         const [, word, rest] = /^(\S+)\s*(.*)$/.exec(n.text);
@@ -122,7 +126,7 @@
 
   // ---------- rendering
   function render(doc, data, { parts = {}, as = 'html' } = {}) {
-    const problems = [...doc.problems], seen = new Set(); let blocks = 0;
+    const problems = [...doc.problems], seen = new Set(); let blocks = 0, size = 0;
     const note = (line, text) => { const k = line + text; if (!seen.has(k)) { seen.add(k); problems.push({ line, text }); } };
     const look = (path, scopes) => { const [first, ...rest] = path.split('.'); for (const s of scopes) if (own(s, first)) { let v = s[first]; for (const k of rest) { if (!own(v, k)) return; v = v[k]; } return v ?? undefined; } };
     const given = (x, scopes) => 'v' in x ? x.v : look(x.path, scopes);
@@ -132,15 +136,17 @@
       for (const f of x.formats) {
         const args = f.args.map(a => given(a, scopes));
         if (f.name == 'default') { v = v === undefined || v === '' ? args[0] : v; continue; }
-        if (v === undefined) break;
+        if (v === undefined) continue;
         const i = args.indexOf(undefined); if (i >= 0) { note(line, `“${f.args[i].path}” wasn’t given`); return NONE; }
         try { v = FORMATS[f.name][2](v, ...args); } catch (e) { note(line, e.message); return NONE; }
       }
       if (v === undefined) { note(line, `“${x.of.path}” wasn’t given`); return NONE; }
       return v;
     };
-    const words = (list, scopes, line) => list.map(x => { if (typeof x == 'string') return x; const v = calc(x, scopes, line); if (v === NONE) return '(missing)'; try { return show(v); } catch (e) { note(line, e.message); return '(missing)'; } }).join('');
-    const same = (a, b) => typeof a == 'number' || typeof b == 'number' ? Number(a) == Number(b) && a !== '' && b !== '' : show(a) == show(b);
+    const full = () => size > LIMITS.size;
+    const words = (list, scopes, line) => { if (full()) return ''; const s = put(list, scopes, line); size += s.length + 1; if (full()) note(line, 'this page is too long'); return s; };
+    const put = (list, scopes, line) => list.map(x => { if (typeof x == 'string') return x; const v = calc(x, scopes, line); if (v === NONE) return '(missing)'; try { return show(v); } catch (e) { note(line, e.message); return '(missing)'; } }).join('');
+    const same = (a, b) => { if (typeof a != 'number' && typeof b != 'number') return show(a) == show(b); try { return num(a) == num(b); } catch { return false; } };
     const holds = (c, s, line) => {
       if (c.not) return !holds(c.not, s, line);
       if (c.and) return holds(c.and[0], s, line) && holds(c.and[1], s, line);
@@ -159,6 +165,7 @@
     };
     const O = as == 'text' ? TEXT : HTML;
     const run = (body, scopes, depth) => body.map(b => {
+      if (full()) return '';
       if (++blocks > LIMITS.blocks) { if (blocks == LIMITS.blocks + 1) note(b.line, `a page can show ${LIMITS.blocks} blocks`); return ''; }
       const w = (x, line = b.line, s = scopes) => words(x, s, line);
       switch (b.kind) {
@@ -167,18 +174,19 @@
         case 'link': { const u = w(b.to); if (!/^https:\/\/[^\s"'<>]+$/i.test(u)) { note(b.line, 'a link has to start with https://'); return O.text(w(b.text)); } return O.link(w(b.text), u); }
         case 'bar': { const v = calc(b.value, scopes, b.line), m = calc(b.max, scopes, b.line); if (v === NONE || m === NONE) return ''; try { const p = num(m) > 0 ? num(v) / num(m) : fail('the whole has to be more than 0'); return O.bar(w(b.label), p); } catch (e) { note(b.line, e.message); return ''; } }
         case 'figures': case 'facts': return O[b.kind](b.rows.map(r => [w(r.label, r.line), w(r.value, r.line)]));
-        case 'table': { const l = rowsOf(b.list, scopes, b.line, b.first); if (!l) return ''; return l.items.length ? O.table(b.rows.map(r => w(r.label, r.line)), l.items.map(i => b.rows.map(r => w(r.value, r.line, [i, ...scopes]))), l.more) : O.text('Nothing to show.'); }
+        case 'table': { const l = rowsOf(b.list, scopes, b.line, b.first); if (!l) return ''; return l.items.length ? O.table(b.rows.map(r => w(r.label, r.line)), l.items.map(i => full() ? [] : b.rows.map(r => w(r.value, r.line, [i, ...scopes]))).filter(x => x.length), l.more) : O.text('Nothing to show.'); }
         case 'section': return O.section(w(b.title), run(b.body, scopes, depth));
-        case 'each': { const l = rowsOf(b.list, scopes, b.line); return l ? l.items.map(i => run(b.body, [i, ...scopes], depth)).join('') + (l.more ? O.text(`And ${l.more} more.`) : '') : ''; }
+        case 'each': { const l = rowsOf(b.list, scopes, b.line); return l ? l.items.map(i => full() ? '' : run(b.body, [i, ...scopes], depth)).join('') + (l.more ? O.text(`And ${l.more} more.`) : '') : ''; }
         case 'when': return run(holds(b.if, scopes, b.line) ? b.body : b.other, scopes, depth);
         case 'use': {
           if (!own(parts, b.part)) { note(b.line, `there is no part “${b.part}”`); return ''; }
           if (depth >= LIMITS.depth) { note(b.line, `parts can be ${LIMITS.depth} deep`); return ''; }
           const p = typeof parts[b.part] == 'string' ? read(parts[b.part]) : parts[b.part], inner = {};
           for (const k in b.given) { const v = calc(b.given[k], scopes, b.line); if (v !== NONE) inner[k] = v; }
-          p.problems.forEach(x => note(b.line, `in the part “${b.part}”, line ${x.line}: ${x.text}`));
           const before = problems.length, out = run(p.body, [inner], depth + 1);
-          for (let i = before; i < problems.length; i++) if (!problems[i].in) problems[i] = { line: b.line, text: `in the part “${b.part}”: ${problems[i].text}`, in: b.part };
+          // The author sees a line of this template, not one of the part.
+          const inside = [...p.problems.map(x => `line ${x.line}: ${x.text}`), ...problems.splice(before).map(x => { seen.delete(x.line + x.text); return x.text; })];
+          inside.forEach(x => note(b.line, x.startsWith('in the part “') ? x : `in the part “${b.part}”: ${x}`));
           return out;
         }
       }
@@ -199,7 +207,7 @@
       [b.text, b.label, b.to, b.title].forEach(l => go(l)); [b.value, b.max, b.list].forEach(x => x && val(x, b.line, inner));
       b.rows?.forEach(x => { go(x.label, x.line); go(x.value, x.line, inner || b.kind == 'table'); });
       if (b.if) cond(b.if, b.line, inner);
-      if (b.part) { if (!own(parts, b.part)) add(b.line, `there is no part “${b.part}”`); else { const p = read(typeof parts[b.part] == 'string' ? parts[b.part] : ''); for (const k in b.given) { val(b.given[k], b.line, inner); if (!own(p.inputs, k)) add(b.line, `the part “${b.part}” has no input “${k}”`); } for (const k in p.inputs) if (!own(b.given, k)) add(b.line, `the part “${b.part}” also needs “${k}=…”`); } }
+      if (b.part) { for (const k in b.given) val(b.given[k], b.line, inner); if (!own(parts, b.part)) add(b.line, `there is no part “${b.part}”`); else { const p = read(typeof parts[b.part] == 'string' ? parts[b.part] : ''); for (const k in b.given) { if (!own(p.inputs, k)) add(b.line, `the part “${b.part}” has no input “${k}”`); } for (const k in p.inputs) if (!own(b.given, k)) add(b.line, `the part “${b.part}” also needs “${k}=…”`); } }
       if (b.body) walk(b.body, inner || b.kind == 'each'); if (b.other) walk(b.other, inner);
     });
     [doc.title, doc.summary].forEach(l => l.forEach(x => val(x, 1, false))); walk(doc.body, false);

@@ -1,23 +1,424 @@
 [
-  {"name":"values and formats","template":"input a number\ninput b number\nfigures\n  sum = {{a | plus b | number}}\n  left = {{a | minus b | money}}\n  exact = {{a | times 0.005 | money}}\n  words = {{b | plural 'row' 'rows'}}","data":{"a":1000,"b":4212},"text":"sum: 5,212\nleft: −€3,212\nexact: €5\nwords: 4,212 rows"},
-  {"name":"money shows cents only when there are some","template":"input p number\ntext {{p | money}} or {{p | money '$'}}","data":{"p":38.5},"text":"€38.50 or $38.50"},
-  {"name":"decimal sums stay exact","template":"input a number\ntext {{a | plus 0.2}}","data":{"a":0.1},"text":"0.3"},
-  {"name":"when and otherwise","template":"input n number\nwhen n > 10 and not n = 12\n  note Many\notherwise\n  text Few","data":{"n":11},"text":"Please note: Many"},
-  {"name":"brackets in a condition","template":"input a number\ninput b number\nwhen a > 5 and (b = 1 or b = 2)\n  text yes\notherwise\n  text no","data":{"a":9,"b":3},"text":"no"},
-  {"name":"a condition on text","template":"input role text\nwhen role = 'Engineer'\n  text code","data":{"role":"Engineer"},"text":"code"},
-  {"name":"has","template":"input why text\nwhen has why\n  text {{why}}\notherwise\n  text No reason","data":{"why":""},"text":"No reason"},
-  {"name":"table with a limit","template":"input items list\ntable items first 2\n  Article = {{name}}\n  Price = {{price | money}}","data":{"items":[{"name":"Chair","price":49},{"name":"Table","price":120},{"name":"Lamp","price":15}]},"text":"- Article: Chair, Price: €49\n- Article: Table, Price: €120\n- and 1 more"},
-  {"name":"an empty table says so","template":"input items list\ntable items\n  Article = {{name}}","data":{"items":[]},"text":"Nothing to show."},
-  {"name":"each sees the values around it","template":"input city text\ninput names list\neach names\n  text {{item}} from {{city}}","data":{"city":"Kiel","names":["Ada","Bo"]},"text":"Ada from Kiel\n\nBo from Kiel"},
-  {"name":"a part sees only what it is given","parts":{"budget":"input amount number\ninput left number\nfacts\n  after = {{left | minus amount | money}}\n  secret = {{salary | default 'hidden'}}"},"template":"input cost number\ninput salary number\nuse budget amount=cost left=500","data":{"cost":120,"salary":9999},"text":"after: €380\nsecret: hidden"},
-  {"name":"a missing value is visible and reported","template":"input a text\ntext Hello {{a}}","data":{},"text":"Hello (missing)","problems":["“a” wasn’t given"]},
-  {"name":"default covers a missing value","template":"input a text\ntext Hello {{a | default 'you'}}","data":{},"text":"Hello you"},
-  {"name":"a wrong kind is reported","template":"input a number\ntext {{a | money}}","data":{"a":"many"},"text":"(missing)","problems":["“many” is not a number","“a” should be a number"]},
-  {"name":"only https links","template":"input u text\nlink The offer to {{u}}","data":{"u":"javascript:alert(1)"},"text":"The offer","problems":["a link has to start with https://"]},
-  {"name":"values are never read as a template","template":"input a text\ntext {{a}}","data":{"a":"{{b}} <b>"},"text":"{{b}} <b>"},
-  {"name":"built-in names can’t be reached","template":"input a text\ntext {{a.constructor.name}}","data":{"a":"x"},"text":"(missing)","problems":["“a.constructor.name” wasn’t given"]},
-  {"name":"share of a whole","template":"input a number\ninput b number\nbar a of b Share of the budget","data":{"a":7400,"b":21300},"text":"Share of the budget: 34.7%"},
-  {"name":"days in words","template":"input d number\ntext Starts {{d | days}}","data":{"d":1},"text":"Starts tomorrow"},
-  {"name":"unknown words are named with their line","template":"input a text\ntext {{a}}\ncolour red","data":{"a":"x"},"text":"x","problems":["I don’t know “colour”"],"line":3},
-  {"name":"an unknown format is named","template":"input a text\ntext {{a | shout}}","data":{"a":"x"},"text":"","problems":["there is no format “shout”"],"line":2}
+ {
+  "name": "values and formats",
+  "template": "input a number\ninput b number\nfigures\n  sum = {{a | plus b | number}}\n  left = {{a | minus b | money}}\n  exact = {{a | times 0.005 | money}}\n  words = {{b | plural 'row' 'rows'}}",
+  "data": {
+   "a": 1000,
+   "b": 4212
+  },
+  "text": "sum: 5,212\nleft: −€3,212\nexact: €5\nwords: 4,212 rows"
+ },
+ {
+  "name": "money shows cents only when there are some",
+  "template": "input p number\ntext {{p | money}} or {{p | money '$'}}",
+  "data": {
+   "p": 38.5
+  },
+  "text": "€38.50 or $38.50"
+ },
+ {
+  "name": "decimal sums stay exact",
+  "template": "input a number\ntext {{a | plus 0.2}}",
+  "data": {
+   "a": 0.1
+  },
+  "text": "0.3"
+ },
+ {
+  "name": "when and otherwise",
+  "template": "input n number\nwhen n > 10 and not n = 12\n  note Many\notherwise\n  text Few",
+  "data": {
+   "n": 11
+  },
+  "text": "Please note: Many"
+ },
+ {
+  "name": "brackets in a condition",
+  "template": "input a number\ninput b number\nwhen a > 5 and (b = 1 or b = 2)\n  text yes\notherwise\n  text no",
+  "data": {
+   "a": 9,
+   "b": 3
+  },
+  "text": "no"
+ },
+ {
+  "name": "a condition on text",
+  "template": "input role text\nwhen role = 'Engineer'\n  text code",
+  "data": {
+   "role": "Engineer"
+  },
+  "text": "code"
+ },
+ {
+  "name": "has",
+  "template": "input why text\nwhen has why\n  text {{why}}\notherwise\n  text No reason",
+  "data": {
+   "why": ""
+  },
+  "text": "No reason"
+ },
+ {
+  "name": "table with a limit",
+  "template": "input items list\ntable items first 2\n  Article = {{name}}\n  Price = {{price | money}}",
+  "data": {
+   "items": [
+    {
+     "name": "Chair",
+     "price": 49
+    },
+    {
+     "name": "Table",
+     "price": 120
+    },
+    {
+     "name": "Lamp",
+     "price": 15
+    }
+   ]
+  },
+  "text": "- Article: Chair, Price: €49\n- Article: Table, Price: €120\n- and 1 more"
+ },
+ {
+  "name": "an empty table says so",
+  "template": "input items list\ntable items\n  Article = {{name}}",
+  "data": {
+   "items": []
+  },
+  "text": "Nothing to show."
+ },
+ {
+  "name": "each sees the values around it",
+  "template": "input city text\ninput names list\neach names\n  text {{item}} from {{city}}",
+  "data": {
+   "city": "Kiel",
+   "names": [
+    "Ada",
+    "Bo"
+   ]
+  },
+  "text": "Ada from Kiel\n\nBo from Kiel"
+ },
+ {
+  "name": "a part sees only what it is given",
+  "parts": {
+   "budget": "input amount number\ninput left number\nfacts\n  after = {{left | minus amount | money}}\n  secret = {{salary | default 'hidden'}}"
+  },
+  "template": "input cost number\ninput salary number\nuse budget amount=cost left=500",
+  "data": {
+   "cost": 120,
+   "salary": 9999
+  },
+  "text": "after: €380\nsecret: hidden"
+ },
+ {
+  "name": "a missing value is visible and reported",
+  "template": "input a text\ntext Hello {{a}}",
+  "data": {},
+  "text": "Hello (missing)",
+  "problems": [
+   "“a” wasn’t given"
+  ]
+ },
+ {
+  "name": "default covers a missing value",
+  "template": "input a text\ntext Hello {{a | default 'you'}}",
+  "data": {},
+  "text": "Hello you"
+ },
+ {
+  "name": "a wrong kind is reported",
+  "template": "input a number\ntext {{a | money}}",
+  "data": {
+   "a": "many"
+  },
+  "text": "(missing)",
+  "problems": [
+   "“many” is not a number",
+   "“a” should be a number"
+  ]
+ },
+ {
+  "name": "only https links",
+  "template": "input u text\nlink The offer to {{u}}",
+  "data": {
+   "u": "javascript:alert(1)"
+  },
+  "text": "The offer",
+  "problems": [
+   "a link has to start with https://"
+  ]
+ },
+ {
+  "name": "values are never read as a template",
+  "template": "input a text\ntext {{a}}",
+  "data": {
+   "a": "{{b}} <b>"
+  },
+  "text": "{{b}} <b>"
+ },
+ {
+  "name": "built-in names can’t be reached",
+  "template": "input a text\ntext {{a.constructor.name}}",
+  "data": {
+   "a": "x"
+  },
+  "text": "(missing)",
+  "problems": [
+   "“a.constructor.name” wasn’t given"
+  ]
+ },
+ {
+  "name": "share of a whole",
+  "template": "input a number\ninput b number\nbar a of b Share of the budget",
+  "data": {
+   "a": 7400,
+   "b": 21300
+  },
+  "text": "Share of the budget: 34.7%"
+ },
+ {
+  "name": "days in words",
+  "template": "input d number\ntext Starts {{d | days}}",
+  "data": {
+   "d": 1
+  },
+  "text": "Starts tomorrow"
+ },
+ {
+  "name": "unknown words are named with their line",
+  "template": "input a text\ntext {{a}}\ncolour red",
+  "data": {
+   "a": "x"
+  },
+  "text": "x",
+  "problems": [
+   "I don’t know “colour”"
+  ],
+  "line": 3
+ },
+ {
+  "name": "an unknown format is named",
+  "template": "input a text\ntext {{a | shout}}",
+  "data": {
+   "a": "x"
+  },
+  "text": "",
+  "problems": [
+   "there is no format “shout”"
+  ],
+  "line": 2
+ },
+ {
+  "name": "a rounded zero has no minus",
+  "template": "input a number\ntext {{a | number 0}} {{a | money}} {{a | number 2}}",
+  "data": {
+   "a": -0.001
+  },
+  "text": "0 €0.00 0.00"
+ },
+ {
+  "name": "decimals round away from zero",
+  "template": "input a number\ninput b number\ntext {{a | number 0}} {{b | number 0}} {{a | money}}",
+  "data": {
+   "a": 2.5,
+   "b": -2.5
+  },
+  "text": "3 −3 €2.50"
+ },
+ {
+  "name": "trailing zeros and small numbers",
+  "template": "input a number\ninput b number\ntext {{a}} {{b | number}}",
+  "data": {
+   "a": 1.5,
+   "b": 0.123456789
+  },
+  "text": "1.5 0.123457"
+ },
+ {
+  "name": "only plain numbers count as numbers",
+  "template": "input a text\ninput b text\ntext {{a | plus 1}}\ntext {{b | plus 1}}",
+  "data": {
+   "a": "12.5",
+   "b": "0x10"
+  },
+  "text": "13.5\n\n(missing)",
+  "problems": [
+   "“0x10” is not a number"
+  ]
+ },
+ {
+  "name": "too many decimals are refused",
+  "template": "input a number\ntext {{a | number 9}}",
+  "data": {
+   "a": 1
+  },
+  "text": "(missing)",
+  "problems": [
+   "use 0 to 6 decimals"
+  ]
+ },
+ {
+  "name": "days have to be whole",
+  "template": "input a number\ntext {{a | days}}",
+  "data": {
+   "a": 1.5
+  },
+  "text": "(missing)",
+  "problems": [
+   "whole"
+  ]
+ },
+ {
+  "name": "days in the past and today",
+  "template": "input l list\neach l\n  text {{item | days}}",
+  "data": {
+   "l": [
+    0,
+    -1,
+    -3,
+    7
+   ]
+  },
+  "text": "today\n\nyesterday\n\n3 days ago\n\nin 7 days"
+ },
+ {
+  "name": "text and number compare as numbers",
+  "template": "input a text\nwhen a = 5\n  text same\nwhen a > 4.5\n  text more\nwhen a != 'x'\n  text other",
+  "data": {
+   "a": "5"
+  },
+  "text": "same\n\nmore\n\nother"
+ },
+ {
+  "name": "yes and no",
+  "template": "input a yes/no\ninput b yes/no\ntext {{a}} {{b}}\nwhen a and not b\n  text ok",
+  "data": {
+   "a": true,
+   "b": false
+  },
+  "text": "yes no\n\nok"
+ },
+ {
+  "name": "an inner name hides an outer one",
+  "template": "input name text\ninput l list\ntable l\n  N = {{name}}\n  O = {{other | default name}}",
+  "data": {
+   "name": "outer",
+   "l": [
+    {
+     "name": "inner"
+    },
+    {
+     "other": "x"
+    }
+   ]
+  },
+  "text": "- N: inner, O: inner\n- N: outer, O: x"
+ },
+ {
+  "name": "lists are joined and counted",
+  "template": "input l list\ntext {{l | join ' + '}} is {{l | count}}, or {{l}}",
+  "data": {
+   "l": [
+    "a",
+    2,
+    true
+   ]
+  },
+  "text": "a + 2 + yes is 3, or a, 2, yes"
+ },
+ {
+  "name": "a group can't be shown as text",
+  "template": "input g group\ntext {{g}} {{g.a}}",
+  "data": {
+   "g": {
+    "a": 1
+   }
+  },
+  "text": "(missing) 1",
+  "problems": [
+   "a group can’t be shown as text"
+  ]
+ },
+ {
+  "name": "a list that isn't one",
+  "template": "input l list\ntable l\n  N = {{item}}",
+  "data": {
+   "l": "x"
+  },
+  "text": "",
+  "problems": [
+   "this isn’t a list",
+   "“l” should be a list"
+  ]
+ },
+ {
+  "name": "a section and a link",
+  "template": "input u text\nsection More\n  link Open it to {{u}}",
+  "data": {
+   "u": "https://example.com/a?b=1"
+  },
+  "text": "More\nOpen it: https://example.com/a?b=1"
+ },
+ {
+  "name": "quoted text may contain anything but a quote",
+  "template": "input r text\nwhen r = 'a and (b)'\n  text {{r | plural 'x' 'y' | default '{'}}",
+  "data": {
+   "r": "a and (b)"
+  },
+  "text": "(missing)",
+  "problems": [
+   "is not a number"
+  ]
+ },
+ {
+  "name": "problems in a part say where",
+  "parts": {
+   "p": "input x number\ntext {{x | money}}"
+  },
+  "template": "input a text\nuse p x=a\ntext after",
+  "data": {
+   "a": "many"
+  },
+  "text": "(missing)\n\nafter",
+  "problems": [
+   "in the part “p”: “many” is not a number"
+  ],
+  "line": 2
+ },
+ {
+  "name": "otherwise without when",
+  "template": "input a text\notherwise\n  text x",
+  "data": {
+   "a": "1"
+  },
+  "text": "",
+  "problems": [
+   "belongs right after a “when”"
+  ],
+  "line": 2
+ },
+ {
+  "name": "remarks and empty lines are ignored",
+  "template": "# hello\ninput a text\n\n  # inside\ntext {{a}}",
+  "data": {
+   "a": "x"
+  },
+  "text": "x"
+ },
+ {
+  "name": "title and summary",
+  "template": "input n number\ntitle Load {{n | number}} rows\nsummary {{n | plural 'row' 'rows'}} wait",
+  "data": {
+   "n": 1
+  },
+  "text": "",
+  "title": "Load 1 rows",
+  "summary": "1 row wait"
+ },
+ {
+  "name": "default works after another format too",
+  "template": "input a number\ntext {{a | money | default 'not known'}}",
+  "data": {},
+  "text": "not known"
+ }
 ]
