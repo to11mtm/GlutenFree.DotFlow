@@ -112,10 +112,12 @@ public record ExecutionStartOptions(
 /// </summary>
 /// <param name="ExecutionId">Unique identifier for this workflow execution.</param>
 /// <param name="WorkflowId">The workflow definition ID that was instantiated.</param>
+/// <param name="AlreadyStarted">The run was there before this request, which started nothing.</param>
 [MessagePackObject(keyAsPropertyName: true)]
 public record WorkflowInstanceCreated(
     Guid ExecutionId,
-    Guid WorkflowId) : IWorkflowMessage;
+    Guid WorkflowId,
+    bool AlreadyStarted = false) : IWorkflowMessage;
 
 /// <summary>
 /// Response message when workflow instance creation fails.

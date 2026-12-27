@@ -109,6 +109,8 @@ Some details matter here:
 
 - **The API makes the execution id** and puts the run on record before it asks the engine. If that write fails, the answer is 503
   and nothing starts. A refused start ends the record as `Failed` with the reason.
+- **A request with an `Idempotency-Key`** first looks for the run of that key. If it is still `Pending`, the engine is asked again with
+  the same id; the supervisor and the cluster entity answer with the run if they have it.
 - A draining cluster node answers `StartPostponed`. `RunStarter` repeats the start with the same id for up to 15 seconds, then
   answers 503 and leaves the run `Pending`.
 

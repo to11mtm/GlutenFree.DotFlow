@@ -70,7 +70,8 @@ public sealed class PersistenceIntegrationTests : TestKit, IAsyncLifetime
 
         await WaitForTerminalState(supervisor, created.ExecutionId, TimeSpan.FromSeconds(10));
 
-        var record = await _provider.ExecutionHistory.GetExecutionAsync(created.ExecutionId);
+        // The end is announced before it is written.
+        var record = await Eventually(() => _provider.ExecutionHistory.GetExecutionAsync(created.ExecutionId), r => r?.CompletedAt is not null);
         record.Should().NotBeNull();
         record!.TriggeredBy.Should().Be("api-user-1");
         record.State.Should().Be(ExecutionState.Completed);

@@ -13,9 +13,13 @@ using Workflow.Api.Execution;
 /// </summary>
 /// <param name="Inputs">Initial inputs (name → value).</param>
 /// <param name="VariableWriteMode">Optional: <c>execution</c> (default) / <c>workflow</c> / <c>dual</c>.</param>
+/// <param name="CorrelationId">Optional: the caller's own reference, up to 200 characters. Never interpreted.</param>
+/// <param name="OnBehalfOf">Optional: the person the calling system acts for. Needs the role <c>Delegate</c>; gives no rights.</param>
 public record StartExecutionRequest(
     Dictionary<string, object?>? Inputs,
-    string? VariableWriteMode);
+    string? VariableWriteMode,
+    string? CorrelationId = null,
+    string? OnBehalfOf = null);
 
 /// <summary>⚡ Response after starting an execution~ ✨.</summary>
 /// <param name="ExecutionId">The new execution id.</param>
@@ -62,6 +66,7 @@ public record ExecutionStatusDto(
 /// <param name="CompletedAt">Completed timestamp.</param>
 /// <param name="TriggeredBy">Caller id / trigger source.</param>
 /// <param name="WorkflowRevision">The workflow revision that ran (null: unknown).</param>
+/// <param name="CorrelationId">The caller's own reference.</param>
 public record ExecutionDto(
     Guid ExecutionId,
     Guid WorkflowId,
@@ -69,7 +74,8 @@ public record ExecutionDto(
     DateTimeOffset StartedAt,
     DateTimeOffset? CompletedAt,
     string? TriggeredBy,
-    int? WorkflowRevision = null);
+    int? WorkflowRevision = null,
+    string? CorrelationId = null);
 
 /// <summary>
 /// 📊 Phase 3.5.0 — A persisted execution record projection (for the monitor's historical detail).
@@ -106,6 +112,12 @@ public record ExecutionDetailDto(
     /// </summary>
     public bool OutputsSaved => this.Outputs is not null;
 
+    /// <summary>Gets the caller's own reference.</summary>
+    public string? CorrelationId { get; init; }
+
+    /// <summary>Gets the person the calling system said it acted for. <c>triggeredBy</c> is the system itself.</summary>
+    public string? OnBehalfOf { get; init; }
+
     /// <summary>Projects an <see cref="Workflow.Persistence.Models.ExecutionRecord"/> into the DTO~ 📊.</summary>
     /// <param name="r">The execution record.</param>
     /// <returns>The DTO.</returns>
@@ -121,7 +133,11 @@ public record ExecutionDetailDto(
             r.Outputs,
             r.Error,
             r.TriggeredBy,
-            r.WorkflowRevision);
+            r.WorkflowRevision)
+        {
+            CorrelationId = r.Request?.CorrelationId,
+            OnBehalfOf = r.Request?.OnBehalfOf,
+        };
 }
 
 /// <summary>

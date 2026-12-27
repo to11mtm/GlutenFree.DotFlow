@@ -332,9 +332,9 @@ public sealed class ClusterDrainTests : IAsyncLifetime
         (DateTime.UtcNow - started).Should().BeLessThan(TimeSpan.FromSeconds(10));
     }
 
-    private Task<StartResult> StartAsync(TestNode via, TimeSpan limit)
-        => new RunStarter(new WorkflowSupervisorActorRef(via.Supervisor), via.History, null, clustered: true, NullLogger.Instance, limit)
-            .StartAsync(ClusterHarness.Definition(), new Dictionary<string, object?>(), null, null, CancellationToken.None);
+    private async Task<StartResult> StartAsync(TestNode via, TimeSpan limit)
+        => (await new RunStarter(new WorkflowSupervisorActorRef(via.Supervisor), via.History, null, clustered: true, NullLogger.Instance, limit)
+            .StartAsync(ClusterHarness.Definition(), new Dictionary<string, object?>(), null, null, null, CancellationToken.None))!;
 
     private async Task WaitUntilRunningAsync(Guid id)
     {

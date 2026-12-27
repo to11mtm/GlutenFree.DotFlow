@@ -12,7 +12,8 @@ using Workflow.Core.Models;
 public record ExecutionFilter(
     ExecutionState[]? States = null,
     DateTimeOffset? StartedAfter = null,
-    DateTimeOffset? StartedBefore = null)
+    DateTimeOffset? StartedBefore = null,
+    string? CorrelationId = null)
 {
     /// <summary>No-filter instance (returns all executions)~ 📊.</summary>
     public static ExecutionFilter None => new();

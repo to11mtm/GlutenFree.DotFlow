@@ -1,6 +1,6 @@
 # Plan 13: groundwork, runs that can be explained and linked
 
-**Status:** design, 2026-12-19; Q1, Q2, Q3 and Q5 accepted by the owner the same day. G0 to G4 are done; G5 and G6 are not built. This is step 1 of [plan 11](11-business-process-options.md#order) (P1 to P6).
+**Status:** design, 2026-12-19; Q1, Q2, Q3 and Q5 accepted by the owner the same day. G0 to G5 are done; G6 is not built. This is step 1 of [plan 11](11-business-process-options.md#order) (P1 to P6).
 Written against `feature/phase-4.4-shared-stores` @ `6cd720d`, by reading the code, not by running it.
 
 ## Result
@@ -184,8 +184,9 @@ This is a log beside the state, good for "who changed this". It isn't tamper-pro
 - **The start limit is 15 seconds.** While a node drains, the API asks again every half second.
 - **During a rolling update more starts can be refused** than before. A new run whose id belongs to a shard of the stopping node
   waits, and gets 503 if the node needs more than 15 seconds to finish its runs. It used to move to another node under a new id.
-  Moving empty shards off a draining node early would avoid that; it isn't built. Until G5, a caller that repeats the request
-  starts a new run, and the refused one is failed as "never started".
+  Moving empty shards off a draining node early would avoid that; it isn't built. A caller that repeats the request with
+  its idempotency key (G5) continues the refused run; without a key it starts a new one, and the refused one is failed as "never
+  started".
 - **Settings:** `RunCleanup:PendingLimitSeconds` (300) and `RunCleanup:HostLeaseSeconds` (60).
 - Runs without a store behave as before: there is nothing to record, and nothing to clean up.
 
@@ -279,6 +280,18 @@ Callers depend on node ids as output names. A declared output contract would be 
 plan 12.
 
 ## G5: idempotent start and correlation
+
+**Built 2026-12-26** (Postgres migration 012, SQLite 013). Where it differs from the design below, or adds to it:
+
+- **The key is looked up before the workflow.** A repeated request gets its run also when the workflow was changed or deleted since.
+- **A `Pending` run is started as the revision it was accepted with**, not as the current one.
+- **The hash covers what the caller wrote**: workflow id or name, revision, inputs, write mode, correlation id and `onBehalfOf`.
+  The order of JSON properties doesn't matter. The same workflow by id and by name are two different requests.
+- **Asking the engine twice for one run is safe.** The supervisor and the cluster entity answer with the run they have. They used to
+  refuse, which would have ended the run as `Failed`.
+- **`Delegate` is needed in addition** to the right to start runs. Admins need it too: it says that the system signs people in itself.
+- **Empty values and control characters are refused** (400), since Postgres can't store a null character.
+- `callback_endpoint` comes with G6.
 
 ```text
 executions

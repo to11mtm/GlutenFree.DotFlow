@@ -187,6 +187,59 @@ public abstract class ExecutionRecordContract
         (await Find(old.AddDays(2), 100)).Should().Equal(new[] { runs[1] }, "the time is exclusive");
     }
 
+    [Fact]
+    public async Task Of_many_requests_with_one_key_one_is_accepted()
+    {
+        var key = new RequestKey("ann", $"order {Guid.NewGuid()}", "salt", "hash");
+        var workflow = await this.WorkflowAsync();
+        ExecutionRecord Run(RequestKey? k) => new(Guid.NewGuid(), workflow, ExecutionState.Pending, Accepted, Request: new RunRequest("ref", "bob", k));
+        var runs = Enumerable.Range(0, 10).Select(_ => Run(key)).ToArray();
+        if (!this.History.SupportsRequestKeys)
+        {
+            var accept = () => this.History.AcceptExecutionAsync(runs[0]);
+            await accept.Should().ThrowAsync<NotSupportedException>("ignoring the key would be a broken promise");
+            return;
+        }
+
+        var results = await Task.WhenAll(runs.Select(r => Task.Run(() => this.History.AcceptExecutionAsync(r))));
+
+        results.Count(r => r).Should().Be(1);
+        var known = (await this.History.FindByRequestKeyAsync("ann", key.Key))!;
+        known.ExecutionId.Should().Be(runs[Array.IndexOf(results, true)].ExecutionId);
+        known.Request.Should().Be(new RunRequest("ref", "bob", key));
+
+        (await this.History.FindByRequestKeyAsync("eve", key.Key)).Should().BeNull();
+        (await this.History.AcceptExecutionAsync(Run(key with { Caller = "eve" }))).Should().BeTrue("another caller's key is another key");
+        (await this.History.AcceptExecutionAsync(Run(null))).Should().BeTrue();
+        (await this.History.AcceptExecutionAsync(Run(null))).Should().BeTrue("runs without a key don't collide");
+    }
+
+    [Fact]
+    public async Task What_the_caller_told_stays_with_the_run_and_can_be_searched()
+    {
+        var reference = $"ticket {Guid.NewGuid()}";
+        var runs = new List<ExecutionRecord>();
+        for (var i = 0; i < 3; i++)
+        {
+            var run = (await this.RunAsync(Accepted.AddSeconds(i))) with { Request = new RunRequest(i == 0 ? "another" : reference, "bob") };
+            await this.History.AcceptExecutionAsync(run);
+            runs.Add(run);
+        }
+
+        // The executor doesn't know what the caller told.
+        await this.History.BeginExecutionAsync(Begin(runs[1]) with { Request = null, StartedAt = Accepted.AddSeconds(1) });
+        await this.History.EndExecutionAsync(runs[1].ExecutionId, ExecutionState.Completed, Accepted.AddSeconds(9));
+        (await this.History.GetExecutionAsync(runs[1].ExecutionId))!.Request.Should().Be(new RunRequest(reference, "bob"));
+
+        async Task<Guid[]> Find(Guid? workflow, params ExecutionState[] states)
+            => (await this.History.FindExecutionsAsync(workflow, new ExecutionFilter(states, CorrelationId: reference), new Pagination(1, 10)))
+                .Items.Select(r => r.ExecutionId).ToArray();
+
+        (await Find(null)).Should().Equal(runs[2].ExecutionId, runs[1].ExecutionId);
+        (await Find(runs[1].WorkflowId)).Should().Equal(runs[1].ExecutionId);
+        (await Find(null, ExecutionState.Pending)).Should().Equal(runs[2].ExecutionId);
+    }
+
     private static ExecutionRecord Begin(ExecutionRecord run) => run with
     {
         State = ExecutionState.Running,

@@ -457,6 +457,14 @@ public sealed class GuardedHistory : IExecutionHistoryRepository
         return this.inner.CreateExecutionAsync(record, ct);
     }
 
+    public bool SupportsRequestKeys => this.inner.SupportsRequestKeys;
+
+    public Task<ExecutionRecord?> FindByRequestKeyAsync(string caller, string key, CancellationToken ct = default)
+    {
+        this.Guard();
+        return this.inner.FindByRequestKeyAsync(caller, key, ct);
+    }
+
     public Task<bool> AcceptExecutionAsync(ExecutionRecord record, CancellationToken ct = default)
     {
         this.Guard();
@@ -506,8 +514,8 @@ public sealed class GuardedHistory : IExecutionHistoryRepository
         return this.inner.GetExecutionAsync(executionId, ct);
     }
 
-    public Task<PagedResult<ExecutionRecord>> GetExecutionsForWorkflowAsync(Guid workflowId, ExecutionFilter filter, Pagination pagination, CancellationToken ct = default)
-        => this.inner.GetExecutionsForWorkflowAsync(workflowId, filter, pagination, ct);
+    public Task<PagedResult<ExecutionRecord>> FindExecutionsAsync(Guid? workflowId, ExecutionFilter filter, Pagination pagination, CancellationToken ct = default)
+        => this.inner.FindExecutionsAsync(workflowId, filter, pagination, ct);
 
     public Task RecordNodeExecutionAsync(NodeExecutionRecord nodeRecord, CancellationToken ct = default)
     {

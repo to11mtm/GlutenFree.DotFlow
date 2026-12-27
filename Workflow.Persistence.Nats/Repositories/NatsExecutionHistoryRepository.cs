@@ -57,8 +57,16 @@ public sealed class NatsExecutionHistoryRepository : IExecutionHistoryRepository
     }
 
     /// <inheritdoc/>
+    public bool SupportsRequestKeys => false; // nothing here keeps a second value unique
+
+    /// <inheritdoc/>
     public Task<bool> AcceptExecutionAsync(ExecutionRecord record, CancellationToken ct = default)
-        => TryCreateAsync(record with { State = ExecutionState.Pending, Inputs = null, BeginToken = null }, ct);
+        => record.Request?.Key is null
+            ? TryCreateAsync(record with { State = ExecutionState.Pending, Inputs = null, BeginToken = null }, ct)
+            : throw NoRequestKeys();
+
+    /// <inheritdoc/>
+    public Task<ExecutionRecord?> FindByRequestKeyAsync(string caller, string key, CancellationToken ct = default) => throw NoRequestKeys();
 
     /// <inheritdoc/>
     public async Task<bool> BeginExecutionAsync(ExecutionRecord record, CancellationToken ct = default)
@@ -88,7 +96,7 @@ public sealed class NatsExecutionHistoryRepository : IExecutionHistoryRepository
                 return false;
             }
 
-            if (await TryReplaceAsync(begun with { TriggeredBy = begun.TriggeredBy ?? existing.TriggeredBy }, revision, ct).ConfigureAwait(false))
+            if (await TryReplaceAsync(begun with { TriggeredBy = begun.TriggeredBy ?? existing.TriggeredBy, Request = existing.Request }, revision, ct).ConfigureAwait(false))
             {
                 return true;
             }
@@ -152,8 +160,8 @@ public sealed class NatsExecutionHistoryRepository : IExecutionHistoryRepository
         => await GetExecutionDocAsync(executionId.ToString(), ct).ConfigureAwait(false);
 
     /// <inheritdoc/>
-    public async Task<PagedResult<ExecutionRecord>> GetExecutionsForWorkflowAsync(
-        Guid workflowId,
+    public async Task<PagedResult<ExecutionRecord>> FindExecutionsAsync(
+        Guid? workflowId,
         ExecutionFilter filter,
         Pagination pagination,
         CancellationToken ct = default)
@@ -164,7 +172,8 @@ public sealed class NatsExecutionHistoryRepository : IExecutionHistoryRepository
         await foreach (var key in _execStore.GetKeysAsync(cancellationToken: ct).ConfigureAwait(false))
         {
             var rec = await GetExecutionDocAsync(key, ct).ConfigureAwait(false);
-            if (rec is not null && rec.WorkflowId == workflowId)
+            if (rec is not null && (workflowId is null || rec.WorkflowId == workflowId)
+                && (filter.CorrelationId is null || rec.Request?.CorrelationId == filter.CorrelationId))
             {
                 all.Add(rec);
             }
@@ -290,4 +299,6 @@ public sealed class NatsExecutionHistoryRepository : IExecutionHistoryRepository
             .ConfigureAwait(false);
         return result.Success || (result.Error is NatsKVWrongLastRevisionException ? false : throw result.Error);
     }
+
+    private static NotSupportedException NoRequestKeys() => new("Idempotency keys need SQLite or Postgres for the run history.");
 }

@@ -124,7 +124,7 @@ For a rolling update, stop one node at a time and wait until it is back and read
 - **Long runs:** set the drain timeout above your longest normal run, or turn on resume for those workflows.
 - **Starts during a stop:** a new run that belongs to the stopping node is tried again for 15 seconds. If the node still isn't
   gone, the caller gets `503`, the run hasn't started, and it is later marked Failed as "never started". Callers should repeat a
-  start that gets `503`.
+  start that gets `503`, with an [`Idempotency-Key`](rest-api.md#repeating-a-start-safely) so that it stays one run.
 - Requests that wait for a run (`/execute/sync`) keep the process alive until they are answered or the time is up.
 
 ---

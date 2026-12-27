@@ -72,8 +72,15 @@ public sealed class ActorWorkflowExecutionService : IWorkflowExecutionService
         IReadOnlyDictionary<string, object?> inputs,
         ExecutionStartOptions options,
         int? revision = null,
+        StartReference? reference = null,
         CancellationToken ct = default)
     {
+        // First: an earlier request got an answer, whatever became of the workflow since.
+        if (reference is not null && await this.FindRepeatedAsync(inputs, options, revision, reference, ct).ConfigureAwait(false) is { } repeated)
+        {
+            return repeated;
+        }
+
         var definition = await this.workflows.GetByIdAsync(definitionId, ct).ConfigureAwait(false);
         if (definition is null)
         {
@@ -96,7 +103,54 @@ public sealed class ActorWorkflowExecutionService : IWorkflowExecutionService
             definition = requested;
         }
 
-        return await this.starter.StartAsync(definition, inputs, options, revision, ct).ConfigureAwait(false);
+        return await this.starter
+                .StartAsync(definition, inputs, options, revision, reference?.ToRecord(inputs, options, revision), ct)
+                .ConfigureAwait(false)
+            ?? await this.FindRepeatedAsync(inputs, options, revision, reference!, ct).ConfigureAwait(false) // an equal request was faster
+            ?? throw new InvalidOperationException("The run of this idempotency key is gone.");
+    }
+
+    /// <inheritdoc/>
+    public async Task<StartResult?> FindRepeatedAsync(
+        IReadOnlyDictionary<string, object?> inputs,
+        ExecutionStartOptions options,
+        int? revision,
+        StartReference reference,
+        CancellationToken ct = default)
+    {
+        if (reference.IdempotencyKey is not { } key)
+        {
+            return null;
+        }
+
+        if (!this.history.SupportsRequestKeys)
+        {
+            // Ignoring the key would break the promise that comes with it.
+            return new StartResult(false, Guid.Empty, new[] { "This server's store can't keep idempotency keys, so it takes no request with one. It needs SQLite or Postgres for the run history." });
+        }
+
+        var run = await this.history.FindByRequestKeyAsync(StartReference.CallerOf(options), key, ct).ConfigureAwait(false);
+        if (run is null)
+        {
+            return null;
+        }
+
+        if (!reference.IsSameAs(run.Request!.Key!, inputs, options, revision))
+        {
+            return new StartResult(false, Guid.Empty, new[] { "This idempotency key was already used for a different request." }) { KeyReused = true };
+        }
+
+        var known = new StartResult(true, run.ExecutionId, Array.Empty<string>()) { Replayed = true };
+        if (run.State != ExecutionState.Pending
+            || await this.workflows.GetByIdAsync(run.WorkflowId, ct).ConfigureAwait(false) is not { } definition)
+        {
+            return known;
+        }
+
+        // Accepted, but maybe nobody started it: the server that accepted it may be gone. Ask for it again, as the
+        // revision it was accepted with.
+        var accepted = this.workflows.SupportsRevisions ? run.WorkflowRevision ?? revision : revision;
+        return await this.starter.PlaceAsync(run.ExecutionId, definition, inputs, options, accepted, ct).ConfigureAwait(false) with { Replayed = true };
     }
 
     /// <inheritdoc/>
@@ -224,9 +278,10 @@ public sealed class ActorWorkflowExecutionService : IWorkflowExecutionService
         ExecutionStartOptions options,
         TimeSpan timeout,
         int? revision = null,
+        StartReference? reference = null,
         CancellationToken ct = default)
     {
-        var start = await this.StartAsync(definitionId, inputs, options, revision, ct).ConfigureAwait(false);
+        var start = await this.StartAsync(definitionId, inputs, options, revision, reference, ct).ConfigureAwait(false);
         if (!start.Success)
         {
             return (start, null, false);

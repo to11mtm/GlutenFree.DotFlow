@@ -16,6 +16,9 @@ using Workflow.Persistence.Models;
 /// </remarks>
 public interface IExecutionHistoryRepository
 {
+    /// <summary>Gets a value indicating whether the store can keep a caller's request key unique. If not, a run with one can't be accepted.</summary>
+    bool SupportsRequestKeys { get; }
+
     /// <summary>
     /// Inserts a record as it is and returns its ID. For a run that is started, use <see cref="AcceptExecutionAsync"/>
     /// and <see cref="BeginExecutionAsync"/>.
@@ -25,8 +28,16 @@ public interface IExecutionHistoryRepository
     /// <summary>Records a run that is about to be started, as <see cref="ExecutionState.Pending"/>. Its inputs are ignored.</summary>
     /// <param name="record">The run.</param>
     /// <param name="ct">Cancellation token.</param>
-    /// <returns><c>false</c> when there already is a run with this id; nothing is changed then.</returns>
+    /// <returns><c>false</c> when there already is a run with this id or request key; nothing is changed then.</returns>
     Task<bool> AcceptExecutionAsync(ExecutionRecord record, CancellationToken ct = default);
+
+    /// <summary>Finds the run that a caller started with a request key.</summary>
+    /// <param name="caller">The caller.</param>
+    /// <param name="key">The key.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns>The run, or <c>null</c>.</returns>
+    /// <exception cref="NotSupportedException"><see cref="SupportsRequestKeys"/> is false.</exception>
+    Task<ExecutionRecord?> FindByRequestKeyAsync(string caller, string key, CancellationToken ct = default);
 
     /// <summary>
     /// Turns a pending run into a running one, with the start time, inputs, revision and begin token of
@@ -77,6 +88,18 @@ public interface IExecutionHistoryRepository
     /// <summary>Gets a filtered, paginated list of executions for a given workflow~ 📄.</summary>
     Task<PagedResult<ExecutionRecord>> GetExecutionsForWorkflowAsync(
         Guid workflowId,
+        ExecutionFilter filter,
+        Pagination pagination,
+        CancellationToken ct = default) => FindExecutionsAsync(workflowId, filter, pagination, ct);
+
+    /// <summary>Gets a filtered, paginated list of the runs of one workflow or of all, newest first.</summary>
+    /// <param name="workflowId">The workflow; <c>null</c> for all.</param>
+    /// <param name="filter">The filter.</param>
+    /// <param name="pagination">The page.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns>The page.</returns>
+    Task<PagedResult<ExecutionRecord>> FindExecutionsAsync(
+        Guid? workflowId,
         ExecutionFilter filter,
         Pagination pagination,
         CancellationToken ct = default);

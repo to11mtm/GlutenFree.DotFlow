@@ -11,6 +11,7 @@ using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
 using Workflow.Api.Execution;
 using Workflow.Core.Models;
+using Workflow.Engine.Messages;
 using Workflow.Persistence.Abstractions;
 
 /// <summary>
@@ -105,7 +106,8 @@ public sealed class ActorWorkflowLauncher : IWorkflowLauncher
         }
 
         // 2️⃣ Record it and start it, the same way as the execution API~
-        var result = await _starter.StartAsync(definition, inputs, options: null, revision: null, ct).ConfigureAwait(false);
+        var options = new ExecutionStartOptions($"webhook:{registration.WebhookId}");
+        var result = (await _starter.StartAsync(definition, inputs, options, revision: null, request: null, ct).ConfigureAwait(false))!;
         if (!result.Success)
         {
             throw new WorkflowLaunchException(

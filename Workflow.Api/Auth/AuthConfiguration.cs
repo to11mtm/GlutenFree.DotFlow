@@ -36,6 +36,15 @@ public static class AuthConstants
     /// <summary>Policy: read the script approval queue — authors, viewers and approvers (§9.2)~ 👀.</summary>
     public const string ScriptApprovalReadPolicy = "ScriptApprovalRead";
 
+    /// <summary>Policy: name the person a run is started for (<c>onBehalfOf</c>). Admins need the role too.</summary>
+    public const string DelegatePolicy = "Delegate";
+
+    /// <summary>
+    /// The role of a system that starts runs for people it has signed in itself. It grants nothing else, and the person
+    /// named gets no rights from it.
+    /// </summary>
+    public const string DelegateRole = "Delegate";
+
     /// <summary>The admin role~ 🛡️.</summary>
     public const string AdminRole = "Admin";
 

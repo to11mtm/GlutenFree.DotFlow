@@ -308,6 +308,14 @@ public class WorkflowSupervisor : ReceiveActor
                 return;
             }
 
+            // Asked for twice (a repeated request): it is one run. Checked here, because two requests can both
+            // have waited for the definition.
+            if (this.activeWorkflows.ContainsKey(executionId))
+            {
+                resolution.Requester.Tell(new WorkflowInstanceCreated(executionId, resolution.Message.WorkflowId, AlreadyStarted: true));
+                return;
+            }
+
             // Create child WorkflowExecutor actor
             var executorName = $"executor-{executionId:N}";
             var inputsDict = new Dictionary<string, object?>(

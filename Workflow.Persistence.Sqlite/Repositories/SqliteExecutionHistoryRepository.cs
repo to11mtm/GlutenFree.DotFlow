@@ -37,6 +37,9 @@ public sealed class SqliteExecutionHistoryRepository : IExecutionHistoryReposito
     }
 
     /// <inheritdoc/>
+    public bool SupportsRequestKeys => true;
+
+    /// <inheritdoc/>
     public async Task<Guid> CreateExecutionAsync(ExecutionRecord record, CancellationToken ct = default)
     {
         var id = record.ExecutionId == Guid.Empty ? Guid.NewGuid() : record.ExecutionId;
@@ -48,6 +51,16 @@ public sealed class SqliteExecutionHistoryRepository : IExecutionHistoryReposito
     /// <inheritdoc/>
     public Task<bool> AcceptExecutionAsync(ExecutionRecord record, CancellationToken ct = default)
         => TryInsertAsync(record with { State = ExecutionState.Pending, Inputs = null, BeginToken = null }, ct);
+
+    /// <inheritdoc/>
+    public async Task<ExecutionRecord?> FindByRequestKeyAsync(string caller, string key, CancellationToken ct = default)
+    {
+        await using var db = _factory.Create();
+        var entity = await db.Executions
+            .FirstOrDefaultAsync(e => e.RequestCaller == caller && e.RequestKey == key, token: ct)
+            .ConfigureAwait(false);
+        return entity is null ? null : MapToRecord(entity);
+    }
 
     /// <inheritdoc/>
     public async Task<bool> BeginExecutionAsync(ExecutionRecord record, CancellationToken ct = default)
@@ -144,14 +157,24 @@ public sealed class SqliteExecutionHistoryRepository : IExecutionHistoryReposito
     }
 
     /// <inheritdoc/>
-    public async Task<PagedResult<ExecutionRecord>> GetExecutionsForWorkflowAsync(
-        Guid workflowId,
+    public async Task<PagedResult<ExecutionRecord>> FindExecutionsAsync(
+        Guid? workflowId,
         ExecutionFilter filter,
         Pagination pagination,
         CancellationToken ct = default)
     {
         await using var db = _factory.Create();
-        var query = db.Executions.Where(e => e.WorkflowId == workflowId.ToString());
+        var query = db.Executions.AsQueryable();
+        if (workflowId is { } id)
+        {
+            var workflow = id.ToString();
+            query = query.Where(e => e.WorkflowId == workflow);
+        }
+
+        if (filter.CorrelationId is { } correlationId)
+        {
+            query = query.Where(e => e.CorrelationId == correlationId);
+        }
 
         if (filter.States is { Length: > 0 })
         {
@@ -254,6 +277,12 @@ public sealed class SqliteExecutionHistoryRepository : IExecutionHistoryReposito
         TriggeredBy = record.TriggeredBy,
         WorkflowRevision = record.WorkflowRevision,
         BeginToken = record.BeginToken?.ToString(),
+        RequestCaller = record.Request?.Key?.Caller,
+        RequestKey = record.Request?.Key?.Key,
+        RequestSalt = record.Request?.Key?.Salt,
+        RequestHash = record.Request?.Key?.Hash,
+        CorrelationId = record.Request?.CorrelationId,
+        OnBehalfOf = record.Request?.OnBehalfOf,
     };
 
     private static System.Linq.Expressions.Expression<Func<ExecutionEntity, bool>> Unfinished(ExecutionState? onlyFrom)
@@ -269,7 +298,17 @@ public sealed class SqliteExecutionHistoryRepository : IExecutionHistoryReposito
             && e.State != nameof(ExecutionState.Cancelled);
     }
 
-    // Inserts the run unless there already is one with this id. Any other failure is thrown.
+    private static RunRequest? ToRequest(ExecutionEntity entity)
+    {
+        var key = entity.RequestKey is null
+            ? null
+            : new RequestKey(entity.RequestCaller!, entity.RequestKey, entity.RequestSalt!, entity.RequestHash!);
+        return key is null && entity.CorrelationId is null && entity.OnBehalfOf is null
+            ? null
+            : new RunRequest(entity.CorrelationId, entity.OnBehalfOf, key);
+    }
+
+    // Inserts the run unless there already is one with this id or request key. Any other failure is thrown.
     private async Task<bool> TryInsertAsync(ExecutionRecord record, CancellationToken ct)
     {
         try
@@ -282,6 +321,11 @@ public sealed class SqliteExecutionHistoryRepository : IExecutionHistoryReposito
             // Most likely the id is taken, which is an answer and not a failure. Ask, rather than read driver error codes.
             if (await GetExecutionAsync(record.ExecutionId, ct).ConfigureAwait(false) is not { } existing)
             {
+                if (record.Request?.Key is { } key && await FindByRequestKeyAsync(key.Caller, key.Key, ct).ConfigureAwait(false) is not null)
+                {
+                    return false;
+                }
+
                 throw;
             }
 
@@ -309,7 +353,8 @@ public sealed class SqliteExecutionHistoryRepository : IExecutionHistoryReposito
             Error: entity.Error,
             TriggeredBy: entity.TriggeredBy,
             WorkflowRevision: entity.WorkflowRevision,
-            BeginToken: entity.BeginToken is null ? null : Guid.Parse(entity.BeginToken));
+            BeginToken: entity.BeginToken is null ? null : Guid.Parse(entity.BeginToken),
+            Request: ToRequest(entity));
     }
 
     private static NodeExecutionRecord MapToNodeRecord(ExecutionNodeEntity entity)
