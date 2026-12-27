@@ -29,6 +29,7 @@ decided and in progress; 15 is a proposal that waits for them.
 | [13 — Run groundwork](13-run-groundwork.md) | definition revisions, audit log, run record first, outputs, idempotent start, completion notices | Built |
 | [14 — Durable wait](14-durable-wait.md) | a node that waits for an answer or a deadline without using memory, through restarts and upgrades | Built (W1 to W6) |
 | [15 — Answer triggers](15-answer-triggers.md) | continuing a waiting run from a custom UI, a webhook, NATS, MQTT or AWS: names and keys, one answer service, listeners | Proposal |
+| [16 — SQL Server](16-sql-server.md) | a persistence provider for SQL Server: how locks, upserts, tags and text columns work there | Draft; decisions open |
 
 ## Coverage
 
