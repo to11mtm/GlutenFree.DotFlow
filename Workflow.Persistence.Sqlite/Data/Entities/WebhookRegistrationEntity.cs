@@ -10,16 +10,23 @@ using LinqToDB.Mapping;
 ///  Phase 2.3.9 — Linq2Db entity mapping for the <c>webhook_registrations</c> table~ ✨
 /// </summary>
 /// <remarks>
-/// CopilotNote: <c>webhook_id</c> uses COLLATE NOCASE at the SQLite DDL level (via Migration_005)
-/// so case-insensitive lookups require no extra application logic on individual queries~
+/// <c>webhook_id</c> is <c>COLLATE NOCASE</c> since Migration_016, so comparing it ignores case.
 /// </remarks>
 [Table("webhook_registrations")]
 public sealed class WebhookRegistrationEntity
 {
     /// <summary>Gets or sets the stable URL slug (e.g. <c>"order-placed"</c>)~ .</summary>
-    [PrimaryKey]
+    [PrimaryKey(1)]
     [Column("webhook_id")]
     public string WebhookId { get; set; } = string.Empty;
+
+    /// <summary>
+    /// Gets or sets 0, or 1 and up for a row from before ids ignored case whose id differs from another only
+    /// in case. Every id has a row with 0, so a new row, which has 0, can't become a twin.
+    /// </summary>
+    [PrimaryKey(2)]
+    [Column("case_twin")]
+    public int CaseTwin { get; set; }
 
     /// <summary>Gets or sets the workflow definition GUID string~ .</summary>
     [Column("workflow_def_id")]
