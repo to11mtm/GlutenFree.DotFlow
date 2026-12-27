@@ -25,6 +25,9 @@ public class WorkflowDataConnection : DataConnection
     /// <summary>Gets the <c>workflows</c> table~ 📋.</summary>
     public ITable<WorkflowEntity> Workflows => this.GetTable<WorkflowEntity>();
 
+    /// <summary>Gets the <c>workflow_revisions</c> table.</summary>
+    public ITable<WorkflowRevisionEntity> WorkflowRevisions => this.GetTable<WorkflowRevisionEntity>();
+
     /// <summary>Gets the <c>executions</c> table~ 📊.</summary>
     public ITable<ExecutionEntity> Executions => this.GetTable<ExecutionEntity>();
 

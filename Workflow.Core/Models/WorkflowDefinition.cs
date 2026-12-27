@@ -32,6 +32,11 @@ namespace Workflow.Core.Models;
 /// If the cluster node running it dies, continue on another node instead of failing. The step in flight
 /// may run twice, so only set it when the nodes are safe to repeat.
 /// </param>
+/// <param name="Revision">
+/// The saved revision this is (1, 2, 3…), assigned by the store and never by a client. On an update it names the
+/// revision the change is based on, and the save is refused if that is no longer the current one. Null: unknown,
+/// or the store keeps no revisions.
+/// </param>
 public record WorkflowDefinition(
     Guid Id,
     string Name,
@@ -45,7 +50,8 @@ public record WorkflowDefinition(
     DateTimeOffset? CreatedAt = null,
     DateTimeOffset? UpdatedAt = null,
     Arr<string>? Tags = null,
-    bool ResumeOnFailover = false)
+    bool ResumeOnFailover = false,
+    int? Revision = null)
 {
     /// <summary>
     /// Returns a string representation of this workflow definition. 📝.

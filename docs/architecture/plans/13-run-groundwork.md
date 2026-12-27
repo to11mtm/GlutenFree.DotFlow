@@ -1,6 +1,6 @@
 # Plan 13: groundwork, runs that can be explained and linked
 
-**Status:** design, 2026-12-19; Q1, Q2, Q3 and Q5 accepted by the owner the same day. G0 is done; G1 to G6 are not built. This is step 1 of [plan 11](11-business-process-options.md#order) (P1 to P6).
+**Status:** design, 2026-12-19; Q1, Q2, Q3 and Q5 accepted by the owner the same day. G0 and G1 are done; G2 to G6 are not built. This is step 1 of [plan 11](11-business-process-options.md#order) (P1 to P6).
 Written against `feature/phase-4.4-shared-stores` @ `6cd720d`, by reading the code, not by running it.
 
 ## Result
@@ -55,6 +55,19 @@ Migrations then continue at Postgres 009 and SQLite 010. Clustering hasn't been 
 supported.
 
 ## G1: definition revisions
+
+**Built 2026-12-19** (Postgres migration 009, SQLite 010). Where it differs from the design below, or adds to it:
+
+- **The requested revision is a field of `CreateWorkflowInstance`**, not of `ExecutionStartOptions`: those are stored in
+  every checkpoint, so a new field there changes the checkpoint format. A missing revision is a 404.
+- **`UpdateAsync` returns what it saved.** Reading the workflow again could return someone else's later save, and the
+  client would then overwrite that one without a conflict.
+- **`saved_by` is a parameter of create and update.** G2 replaces it with the `ChangeContext`.
+- **The execution page names the revision** and links to the designer's history view, which shows the definition that
+  ran. That view used to paint old runs on the current definition. A run of a *deleted* workflow can't be opened there;
+  the API still returns its revisions.
+- **Restoring** an old revision has no button yet. Through the API, the saved copy needs the current revision number.
+- A run that recovery had to create a record for (its node died before writing one) has no revision. G3 removes that case.
 
 **Today:** `UpdateAsync` overwrites the only copy. `WorkflowDefinition.Version` is text that stays `1.0.0` unless someone edits
 the JSON: the designer never changes it. The API refuses only an *older* version, so two people who save the same version

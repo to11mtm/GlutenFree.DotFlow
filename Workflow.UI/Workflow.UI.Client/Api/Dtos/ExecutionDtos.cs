@@ -65,6 +65,7 @@ public sealed record ExecutionDto(
 /// <param name="Outputs">The execution outputs (if complete).</param>
 /// <param name="Error">The error (if failed).</param>
 /// <param name="TriggeredBy">Caller id / trigger source.</param>
+/// <param name="WorkflowRevision">The workflow revision that ran (null: unknown).</param>
 public sealed record ExecutionDetailDto(
     Guid ExecutionId,
     Guid WorkflowId,
@@ -75,7 +76,8 @@ public sealed record ExecutionDetailDto(
     Dictionary<string, JsonElement>? Inputs,
     Dictionary<string, JsonElement>? Outputs,
     string? Error,
-    string? TriggeredBy);
+    string? TriggeredBy,
+    int? WorkflowRevision = null);
 
 /// <summary>🌸 Phase 3.5.0 — Persisted node-execution record (mirrors <c>NodeExecutionRecordDto</c>)~ ✨.</summary>
 /// <param name="NodeId">The node id.</param>

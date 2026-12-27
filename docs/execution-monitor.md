@@ -53,7 +53,7 @@ Sort the RECENT list by **Started** or **Duration** (click again to flip directi
 
 ## Execution detail
 
-`/monitor/{executionId}` shows a run's header (workflow, state, duration, cancel-if-running) and a
+`/monitor/{executionId}` shows a run's header (workflow, revision, state, duration, cancel-if-running) and a
 **node inspector**: the list of nodes with per-node state + timing, and — for the selected node —
 its **inputs**, **outputs**, **error**, and loop iteration (from the persisted node records). A node
 has **a row per run**: one per loop iteration or branch, and one per retry attempt — a failed
@@ -80,7 +80,8 @@ later phase.
 ## From the designer
 
 The designer's inline **🕘 Executions** list has a **📡** button per row that deep-links to
-`/monitor/{id}`; the monitor's detail view offers **"open workflow in designer →"**.
+`/monitor/{id}`; the monitor's detail view offers **"open workflow in designer →"** and
+**"view workflow as it ran →"**, which shows the revision the run used.
 
 ## API surface
 

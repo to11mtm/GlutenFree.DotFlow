@@ -77,6 +77,51 @@ public sealed class PersistenceIntegrationTests : TestKit, IAsyncLifetime
     }
 
     [Fact]
+    public async Task Engine_RecordsTheRevisionItLoaded_NotTheOneInTheMessage()
+    {
+        var supervisor = Sys.ActorOf(WorkflowSupervisor.Props(BuildServiceProvider()));
+        var id = await _provider.Workflows.CreateAsync(CreateSingleNodeWorkflow(moduleId: "test.pass"));
+        var first = (await _provider.Workflows.GetByIdAsync(id))!;
+        await _provider.Workflows.UpdateAsync(id, first);
+
+        supervisor.Tell(new CreateWorkflowInstance(id, first, HashMap<string, object?>.Empty));
+        var created = ExpectMsg<WorkflowInstanceCreated>(TimeSpan.FromSeconds(5));
+        await WaitForTerminalState(supervisor, created.ExecutionId, TimeSpan.FromSeconds(10));
+
+        (await _provider.ExecutionHistory.GetExecutionAsync(created.ExecutionId))!.WorkflowRevision.Should().Be(2);
+    }
+
+    [Fact]
+    public async Task Engine_RunsTheRequestedRevision()
+    {
+        var supervisor = Sys.ActorOf(WorkflowSupervisor.Props(BuildServiceProvider()));
+        var id = await _provider.Workflows.CreateAsync(CreateSingleNodeWorkflow(moduleId: "test.pass"));
+        var current = await _provider.Workflows.UpdateAsync(id, CreateLinearWorkflow(moduleId: "test.pass"), null);
+
+        supervisor.Tell(new CreateWorkflowInstance(id, current, HashMap<string, object?>.Empty, Revision: 1));
+        var created = ExpectMsg<WorkflowInstanceCreated>(TimeSpan.FromSeconds(5));
+        await WaitForTerminalState(supervisor, created.ExecutionId, TimeSpan.FromSeconds(10));
+
+        (await _provider.ExecutionHistory.GetExecutionAsync(created.ExecutionId))!.WorkflowRevision.Should().Be(1);
+        var nodes = await Eventually(() => _provider.ExecutionHistory.GetNodeExecutionsAsync(created.ExecutionId), r => r.Count > 0);
+        nodes.Should().ContainSingle("revision 1 has one node, the current one has more");
+    }
+
+    [Fact]
+    public async Task Engine_RequestedRevisionMissing_StartsNothing()
+    {
+        var supervisor = Sys.ActorOf(WorkflowSupervisor.Props(BuildServiceProvider()));
+        var id = await _provider.Workflows.CreateAsync(CreateSingleNodeWorkflow(moduleId: "test.pass"));
+        var current = (await _provider.Workflows.GetByIdAsync(id))!;
+
+        supervisor.Tell(new CreateWorkflowInstance(id, current, HashMap<string, object?>.Empty, Revision: 7));
+
+        ExpectMsg<Status.Failure>(TimeSpan.FromSeconds(5)).Cause.Message.Should().Contain("no revision 7");
+        var runs = await _provider.ExecutionHistory.GetExecutionsForWorkflowAsync(id, new ExecutionFilter(), new Pagination(1, 10));
+        runs.TotalCount.Should().Be(0);
+    }
+
+    [Fact]
     public async Task Engine_WithSqliteProvider_ShouldRecordNodeCompletions()
     {
         var services = BuildServiceProvider();

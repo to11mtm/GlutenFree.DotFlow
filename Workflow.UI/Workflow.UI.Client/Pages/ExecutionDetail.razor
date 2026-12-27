@@ -26,11 +26,16 @@
         {
             <span class="df-execdetail__id">@d.ExecutionId.ToString()[..8]…</span>
             <span class="df-execdetail__wf" data-testid="detail-workflow">@d.WorkflowId.ToString()[..8]…</span>
+            <span class="df-execdetail__wf" data-testid="detail-revision">@(d.WorkflowRevision is { } r ? $"revision {r}" : "revision not recorded")</span>
             <span class="df-execdetail__state df-execdetail__state--@d.State.ToLowerInvariant()" data-testid="detail-state">@d.State</span>
             <span class="df-execdetail__dur">@DurationText(d)</span>
             @if (IsRunning)
             {
                 <button class="df-btn df-btn--danger df-btn--small" data-testid="detail-cancel" @onclick="Cancel">⏹ Cancel</button>
+            }
+            @if (d.WorkflowRevision is not null)
+            {
+                <button class="df-btn df-btn--link" data-testid="view-as-run" @onclick="ViewAsRun">view workflow as it ran →</button>
             }
             <button class="df-btn df-btn--link" data-testid="open-in-designer" @onclick="OpenInDesigner">open workflow in designer →</button>
         }
@@ -282,6 +287,15 @@
         if (this.detail is not null)
         {
             this.Nav.NavigateTo($"/designer/{this.detail.WorkflowId}");
+        }
+    }
+
+    // The designer's history mode shows the revision that ran, not the current one.
+    private void ViewAsRun()
+    {
+        if (this.detail is not null)
+        {
+            this.Nav.NavigateTo($"/designer/{this.detail.WorkflowId}?execution={this.detail.ExecutionId}");
         }
     }
 

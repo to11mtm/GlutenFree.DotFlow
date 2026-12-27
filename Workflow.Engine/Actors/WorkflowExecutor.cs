@@ -3148,7 +3148,8 @@ public partial class WorkflowExecutor : ReceiveActor
                         State: ExecutionState.Running,
                         StartedAt: startedAt,
                         Inputs: inputsCopy,
-                        TriggeredBy: _triggeredBy)).ConfigureAwait(false);
+                        TriggeredBy: _triggeredBy,
+                        WorkflowRevision: _definition.Revision)).ConfigureAwait(false);
 
                     return new PersistenceExecutionCreated(true);
                 }

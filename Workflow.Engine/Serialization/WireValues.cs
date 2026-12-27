@@ -40,13 +40,15 @@ public sealed record WireValue(
 /// <param name="InputKeys">The input names.</param>
 /// <param name="InputValues">The input values, parallel to <paramref name="InputKeys"/>.</param>
 /// <param name="StartOptions">The start options, if any.</param>
+/// <param name="Revision">The requested workflow revision, if any.</param>
 [MessagePackObject(keyAsPropertyName: true)]
 public sealed record CreateWorkflowInstanceWire(
     Guid WorkflowId,
     byte[] Definition,
     string[] InputKeys,
     WireValue[] InputValues,
-    ExecutionStartOptions? StartOptions);
+    ExecutionStartOptions? StartOptions,
+    int? Revision = null);
 
 /// <summary>Thrown at the sender when a message holds something that can't be sent to another node.</summary>
 public sealed class WireSerializationException : InvalidOperationException
@@ -167,7 +169,8 @@ public static class WireValues
             EncodeDefinitionPart(message.Definition),
             keys.ToArray(),
             values.ToArray(),
-            message.StartOptions);
+            message.StartOptions,
+            message.Revision);
     }
 
     /// <summary>Converts the wire form back to a create message.</summary>
@@ -191,7 +194,8 @@ public static class WireValues
             JsonSerializer.Deserialize<WorkflowDefinition>(wire.Definition, DefinitionJson)
                 ?? throw new InvalidDataException("Malformed create message: no definition."),
             inputs,
-            wire.StartOptions);
+            wire.StartOptions,
+            wire.Revision);
     }
 
     /// <summary>Serializes a definition model type (definition, node, connection or variable) as JSON.</summary>

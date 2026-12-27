@@ -62,6 +62,7 @@ public class WorkflowSupervisor : ReceiveActor
         // Handle workflow instance creation
         Receive<CreateWorkflowInstance>(msg => HandleCreateWorkflowInstance(msg));
         Receive<CreateWorkflowInstanceResolved>(msg => HandleCreateWorkflowInstanceResolved(msg));
+        Receive<RevisionUnavailable>(msg => msg.Requester.Tell(new Status.Failure(msg.Error)));
 
         // Handle workflow status queries
         Receive<GetWorkflowStatus>(msg => HandleGetWorkflowStatus(msg));
@@ -201,6 +202,12 @@ public class WorkflowSupervisor : ReceiveActor
     {
         var requester = Sender;
 
+        if (message.Revision is { } revision)
+        {
+            this.ResolveRevision(requester, message, revision);
+            return;
+        }
+
         if (this._workflowRepository == null)
         {
             this.HandleCreateWorkflowInstanceResolved(
@@ -224,6 +231,32 @@ public class WorkflowSupervisor : ReceiveActor
                 catch (Exception ex)
                 {
                     return new CreateWorkflowInstanceResolved(requester, message, message.Definition, ex.Message);
+                }
+            }).PipeTo(Self);
+    }
+
+    // The caller asked for one particular revision: run that or nothing. Falling back to another definition, as a
+    // normal start may, would silently run something else.
+    private void ResolveRevision(IActorRef requester, CreateWorkflowInstance message, int revision)
+    {
+        var repository = this._workflowRepository;
+        Task.Run(
+            async () =>
+            {
+                try
+                {
+                    var definition = repository is { SupportsRevisions: true }
+                        ? await repository.GetRevisionAsync(message.WorkflowId, revision).ConfigureAwait(false)
+                        : throw new NotSupportedException("This server's store keeps no workflow revisions.");
+                    return definition is null
+                        ? new RevisionUnavailable(requester, new InvalidOperationException($"Workflow '{message.WorkflowId}' has no revision {revision}."))
+                        : (object)new CreateWorkflowInstanceResolved(requester, message, definition);
+                }
+                catch (Exception ex)
+                {
+                    return new RevisionUnavailable(
+                        requester,
+                        new InvalidOperationException($"Revision {revision} of workflow '{message.WorkflowId}' could not be loaded: {ex.Message}", ex));
                 }
             }).PipeTo(Self);
     }
@@ -340,6 +373,8 @@ public class WorkflowSupervisor : ReceiveActor
 
         this.executionRegion!.Region.Tell(place, resolution.Requester);
     }
+
+    private sealed record RevisionUnavailable(IActorRef Requester, Exception Error);
 
     private sealed record CreateWorkflowInstanceResolved(
         IActorRef Requester,

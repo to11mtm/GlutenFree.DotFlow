@@ -52,6 +52,7 @@ public sealed class SqliteExecutionHistoryRepository : IExecutionHistoryReposito
             Outputs = record.Outputs is not null ? JsonSerializer.Serialize(record.Outputs, JsonOptions) : null,
             Error = record.Error,
             TriggeredBy = record.TriggeredBy,
+            WorkflowRevision = record.WorkflowRevision,
         };
 
         await using var db = _factory.Create();
@@ -203,7 +204,8 @@ public sealed class SqliteExecutionHistoryRepository : IExecutionHistoryReposito
                 ? JsonSerializer.Deserialize<Dictionary<string, object?>>(entity.Outputs, JsonOptions)
                 : null,
             Error: entity.Error,
-            TriggeredBy: entity.TriggeredBy);
+            TriggeredBy: entity.TriggeredBy,
+            WorkflowRevision: entity.WorkflowRevision);
     }
 
     private static NodeExecutionRecord MapToNodeRecord(ExecutionNodeEntity entity)

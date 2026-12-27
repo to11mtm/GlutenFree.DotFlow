@@ -91,8 +91,10 @@ Validation failures use `422 Unprocessable Entity` with a `errors` map.
 | `GET /workflows/{id}`                 | Get a definition                              |
 | `POST /workflows`                     | Create (server assigns id; `422` on invalid)  |
 | `POST /workflows/validate`            | Dry-run validate a definition (no persist) → `{ valid, issues[] }`. Consumed by the [visual designer](designer.md)'s save gate. |
-| `PUT /workflows/{id}`                 | Update (optimistic version guard → `409`)     |
-| `DELETE /workflows/{id}`              | Soft-delete; `?purge=true` hard-deletes       |
+| `PUT /workflows/{id}`                 | Update; `409` if it's based on an old `revision`, or its `version` is older than the stored one |
+| `GET /workflows/{id}/revisions`       | List the saved revisions, newest first (paginated): number, version label, when, by whom |
+| `GET /workflows/{id}/revisions/{n}`   | Get the definition as saved at revision `n`   |
+| `DELETE /workflows/{id}`              | Soft-delete (keeps the revisions); `?purge=true` hard-deletes, revisions included |
 | `POST /workflows/{id}/restore`        | Restore a soft-deleted workflow               |
 
 ```bash
@@ -101,6 +103,24 @@ curl -X POST http://localhost:5000/api/v1/workflows \
   -d '{ "name": "hello", "version": "1.0.0", "nodes": [ ... ], "connections": [], "variables": {} }'
 ```
 
+### Revisions
+
+Every save is kept as a **revision**, numbered by the server (1, 2, 3…) and never changed afterwards. `version` is
+only a label for people; nothing has to raise it.
+
+- **Saving safely:** `GET` returns the workflow's `revision`. Send it back unchanged with `PUT`. If someone else
+  saved in between, you get `409` and nothing changes. The response holds the new revision, for your next save.
+  Without `revision` there is no such check, and the last save wins.
+- **Restoring an old revision** is an ordinary save: get it, set its `revision` to the *current* one, and `PUT` it.
+  Its `version` must not be older than the stored one.
+- **Running one:** add `?revision=n` to any of the execute calls. If that revision doesn't exist, you get `404` and
+  nothing starts.
+- **Runs name their revision:** `workflowRevision` in the execution list and detail. It's `null` for runs from before
+  revisions existed.
+- **A revision doesn't pin everything:** module versions (unless the step pins one), script libraries, stored variables
+  and database connections are always the ones in use when the run happens.
+- **SQLite and Postgres only.** With workflows stored in NATS, `revision` is `null`, and asking for one gives `400`.
+
 ## Executions ⚡ (`/api/v1/workflows/{id}/execute`, `/api/v1/executions`)
 
 | Method & path                                   | Description                                                |
@@ -108,6 +128,7 @@ curl -X POST http://localhost:5000/api/v1/workflows \
 | `POST /workflows/{id}/execute`                  | Start; `202` + `{ executionId }` + `Location`              |
 | `POST /workflows/{id}/execute/sync?timeoutSeconds=` | Start & wait; `200` final status, `202` + poll URL on timeout |
 | `POST /workflows/execute/{name}?version=`       | Start by name (newest active, optional version pin)        |
+| …`?revision=n` on any of the three              | Run that saved [revision](#revisions) instead of the current one |
 | `GET /executions/{executionId}`                 | Status (state/progress/node states/error/outputs)          |
 | `POST /executions/{executionId}/cancel`         | Cancel a running execution                                 |
 | `GET /executions?workflowId=&status=&from=&to=` | List execution history for a workflow (paginated)          |

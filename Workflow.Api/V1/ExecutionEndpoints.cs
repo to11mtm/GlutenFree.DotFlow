@@ -52,6 +52,7 @@ public static class ExecutionEndpoints
     private static async Task<IResult> ExecuteHandler(
         HttpContext http,
         Guid id,
+        int? revision,
         StartExecutionRequest? request,
         CancellationToken ct)
     {
@@ -62,7 +63,7 @@ public static class ExecutionEndpoints
         }
 
         var (inputs, options) = BuildStart(http, request);
-        var result = await service.StartAsync(id, inputs, options, ct).ConfigureAwait(false);
+        var result = await service.StartAsync(id, inputs, options, revision, ct).ConfigureAwait(false);
         if (!result.Success)
         {
             return MapStartFailure(id, result);
@@ -77,6 +78,7 @@ public static class ExecutionEndpoints
     private static async Task<IResult> ExecuteSyncHandler(
         HttpContext http,
         Guid id,
+        int? revision,
         StartExecutionRequest? request,
         int? timeoutSeconds,
         CancellationToken ct)
@@ -90,7 +92,7 @@ public static class ExecutionEndpoints
         var (inputs, options) = BuildStart(http, request);
         var timeout = TimeSpan.FromSeconds(Math.Clamp(timeoutSeconds ?? 30, 1, 300));
 
-        var (start, final, timedOut) = await service.StartAndWaitAsync(id, inputs, options, timeout, ct).ConfigureAwait(false);
+        var (start, final, timedOut) = await service.StartAndWaitAsync(id, inputs, options, timeout, revision, ct).ConfigureAwait(false);
         if (!start.Success)
         {
             return MapStartFailure(id, start);
@@ -112,6 +114,7 @@ public static class ExecutionEndpoints
         HttpContext http,
         string name,
         string? version,
+        int? revision,
         StartExecutionRequest? request,
         CancellationToken ct)
     {
@@ -129,7 +132,7 @@ public static class ExecutionEndpoints
         }
 
         var (inputs, options) = BuildStart(http, request);
-        var result = await service.StartAsync(definition.Id, inputs, options, ct).ConfigureAwait(false);
+        var result = await service.StartAsync(definition.Id, inputs, options, revision, ct).ConfigureAwait(false);
         if (!result.Success)
         {
             return MapStartFailure(definition.Id, result);
@@ -231,7 +234,7 @@ public static class ExecutionEndpoints
         var paged = await history.GetExecutionsForWorkflowAsync(workflowId, filter, PaginationBinding.From(page, pageSize), ct).ConfigureAwait(false);
 
         var dto = new PageDto<ExecutionDto>(
-            paged.Items.Select(r => new ExecutionDto(r.ExecutionId, r.WorkflowId, r.State.ToString(), r.StartedAt, r.CompletedAt, r.TriggeredBy)).ToList(),
+            paged.Items.Select(r => new ExecutionDto(r.ExecutionId, r.WorkflowId, r.State.ToString(), r.StartedAt, r.CompletedAt, r.TriggeredBy, r.WorkflowRevision)).ToList(),
             paged.TotalCount,
             paged.Page,
             paged.PageSize,
@@ -291,6 +294,11 @@ public static class ExecutionEndpoints
     private static IResult MapStartFailure(Guid workflowId, StartResult result)
     {
         var detail = result.Errors.Count > 0 ? string.Join("; ", result.Errors) : "Failed to start execution.";
+        if (result.RevisionMissing)
+        {
+            return ApiResults.NotFoundProblem(detail);
+        }
+
         return detail.Contains("not found", StringComparison.OrdinalIgnoreCase)
             ? ApiResults.NotFoundProblem($"Workflow '{workflowId}' was not found.")
             : ApiResults.BadRequestProblem(detail);

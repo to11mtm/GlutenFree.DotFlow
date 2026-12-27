@@ -125,6 +125,16 @@ The secret that checks a webhook's signature (`secretKey`) is encrypted with the
 
 ---
 
+## Secrets typed into a step or script
+
+A password or key typed straight into a step's property or a script isn't a secret variable: it's stored **readable**,
+as part of the workflow. Since every save is kept as a [revision](rest-api.md#revisions), **removing it later doesn't
+remove it from the older revisions**, and anyone who can read workflows can read those. Use a secret variable or a
+connection instead. If a secret did end up in a workflow, replace it at its source; only purging the workflow deletes
+its revisions.
+
+---
+
 ## Later: secret providers
 
 A pluggable source for secret values (environment variables, a key vault, …) is planned: a stored

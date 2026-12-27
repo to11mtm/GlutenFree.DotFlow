@@ -56,5 +56,10 @@ public class ExecutionEntity
     [Column("triggered_by")]
     [Nullable]
     public string? TriggeredBy { get; set; }
+
+    /// <summary>Gets or sets the workflow revision that ran (null: unknown).</summary>
+    [Column("workflow_revision")]
+    [Nullable]
+    public int? WorkflowRevision { get; set; }
 }
 

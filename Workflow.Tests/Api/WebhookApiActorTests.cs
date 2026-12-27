@@ -234,8 +234,8 @@ internal sealed class StubWorkflowRepository : IWorkflowRepository
     public Task<WorkflowDefinition?> GetByIdAsync(Guid id, bool includeDeleted, CancellationToken ct = default)
         => GetByIdAsync(id, ct);
 
-    public Task<Guid> CreateAsync(WorkflowDefinition definition, CancellationToken ct = default) => throw new NotImplementedException();
-    public Task UpdateAsync(Guid id, WorkflowDefinition definition, CancellationToken ct = default) => throw new NotImplementedException();
+    public Task<Guid> CreateAsync(WorkflowDefinition definition, string? savedBy, CancellationToken ct = default) => throw new NotImplementedException();
+    public Task<WorkflowDefinition> UpdateAsync(Guid id, WorkflowDefinition definition, string? savedBy, CancellationToken ct = default) => throw new NotImplementedException();
     public Task<bool> DeleteAsync(Guid id, CancellationToken ct = default) => throw new NotImplementedException();
     public Task<bool> PurgeAsync(Guid id, CancellationToken ct = default) => throw new NotImplementedException();
     public Task<bool> RestoreAsync(Guid id, CancellationToken ct = default) => throw new NotImplementedException();

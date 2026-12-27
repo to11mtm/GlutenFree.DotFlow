@@ -48,6 +48,9 @@ public sealed class DesignerDocument
     /// <summary>Gets or sets whether the workflow resumes on another cluster node after a node failure.</summary>
     public bool ResumeOnFailover { get; set; }
 
+    /// <summary>Gets or sets the saved revision the document is based on (null: not saved yet, or unknown).</summary>
+    public int? Revision { get; set; }
+
     /// <summary>Gets or sets passthrough trigger JSON (not edited in MVP).</summary>
     public JsonElement? Trigger { get; set; }
 
@@ -85,6 +88,7 @@ public sealed class DesignerDocument
             CreatedAt = dto.CreatedAt,
             UpdatedAt = dto.UpdatedAt,
             ResumeOnFailover = dto.ResumeOnFailover,
+            Revision = dto.Revision,
         };
 
         foreach (var n in dto.Nodes)
@@ -132,7 +136,8 @@ public sealed class DesignerDocument
             this.CreatedAt,
             this.UpdatedAt,
             this.Tags.Count > 0 ? new List<string>(this.Tags) : new List<string>(),
-            this.ResumeOnFailover);
+            this.ResumeOnFailover,
+            this.Revision);
 
     /// <summary>Creates an empty document with a staged name (for <c>/designer/new</c>)~ ✨.</summary>
     /// <param name="name">The staged name.</param>

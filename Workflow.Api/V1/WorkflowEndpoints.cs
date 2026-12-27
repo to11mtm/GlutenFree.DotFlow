@@ -24,6 +24,8 @@ using Workflow.Persistence.Models;
 /// </summary>
 public static class WorkflowEndpoints
 {
+    private const string NoRevisions = "This server's store keeps no workflow revisions (SQLite and Postgres do).";
+
     /// <summary>Registers the <c>/api/v1/workflows</c> endpoints~ 📋.</summary>
     /// <param name="app">The endpoint route builder.</param>
     /// <returns>The same <paramref name="app"/> for chaining.</returns>
@@ -33,6 +35,8 @@ public static class WorkflowEndpoints
 
         group.MapGet("/", ListHandler).WithName("ListWorkflows").RequireAuthorization(AuthConstants.WorkflowReadPolicy);
         group.MapGet("/{id:guid}", GetHandler).WithName("GetWorkflow").RequireAuthorization(AuthConstants.WorkflowReadPolicy);
+        group.MapGet("/{id:guid}/revisions", ListRevisionsHandler).WithName("ListWorkflowRevisions").RequireAuthorization(AuthConstants.WorkflowReadPolicy);
+        group.MapGet("/{id:guid}/revisions/{revision:int}", GetRevisionHandler).WithName("GetWorkflowRevision").RequireAuthorization(AuthConstants.WorkflowReadPolicy);
         group.MapPost("/", CreateHandler).WithName("CreateWorkflow").RequireAuthorization(AuthConstants.WorkflowWritePolicy);
         group.MapPost("/validate", ValidateHandler).WithName("ValidateWorkflow").RequireAuthorization(AuthConstants.WorkflowReadPolicy);
         group.MapPut("/{id:guid}", UpdateHandler).WithName("UpdateWorkflow").RequireAuthorization(AuthConstants.WorkflowWritePolicy);
@@ -86,6 +90,44 @@ public static class WorkflowEndpoints
             : Results.Ok(definition);
     }
 
+    private static async Task<IResult> ListRevisionsHandler(HttpContext http, Guid id, int? page, int? pageSize, CancellationToken ct)
+    {
+        var repo = http.RequestServices.GetService<IWorkflowRepository>();
+        if (repo is null)
+        {
+            return ApiResults.ServiceUnavailableProblem("No persistence provider is configured.");
+        }
+
+        if (!repo.SupportsRevisions)
+        {
+            return ApiResults.BadRequestProblem(NoRevisions);
+        }
+
+        var paged = await repo.ListRevisionsAsync(id, PaginationBinding.From(page, pageSize), ct).ConfigureAwait(false);
+        return paged.TotalCount == 0
+            ? ApiResults.NotFoundProblem($"Workflow '{id}' was not found.")
+            : Results.Ok(new PageDto<WorkflowRevisionInfo>(paged.Items, paged.TotalCount, paged.Page, paged.PageSize, paged.TotalPages));
+    }
+
+    private static async Task<IResult> GetRevisionHandler(HttpContext http, Guid id, int revision, CancellationToken ct)
+    {
+        var repo = http.RequestServices.GetService<IWorkflowRepository>();
+        if (repo is null)
+        {
+            return ApiResults.ServiceUnavailableProblem("No persistence provider is configured.");
+        }
+
+        if (!repo.SupportsRevisions)
+        {
+            return ApiResults.BadRequestProblem(NoRevisions);
+        }
+
+        var definition = await repo.GetRevisionAsync(id, revision, ct).ConfigureAwait(false);
+        return definition is null
+            ? ApiResults.NotFoundProblem($"Workflow '{id}' has no revision {revision}.")
+            : Results.Ok(definition);
+    }
+
     private static IResult ValidateHandler(
         WorkflowDefinition definition,
         ModuleAwareWorkflowValidator validator)
@@ -127,7 +169,7 @@ public static class WorkflowEndpoints
             return ApiResults.ValidationProblem422(validation);
         }
 
-        var id = await repo.CreateAsync(toCreate, ct).ConfigureAwait(false);
+        var id = await repo.CreateAsync(toCreate, http.ResolveCallerId(), ct).ConfigureAwait(false);
         var stored = await repo.GetByIdAsync(id, ct).ConfigureAwait(false);
         await SecretVariablesAfterSaveAsync(http, stored, ct).ConfigureAwait(false);
         return Results.Created($"/api/v1/workflows/{id}", stored);
@@ -159,6 +201,19 @@ public static class WorkflowEndpoints
                 $"Version conflict: incoming v{definition.Version} is older than stored v{existing.Version}.");
         }
 
+        if (definition.Revision is { } basedOn)
+        {
+            if (!repo.SupportsRevisions)
+            {
+                return ApiResults.BadRequestProblem(NoRevisions + " Send the workflow without 'revision'.");
+            }
+
+            if (basedOn != existing.Revision)
+            {
+                return ApiResults.ConflictProblem(new WorkflowRevisionConflictException(id, basedOn, existing.Revision ?? 0).Message);
+            }
+        }
+
         var toUpdate = definition with { Id = id };
         var validation = validator.Validate(toUpdate);
         if (!validation.IsValid)
@@ -166,8 +221,18 @@ public static class WorkflowEndpoints
             return ApiResults.ValidationProblem422(validation);
         }
 
-        await repo.UpdateAsync(id, toUpdate, ct).ConfigureAwait(false);
-        var updated = await repo.GetByIdAsync(id, ct).ConfigureAwait(false);
+        // Return what this call saved, not what is stored by now: the client bases its next save on this revision,
+        // and another save may already have followed.
+        WorkflowDefinition updated;
+        try
+        {
+            updated = await repo.UpdateAsync(id, toUpdate, http.ResolveCallerId(), ct).ConfigureAwait(false);
+        }
+        catch (WorkflowRevisionConflictException ex)
+        {
+            return ApiResults.ConflictProblem(ex.Message);
+        }
+
         await SecretVariablesAfterSaveAsync(http, updated, ct).ConfigureAwait(false);
         return Results.Ok(updated);
     }
