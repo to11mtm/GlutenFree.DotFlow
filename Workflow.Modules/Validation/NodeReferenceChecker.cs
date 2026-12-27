@@ -7,10 +7,10 @@ namespace Workflow.Modules.Validation;
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Text.Json;
 using System.Text.RegularExpressions;
 using Workflow.Core.Models;
 using Workflow.Modules.Abstractions;
+using Workflow.Modules.Binding;
 
 /// <summary>
 /// 🧬 §10.1 — save-time warning for a <c>{{nodeId.port}}</c> whose node exists but isn't an
@@ -40,51 +40,48 @@ public static class NodeReferenceChecker
         ArgumentNullException.ThrowIfNull(node);
         ArgumentNullException.ThrowIfNull(module);
 
-        var templated = module.Schema.Properties
-            .Where(p => p.SupportsTemplates)
-            .Select(p => p.Name)
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
-        if (templated.Count == 0)
-        {
-            yield break;
-        }
-
         var nodeIds = workflow.Nodes.Select(n => n.Id).ToHashSet(StringComparer.Ordinal);
         HashSet<string>? ancestors = null;
         var reported = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var (propertyName, value) in node.Properties)
+        foreach (var (propertyName, text) in TemplateText.Of(node, module.Schema.Properties))
         {
-            if (!templated.Contains(propertyName) || value.ValueKind != JsonValueKind.String)
+            foreach (Match token in TokenPattern.Matches(text))
             {
-                continue;
-            }
-
-            foreach (Match token in TokenPattern.Matches(value.GetString() ?? string.Empty))
-            {
-                var match = PureReference.Match(token.Groups[1].Value.Trim());
-                if (!match.Success)
+                foreach (var referenced in ReferencedNodes(token.Groups[1].Value.Trim(), nodeIds))
                 {
-                    continue;
-                }
+                    if (ReservedRoots.Contains(referenced) || referenced == node.Id || !nodeIds.Contains(referenced))
+                    {
+                        continue;
+                    }
 
-                var referenced = match.Groups[1].Value;
-                if (ReservedRoots.Contains(referenced) || referenced == node.Id || !nodeIds.Contains(referenced))
-                {
-                    continue;
-                }
-
-                ancestors ??= AncestorsOf(workflow, node.Id);
-                if (!ancestors.Contains(referenced) && reported.Add(referenced))
-                {
-                    yield return new ValidationWarning(
-                        Code,
-                        $"'{propertyName}': {token.Value} reads node '{referenced}', which isn't upstream of this node (no "
-                        + "connection path leads from it here), so this node will fail at run time. Wire it in, or pass "
-                        + "the value through a variable.",
-                        node.Id);
+                    ancestors ??= AncestorsOf(workflow, node.Id);
+                    if (!ancestors.Contains(referenced) && reported.Add(referenced))
+                    {
+                        yield return new ValidationWarning(
+                            Code,
+                            $"'{propertyName}': {token.Value} reads node '{referenced}', which isn't upstream of this node (no "
+                            + "connection path leads from it here), so this node will fail at run time. Wire it in, or pass "
+                            + "the value through a variable.",
+                            node.Id);
+                    }
                 }
             }
         }
+    }
+
+    /// <summary>
+    /// The node of a plain reference, or the nodes in an expression that have a hyphen in their name. Another name in an
+    /// expression can also be a parameter of a function there, so those aren't judged.
+    /// </summary>
+    private static IEnumerable<string> ReferencedNodes(string inner, IReadOnlySet<string> nodeIds)
+    {
+        var match = PureReference.Match(inner);
+        return match.Success
+            ? [match.Groups[1].Value]
+            : ReferenceTokens.In(inner)
+                .Select(t => t.HyphenatedNode(nodeIds.Contains))
+                .OfType<string>()
+                .Select(ReferenceToken.RootOf);
     }
 
     private static HashSet<string> AncestorsOf(WorkflowDefinition workflow, string nodeId)

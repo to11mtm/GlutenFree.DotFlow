@@ -4,7 +4,12 @@
 
 namespace Workflow.UI.Client.Designer.State;
 
+using System;
+using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Text.Encodings.Web;
 using System.Text.Json;
 
 /// <summary>
@@ -69,6 +74,76 @@ public static class JsonValues
         JsonValueKind.String => bool.TryParse(element.GetString(), out var b) && b,
         _ => false,
     };
+
+    /// <summary>
+    /// All text in a value, also inside objects and lists, joined with line breaks (a <c>{{…}}</c> can't span
+    /// them). Names in objects aren't included.
+    /// </summary>
+    /// <param name="element">The element.</param>
+    /// <returns>The text; empty when there is none.</returns>
+    public static string AllText(JsonElement element) => string.Join('\n', Strings(element));
+
+    /// <summary>Rewrites every text in a value, also inside objects and lists; everything else stays.</summary>
+    /// <param name="element">The element.</param>
+    /// <param name="rewrite">The rewrite.</param>
+    /// <returns>The new element, or the same one when nothing changed.</returns>
+    public static JsonElement MapText(JsonElement element, Func<string, string> rewrite)
+    {
+        ArgumentNullException.ThrowIfNull(rewrite);
+        if (Strings(element).All(s => string.Equals(rewrite(s), s, StringComparison.Ordinal)))
+        {
+            return element;
+        }
+
+        using var buffer = new MemoryStream();
+        using (var writer = new Utf8JsonWriter(buffer, new JsonWriterOptions { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping }))
+        {
+            Write(writer, element, rewrite);
+        }
+
+        using var document = JsonDocument.Parse(buffer.ToArray());
+        return document.RootElement.Clone();
+    }
+
+    private static IEnumerable<string> Strings(JsonElement element) => element.ValueKind switch
+    {
+        JsonValueKind.String => [element.GetString() ?? string.Empty],
+        JsonValueKind.Object => element.EnumerateObject().SelectMany(p => Strings(p.Value)),
+        JsonValueKind.Array => element.EnumerateArray().SelectMany(Strings),
+        _ => [],
+    };
+
+    private static void Write(Utf8JsonWriter writer, JsonElement element, Func<string, string> rewrite)
+    {
+        switch (element.ValueKind)
+        {
+            case JsonValueKind.String:
+                writer.WriteStringValue(rewrite(element.GetString() ?? string.Empty));
+                break;
+            case JsonValueKind.Object:
+                writer.WriteStartObject();
+                foreach (var property in element.EnumerateObject())
+                {
+                    writer.WritePropertyName(property.Name);
+                    Write(writer, property.Value, rewrite);
+                }
+
+                writer.WriteEndObject();
+                break;
+            case JsonValueKind.Array:
+                writer.WriteStartArray();
+                foreach (var item in element.EnumerateArray())
+                {
+                    Write(writer, item, rewrite);
+                }
+
+                writer.WriteEndArray();
+                break;
+            default:
+                element.WriteTo(writer);
+                break;
+        }
+    }
 
     /// <summary>Parses arbitrary JSON text into an element, or null when invalid~ 📦.</summary>
     /// <param name="json">The JSON text.</param>

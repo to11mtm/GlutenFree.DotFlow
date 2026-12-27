@@ -48,10 +48,21 @@ public static class VariableLint
     /// <summary>Matches an unescaped <c>{{ … }}</c> token, exactly as the binder does.</summary>
     private static readonly Regex TokenPattern = new(@"(?<!\\)\{\{\s*(.+?)\s*\}\}", RegexOptions.Compiled);
 
-    /// <summary>A dotted identifier path with no operators, literals or calls.</summary>
+    /// <summary>A dotted path with no operators, literals or calls. Node ids can have hyphens (<c>request-1</c>).</summary>
     private static readonly Regex PureReferencePattern = new(
-        @"^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+$",
+        @"^[A-Za-z_][A-Za-z0-9_]*(-[A-Za-z0-9_]+)*(\.[A-Za-z0-9_]+)+$",
         RegexOptions.Compiled);
+
+    /// <summary>A Mustache section, its end, a partial, or an unescaped value (mirrors the server's <c>LiteralBraceChecker</c>).</summary>
+    private static readonly Regex TemplateTagPattern = new(@"^([#^>&]|/[^/]*$)", RegexOptions.Compiled);
+
+    private static readonly Regex SingleNamePattern = new(@"^[A-Za-z_][A-Za-z0-9_]*$", RegexOptions.Compiled);
+
+    /// <summary>The single names that do have a value.</summary>
+    private static readonly HashSet<string> KnownNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        SelfInputRoot, StreamItemRoot, "true", "false", "null", "undefined", "NaN", "Infinity",
+    };
 
     /// <summary>Finds <c>Variable.name</c> occurrences inside an expression.</summary>
     private static readonly Regex VariableTokenPattern = new(
@@ -73,8 +84,8 @@ public static class VariableLint
 
         foreach (var node in doc.Nodes)
         {
-            var clashes = TemplatedValues(node)
-                .SelectMany(p => Clashes(doc, node, p.Name, p.Value, globals))
+            var clashes = TemplateFields.Of(node)
+                .SelectMany(p => Clashes(doc, node, p.Name, p.Text, globals))
                 .ToList();
             foreach (var clash in clashes)
             {
@@ -318,37 +329,24 @@ public static class VariableLint
                 .ToHashSet(StringComparer.OrdinalIgnoreCase)
             : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-    private static IEnumerable<(string Name, string? Value)> TemplatedValues(DesignerNode node)
-    {
-        var templated = node.Schema?.Properties?
-            .Where(p => p.SupportsTemplates)
-            .Select(p => p.Name)
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
-        if (templated is null || templated.Count == 0)
-        {
-            yield break;
-        }
-
-        foreach (var (name, value) in node.Properties)
-        {
-            if (value.ValueKind == JsonValueKind.String && templated.Contains(name))
-            {
-                yield return (name, value.GetString());
-            }
-        }
-    }
-
     /// <summary>A single <c>{{…}}</c> reference found in a property~ 🔗.</summary>
     /// <param name="PropertyName">The property it was found in.</param>
     /// <param name="Token">The literal token text.</param>
     /// <param name="Kind">Whether it names a variable or a node output.</param>
     /// <param name="Name">The variable name, or the node id.</param>
-    private sealed record Reference(string PropertyName, string Token, ReferenceKind Kind, string Name);
+    /// <param name="InExpression">For <see cref="ReferenceKind.InExpression"/>: what was found.</param>
+    private sealed record Reference(string PropertyName, string Token, ReferenceKind Kind, string Name, ReferenceToken? InExpression = null);
 
     private enum ReferenceKind
     {
         Variable,
         NodeOutput,
+
+        /// <summary>A name with a hyphen in an expression: a node, or a subtraction.</summary>
+        InExpression,
+
+        /// <summary>Nothing that could resolve, such as a tag of a Mustache template.</summary>
+        OtherTemplate,
     }
 
     private static IEnumerable<GraphIssue> Judge(
@@ -358,6 +356,27 @@ public static class VariableLint
         IReadOnlyCollection<string>? globals,
         IReadOnlyDictionary<string, List<string>> writers)
     {
+        if (reference.Kind == ReferenceKind.OtherTemplate)
+        {
+            yield return new GraphIssue(
+                IssueSeverity.Error,
+                $"'{node.Name}' → {reference.PropertyName}: {reference.Token} can't be filled in, so this node will "
+                + @"fail at run time. If you meant a literal '{{', escape it as '\{\{'.",
+                node.Id);
+            yield break;
+        }
+
+        if (reference.InExpression is { } token)
+        {
+            var named = token.HyphenatedNode(id => doc.FindNode(id) is not null) ?? (token.MustBeName ? token.Readings[0] : null);
+            if (named is null)
+            {
+                yield break;
+            }
+
+            reference = reference with { Kind = ReferenceKind.NodeOutput, Name = ReferenceToken.RootOf(named) };
+        }
+
         if (reference.Kind == ReferenceKind.NodeOutput)
         {
             // 🔌 'input' is a reserved root meaning "this node's own incoming value" — it never
@@ -500,34 +519,11 @@ public static class VariableLint
         return writers;
     }
 
+    /// <summary>
+    /// Only what the engine fills in: anything else can legitimately contain "{{" and must not be linted.
+    /// </summary>
     private static IEnumerable<Reference> ReferencesIn(DesignerNode node)
-    {
-        // Only properties the schema marks template-enabled are expanded at run time (V4), so
-        // anything else can legitimately contain "{{" and must not be linted. Without a schema we
-        // can't tell — stay quiet rather than invent errors.
-        var templated = node.Schema?.Properties?
-            .Where(p => p.SupportsTemplates)
-            .Select(p => p.Name)
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
-
-        if (templated is null || templated.Count == 0)
-        {
-            yield break;
-        }
-
-        foreach (var (name, value) in node.Properties)
-        {
-            if (value.ValueKind != JsonValueKind.String || !templated.Contains(name))
-            {
-                continue;
-            }
-
-            foreach (var reference in ParseReferences(name, value.GetString()))
-            {
-                yield return reference;
-            }
-        }
-    }
+        => TemplateFields.Of(node).SelectMany(p => ParseReferences(p.Name, p.Text));
 
     private static IEnumerable<Reference> ParseReferences(string propertyName, string? value)
     {
@@ -556,9 +552,21 @@ public static class VariableLint
                 continue;
             }
 
+            if (TemplateTagPattern.IsMatch(inner) || (SingleNamePattern.IsMatch(inner) && !KnownNames.Contains(inner)))
+            {
+                yield return new Reference(propertyName, match.Value, ReferenceKind.OtherTemplate, inner);
+                continue;
+            }
+
             // An expression: the binder resolves Variable./nodeId. tokens inside it and leaves
             // everything else (Math.max, JSON.parse) for the evaluator — so only judge the
-            // Variable. ones here.
+            // Variable. ones here, and nodes with a hyphen in their name (request-1.body).
+            foreach (var hyphenated in ReferenceTokens.In(inner).Where(t => t.Readings[0].Contains('-', StringComparison.Ordinal)))
+            {
+                yield return new Reference(
+                    propertyName, match.Value, ReferenceKind.InExpression, ReferenceToken.RootOf(hyphenated.Readings[0]), hyphenated);
+            }
+
             foreach (Match variable in VariableTokenPattern.Matches(inner))
             {
                 yield return new Reference(

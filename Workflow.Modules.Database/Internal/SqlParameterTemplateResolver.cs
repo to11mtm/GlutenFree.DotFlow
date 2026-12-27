@@ -7,6 +7,7 @@ namespace Workflow.Modules.Database.Internal;
 using System;
 using System.Collections.Generic;
 using System.Text.RegularExpressions;
+using Workflow.Modules.Binding;
 using Workflow.Modules.Database.Abstractions;
 
 /// <summary>
@@ -86,7 +87,7 @@ public static class SqlParameterTemplateResolver
                 // Embedded token(s) → string interpolation~ 🧵
                 resolved[name] = Unescape(TokenPattern.Replace(
                     text,
-                    m => Lookup(name, m.Groups[1].Value, inputs, variables)?.ToString() ?? string.Empty));
+                    m => ValueText.Of(Lookup(name, m.Groups[1].Value, inputs, variables))));
             }
         }
 

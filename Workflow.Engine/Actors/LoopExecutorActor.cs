@@ -191,17 +191,6 @@ public sealed class LoopExecutorActor : ReceiveActor
             return;
         }
 
-        // Guard: maxIterations
-        if (_iterationCount >= _loop.MaxIterations)
-        {
-            ReportFailed(
-                new InvalidOperationException(
-                    $"Loop '{_loopNodeId}' exceeded maxIterations limit of {_loop.MaxIterations}. " +
-                    "Increase maxIterations or verify your loop body terminates correctly~ 🔢"),
-                null);
-            return;
-        }
-
         // ── ForEach-style: advance enumerator ────────────────────────────────────────────────
         if (_itemEnumerator != null)
         {
@@ -275,10 +264,23 @@ public sealed class LoopExecutorActor : ReceiveActor
     }
 
     /// <summary>
-    /// Runs one body iteration by pushing loop scope and spawning a SubGraphExecutor~ ⚡.
+    /// Runs one body iteration by pushing loop scope and spawning a SubGraphExecutor, or fails the
+    /// loop when the iteration would exceed maxIterations~ ⚡.
     /// </summary>
     private void RunIteration(object? item, int iterationIndex)
     {
+        // Guard: maxIterations. Checked only once another iteration is due, so a loop that needs
+        // exactly the limit completes~
+        if (_iterationCount >= _loop.MaxIterations)
+        {
+            ReportFailed(
+                new InvalidOperationException(
+                    $"Loop '{_loopNodeId}' exceeded maxIterations limit of {_loop.MaxIterations}. " +
+                    "Increase maxIterations or verify your loop body terminates correctly~ 🔢"),
+                null);
+            return;
+        }
+
         _iterationCount++;
 
         // Build and push the LoopContext for this iteration

@@ -126,7 +126,7 @@ The binder resolves each `{{ expr }}` in this order:
 flowchart TB
     T["{{ expr }}"] --> I{"expr == 'input'?"}
     I -- yes --> SI["SelfInputs['input']"]
-    I -- no --> P{"pure dotted reference?<br/>^[A-Za-z_]\w*(\.\w+)+$"}
+    I -- no --> P{"pure dotted reference?<br/>^[A-Za-z_]\w*(\.\w+)+$<br/>(a node id can have hyphens)"}
     P -- "no, and an evaluator is configured" --> EX["Evaluate as an expression (§6)"]
     P -- yes --> V{"starts with 'Variable.'?"}
     V -- yes --> VR["Variables[root] then traverse the dot path"]
@@ -144,7 +144,8 @@ flowchart TB
 
 - **A whole-string reference keeps its type.** `"{{fetch.response}}"` yields the object itself.
 - **Mixed text is interpolated as a string.** `"Order {{input.id}} for {{Variable.tenant}}"`
-  becomes one string.
+  becomes one string. `ValueText` decides how each value looks: JSON for objects and lists, `true` / `false`,
+  and numbers and dates that don't depend on the server's language.
 - **An unresolvable reference fails the node.** It never passes through as literal text.
 - **Traversal** (`TraverseProperty`) walks dictionaries, `JsonElement` objects and public
   properties. There is no list indexing: `{{input.items.0}}` quietly yields `null`.
@@ -155,10 +156,11 @@ flowchart TB
 
 A template that isn't a pure reference is evaluated as an expression:
 
-1. The binder scans for dotted tokens (`ReferenceTokenPattern`) and tries to resolve each one as a
-   reference.
+1. The binder scans for dotted tokens (`ReferenceTokens`) and tries to resolve each one as a
+   reference. In `a-b.x` the hyphen can be part of a node's name or a minus: the longest name that resolves
+   wins, otherwise it stays a minus. Names with a hyphen inside quotes are left alone.
 2. Each token that resolves is replaced by a safe identifier (`Variable.count` →
-   `__ref_Variable_count`) and put in the evaluator's scope. Tokens that don't resolve (`Math.max`,
+   `__ref_0_Variable_count`, numbered so that `a-1.x` and `a_1.x` stay apart) and put in the evaluator's scope. Tokens that don't resolve (`Math.max`,
    `JSON.parse`) are left for the evaluator to handle.
 3. The rewritten expression is evaluated. The binder waits for the result synchronously (see §10).
 

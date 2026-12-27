@@ -11,6 +11,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using Workflow.Core.Models;
 using Workflow.Modules.Abstractions;
+using Workflow.Modules.Binding;
 
 /// <summary>
 /// 🔀 §10.2 — save-time warning for a <c>{{Variable.x}}</c> in a node whose input port <c>x</c> is
@@ -50,25 +51,11 @@ public static class VariableClashChecker
         ArgumentNullException.ThrowIfNull(node);
         ArgumentNullException.ThrowIfNull(module);
 
-        var templated = module.Schema.Properties
-            .Where(p => p.SupportsTemplates)
-            .Select(p => p.Name)
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
-        if (templated.Count == 0)
-        {
-            yield break;
-        }
-
         var acknowledged = Acknowledged(node);
         var reported = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var (propertyName, value) in node.Properties)
+        foreach (var (propertyName, text) in TemplateText.Of(node, module.Schema.Properties))
         {
-            if (!templated.Contains(propertyName) || value.ValueKind != JsonValueKind.String)
-            {
-                continue;
-            }
-
-            foreach (var name in VariableNames(value.GetString()))
+            foreach (var name in VariableNames(text))
             {
                 var wire = workflow.Connections.FirstOrDefault(c =>
                     c.TargetNodeId == node.Id && string.Equals(c.TargetPortName, name, StringComparison.OrdinalIgnoreCase));
@@ -117,7 +104,7 @@ public static class VariableClashChecker
                    None: () => false));
 
     private static HashSet<string> Acknowledged(NodeDefinition node)
-        => node.Metadata is { } metadata && metadata.Find(AckKey).Match(Some: v => v, None: () => (string?)null) is { Length: > 0 } raw
+        => node.Metadata is { } metadata && metadata.Find(AckKey).Match(Some: v => v, None: () => string.Empty) is { Length: > 0 } raw
             ? raw.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToHashSet(StringComparer.OrdinalIgnoreCase)
             : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 }

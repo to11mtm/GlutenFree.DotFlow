@@ -11,6 +11,7 @@ using FluentAssertions;
 using LanguageExt;
 using Workflow.Core.Models;
 using Workflow.Engine.Actors;
+using Workflow.Modules.Binding;
 using Xunit;
 
 /// <summary>§10.6 — the redaction rules themselves (name + value, nested shapes, short values).</summary>
@@ -38,6 +39,19 @@ public sealed class SecretRedactorTests
         }
 
         return SecretRedactor.For(definition, pairs);
+    }
+
+    [Fact]
+    public void ASecretThatAReferenceWroteIntoAText_IsHidden()
+    {
+        var login = new Dictionary<string, object?> { ["user"] = "ann", ["pass"] = "s3cr3t" };
+        const string Token = "ab\"cd\\ef";
+        var redactor = Redactor(("pin", login), ("token", Token));
+
+        redactor.Text("x " + ValueText.Of(login)).Should().Be("x " + Mask);
+        redactor.Text("x " + Token).Should().Be("x " + Mask);
+        redactor.Text(ValueText.Of(new Dictionary<string, object?> { ["a"] = Token }))
+            .Should().Be("{\"a\":\"" + Mask + "\"}");
     }
 
     [Fact]

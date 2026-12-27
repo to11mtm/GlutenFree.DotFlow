@@ -81,10 +81,10 @@ names the setting. A wrong value stops the server at the start.
 | With | How |
 | --- | --- |
 | A script | `await workflow.httpPost('https://…', { answerAt: input.input })`, with "Allow Network" |
-| An HTTP request | In the URL: `https://…?answer={{address.address}}` |
+| An HTTP request | In the body: `{ "answerAt": "{{address.address}}" }` |
 
-**The body and headers of the HTTP Request node don't fill in `{{…}}`**, although its page says so. That is older than this step, and
-changing it would change workflows whose body contains such text, so it isn't part of it. A URL can end up in logs, so prefer the script.
+It works in the URL too, but a URL can end up in logs, so prefer the body. When this step was built, the HTTP Request node didn't fill in
+`{{…}}` in its body and headers; [that came right after it](http-body-bindings.md).
 
 ## What changed
 

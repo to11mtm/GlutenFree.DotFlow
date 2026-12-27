@@ -68,11 +68,13 @@ public sealed class SignalApiTests : IAsyncLifetime
         await this.receiver.DisposeAsync();
     }
 
-    [Fact]
-    public async Task ASystemThatGotTheAddress_AnswersTheRun_AndTheAddressIsSeenNowhereElse()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ASystemThatGotTheAddress_AnswersTheRun_AndTheAddressIsSeenNowhereElse(bool inTheBodyOfARequest)
     {
         var seen = this.server.Listen();
-        var run = await this.StartAsync("2d", ask: true);
+        var run = await this.StartAsync("2d", ask: true, askInBody: inTheBodyOfARequest);
         await this.StateAsync(run, "Waiting");
         var address = this.received.Single();
         address.Should().StartWith("https://flow.example.com/dotflow/api/v1/signals/" + ISignalAddresses.TokenPrefix);
@@ -236,13 +238,15 @@ public sealed class SignalApiTests : IAsyncLifetime
     }
 
     // before → address (→ ask) → wait: received → after → again, timedOut → late
-    private static object Workflow(string deadline, string address = "wait", string? receiver = null, int slowBefore = 0, int slowAfter = 0, int slowLate = 0)
+    private static object Workflow(string deadline, string address = "wait", string? receiver = null, int slowBefore = 0, int slowAfter = 0, int slowLate = 0, bool askInBody = false)
     {
         object Node(string id, string module, object properties) => new { id, moduleId = module, name = id, properties };
         object Edge(string source, string port, string target, string into = "input") => new { sourceNodeId = source, sourcePortName = port, targetNodeId = target, targetPortName = into };
         object Slow(string id, int ms) => ms > 0 ? Node(id, "builtin.delay", new { durationMs = ms }) : Node(id, "builtin.passthrough", new { });
         object Post(string id) => receiver is null
             ? Node(id, "builtin.passthrough", new { })
+            : askInBody
+            ? Node(id, "builtin.http.request", new { url = receiver, method = "POST", body = new { answerAt = "{{address.address}}" } })
             : Node(id, "builtin.script", new { language = "javascript", allowNetwork = true, code = $"await workflow.httpPost('{receiver}', {{ answerAt: input.input }}); return 'sent';" });
         object Get(string id) => receiver is null
             ? Node(id, "builtin.passthrough", new { })
@@ -259,7 +263,7 @@ public sealed class SignalApiTests : IAsyncLifetime
             },
             connections = new[]
             {
-                Edge("address", "address", "ask"), Edge("ask", receiver is null ? "output" : "result", "before"), Edge("before", slowBefore > 0 ? "actualDurationMs" : "output", "wait"),
+                Edge("address", "address", "ask"), Edge("ask", receiver is null ? "output" : askInBody ? "statusCode" : "result", "before"), Edge("before", slowBefore > 0 ? "actualDurationMs" : "output", "wait"),
                 Edge("wait", "received", "after"), Edge("after", "output", "again"), Edge("after", "output", "slow"), Edge("wait", "timedOut", "late"),
             },
         };
@@ -268,9 +272,9 @@ public sealed class SignalApiTests : IAsyncLifetime
     private string AddressOf(Guid run)
         => new Uri(this.server.Services.GetRequiredService<ISignalAddresses>().Create(run, "wait")).AbsolutePath.Replace("/dotflow", string.Empty, StringComparison.Ordinal);
 
-    private async Task<Guid> StartAsync(string deadline, bool ask = false, int slowBefore = 0, int slowAfter = 0, int slowLate = 0)
+    private async Task<Guid> StartAsync(string deadline, bool ask = false, int slowBefore = 0, int slowAfter = 0, int slowLate = 0, bool askInBody = false)
     {
-        var created = await this.admin.PostAsJsonAsync("/api/v1/workflows", Workflow(deadline, "wait", ask ? this.receiver.Urls.Single() : null, slowBefore, slowAfter, slowLate));
+        var created = await this.admin.PostAsJsonAsync("/api/v1/workflows", Workflow(deadline, "wait", ask ? this.receiver.Urls.Single() : null, slowBefore, slowAfter, slowLate, askInBody));
         created.StatusCode.Should().Be(HttpStatusCode.Created, await created.Content.ReadAsStringAsync());
         var workflow = (await created.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid();
         var started = await this.admin.PostAsJsonAsync($"/api/v1/workflows/{workflow}/execute", new { });
