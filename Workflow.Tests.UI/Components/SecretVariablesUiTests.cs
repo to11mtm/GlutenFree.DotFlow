@@ -125,6 +125,43 @@ public sealed class SecretVariablesUiTests : TestContext
         cut.Find("[data-testid=settings-keys-warning]").TextContent.Should().Contain("dangerous");
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Settings_ShowsWhereTheKeysLive_WhenTheServerOnlyTellsSignedInCallers(bool remembered)
+    {
+        var auth = new AuthState();
+        var storage = new MemoryStorage();
+        var session = new SessionClient(new FakeSignInServer { Keys = { "key-abc" } }.CreateClient(), auth, storage);
+        this.Services.AddSingleton(auth);
+        this.Services.AddSingleton(session);
+        var api = new FakeHttpMessageHandler(req => Ok(req.Headers.Authorization is not null
+            ? """{ "version": "1", "dataProtection": { "keyStorage": "Folder", "location": "/keys", "warning": null } }"""
+            : """{ "version": "1" }"""));
+        var client = new HttpClient(new AuthMessageHandler(session) { InnerHandler = api })
+        {
+            BaseAddress = new Uri("http://localhost/"),
+        };
+        if (remembered)
+        {
+            _ = storage.SetAsync("dotflow.apikey", "key-abc");
+        }
+
+        this.Services.AddSingleton(new SystemClient(client));
+        this.Services.AddSingleton<ILocalStorage>(storage);
+        this.Services.AddSingleton(new VariablesClient(client));
+
+        var cut = this.RenderComponent<Settings>();
+        if (!remembered)
+        {
+            cut.FindAll("[data-testid=settings-keys]").Should().BeEmpty();
+            cut.Find("#apikey").Change("key-abc");
+            cut.FindAll("button").Single(b => b.TextContent == "Save credential").Click();
+        }
+
+        cut.WaitForAssertion(() => cut.Find("[data-testid=settings-keys]").TextContent.Should().Contain("Folder"));
+    }
+
     [Fact]
     public void TheDesigner_AsksBeforeASaveTurnsStoredVariablesSecret()
     {

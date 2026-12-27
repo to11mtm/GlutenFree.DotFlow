@@ -15,6 +15,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.Options;
+using Workflow.Api.Auth;
 using Workflow.Core.Models;
 using Workflow.Modules.Database.Abstractions;
 using Workflow.Modules.Database.Catalog;
@@ -44,16 +45,19 @@ public static class DatabaseLinqEndpoints
 
         linq.MapPost("/validate", ValidateHandler)
             .WithName("ValidateLinq")
+            .RequireAuthorization(AuthConstants.WorkflowWritePolicy)
             .WithSummary("Compile a typed linq body without persisting; returns diagnostics")
             .Produces<ValidateResponse>(StatusCodes.Status200OK);
 
         linq.MapPost("/preview", PreviewHandler)
             .WithName("PreviewLinq")
+            .RequireAuthorization(AuthConstants.WorkflowWritePolicy)
             .WithSummary("Compile + run a typed linq body against a seeded rollback-only sandbox")
             .Produces<PreviewResponse>(StatusCodes.Status200OK);
 
         linq.MapPost("/preview-live", PreviewLiveHandler)
             .WithName("PreviewLinqLive")
+            .RequireAuthorization(AuthConstants.WorkflowWritePolicy)
             .WithSummary("Compile + run a typed linq body against the real connection in an always-rolled-back transaction")
             .Produces<PreviewResponse>(StatusCodes.Status200OK)
             .Produces(StatusCodes.Status400BadRequest)
@@ -62,6 +66,7 @@ public static class DatabaseLinqEndpoints
 
         linq.MapPost("/compile", CompileHandler)
             .WithName("CompileLinq")
+            .RequireAuthorization(AuthConstants.WorkflowWritePolicy)
             .WithSummary("Compile + cache a typed linq body (trusted-author gated); returns the blob key")
             .Produces<CompileResponse>(StatusCodes.Status200OK)
             .Produces<ValidateResponse>(StatusCodes.Status400BadRequest)
@@ -70,6 +75,7 @@ public static class DatabaseLinqEndpoints
         app.MapPost("/api/database/catalog/{connectionId}/import", CatalogImportHandler)
             .WithTags("Database Linq")
             .WithName("ImportCatalog")
+            .RequireAuthorization(AuthConstants.WorkflowWritePolicy)
             .WithSummary("Introspect a connection's schema and populate the workflow table catalog")
             .Produces<CatalogImportResponse>(StatusCodes.Status200OK)
             .Produces(StatusCodes.Status404NotFound);
@@ -78,12 +84,14 @@ public static class DatabaseLinqEndpoints
         app.MapGet("/api/database/catalog/{connectionId}", CatalogListHandler)
             .WithTags("Database Linq")
             .WithName("ListCatalog")
+            .RequireAuthorization(AuthConstants.WorkflowReadPolicy)
             .WithSummary("List the catalogued tables (with columns) for a named connection")
             .Produces<CatalogTableDto[]>(StatusCodes.Status200OK);
 
         app.MapPut("/api/database/catalog/{connectionId}/{tableName}", CatalogUpsertHandler)
             .WithTags("Database Linq")
             .WithName("UpsertCatalogTable")
+            .RequireAuthorization(AuthConstants.WorkflowWritePolicy)
             .WithSummary("Manually define or update a catalogued table for a named connection")
             .Produces<CatalogTableDto>(StatusCodes.Status200OK)
             .Produces(StatusCodes.Status400BadRequest);
@@ -91,6 +99,7 @@ public static class DatabaseLinqEndpoints
         app.MapDelete("/api/database/catalog/{connectionId}/{tableName}", CatalogRemoveHandler)
             .WithTags("Database Linq")
             .WithName("RemoveCatalogTable")
+            .RequireAuthorization(AuthConstants.WorkflowWritePolicy)
             .WithSummary("Remove a catalogued table")
             .Produces(StatusCodes.Status204NoContent)
             .Produces(StatusCodes.Status404NotFound);

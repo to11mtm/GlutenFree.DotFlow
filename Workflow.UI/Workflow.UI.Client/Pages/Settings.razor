@@ -97,6 +97,12 @@
         await SavedCredential.RestoreAsync(Auth, Storage);
         this.token = Auth.Token ?? string.Empty;
 
+        // After the credential: a server that requires a sign-in tells nobody else about its keys.
+        await LoadKeys();
+    }
+
+    private async Task LoadKeys()
+    {
         try
         {
             this.keys = await System.GetKeyStorageAsync();
@@ -135,6 +141,7 @@
         }
 
         Toasts.Success("Credential saved");
+        await LoadKeys();
     }
 
     private async Task Clear()
