@@ -81,7 +81,7 @@ public sealed class WorkflowMessagePackSerializer : Serializer
         if (type == typeof(PlaceExecution))
         {
             var wire = MessagePackSerializer.Deserialize<PlaceExecutionWire>(bytes, MsgPack2Setup.WorkflowOptions)!;
-            return new PlaceExecution(wire.ExecutionId, WireValues.FromWire(wire.Create), wire.Hops);
+            return new PlaceExecution(wire.ExecutionId, WireValues.FromWire(wire.Create));
         }
 
         if (IsJsonModel(type))
@@ -102,7 +102,7 @@ public sealed class WorkflowMessagePackSerializer : Serializer
         if (obj is PlaceExecution place)
         {
             return MessagePackSerializer.Serialize(
-                new PlaceExecutionWire(place.ExecutionId, WireValues.ToWire(place.Create), place.Hops),
+                new PlaceExecutionWire(place.ExecutionId, WireValues.ToWire(place.Create)),
                 MsgPack2Setup.WorkflowOptions);
         }
 

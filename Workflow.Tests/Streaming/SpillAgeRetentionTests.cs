@@ -23,6 +23,7 @@ using Workflow.Modules.Streaming;
 using Workflow.Persistence.Abstractions;
 using Workflow.Persistence.Models;
 using Xunit;
+using Workflow.Tests.Persistence;
 
 /// <summary>
 /// §9.6 (B2) — with no execution history to key retention to, the spill sweeper falls back to the
@@ -84,7 +85,7 @@ public sealed class SpillAgeRetentionTests
     {
         var running = Guid.NewGuid();
         var store = new AgedSpillStore { [running] = Now.AddDays(-10) };
-        var history = new OneRecordHistory(new ExecutionRecord(running, Guid.NewGuid(), ExecutionState.Running, Now.AddHours(-1)));
+        var history = new InMemoryExecutionHistory { [running] = new ExecutionRecord(running, Guid.NewGuid(), ExecutionState.Running, Now.AddHours(-1)) };
 
         (await Service(store, history).SweepAsync()).Should().Be(0);
 
@@ -107,7 +108,7 @@ public sealed class SpillAgeRetentionTests
     public async Task WithHistory_DoesNotWarn()
     {
         var logger = new CapturingLogger();
-        var service = Service(new AgedSpillStore(), new OneRecordHistory(null), logger);
+        var service = Service(new AgedSpillStore(), new InMemoryExecutionHistory(), logger);
 
         await service.StartAsync(CancellationToken.None);
         await service.StopAsync(CancellationToken.None);
@@ -277,29 +278,6 @@ public sealed class SpillAgeRetentionTests
 
             await Task.CompletedTask;
         }
-    }
-
-    /// <summary>A history holding at most one execution record.</summary>
-    private sealed class OneRecordHistory : IExecutionHistoryRepository
-    {
-        private readonly ExecutionRecord? record;
-
-        public OneRecordHistory(ExecutionRecord? record) => this.record = record;
-
-        public Task<ExecutionRecord?> GetExecutionAsync(Guid executionId, CancellationToken ct = default)
-            => Task.FromResult(this.record?.ExecutionId == executionId ? this.record : null);
-
-        public Task<Guid> CreateExecutionAsync(ExecutionRecord record, CancellationToken ct = default) => throw new NotSupportedException();
-
-        public Task UpdateExecutionStatusAsync(Guid executionId, ExecutionState state, DateTimeOffset? endTime = null, string? error = null, CancellationToken ct = default)
-            => throw new NotSupportedException();
-
-        public Task<PagedResult<ExecutionRecord>> GetExecutionsForWorkflowAsync(Guid workflowId, ExecutionFilter filter, Pagination pagination, CancellationToken ct = default)
-            => throw new NotSupportedException();
-
-        public Task RecordNodeExecutionAsync(NodeExecutionRecord nodeRecord, CancellationToken ct = default) => throw new NotSupportedException();
-
-        public Task<IReadOnlyList<NodeExecutionRecord>> GetNodeExecutionsAsync(Guid executionId, CancellationToken ct = default) => throw new NotSupportedException();
     }
 
     private sealed class CapturingLogger : ILogger<SpillCleanupHostedService>

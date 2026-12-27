@@ -85,6 +85,7 @@ public sealed class ExecutionPlacementTests : IAsyncLifetime
         var created = await this.harness.StartRunAsync(node);
         await ClusterHarness.Eventually(() => this.harness.Executors.ContainsKey(created.ExecutionId));
         await ClusterHarness.Eventually(async () => (await this.harness.Ownership.GetAsync(created.ExecutionId)) is not null);
+        await ClusterHarness.Eventually(async () => (await this.harness.History.GetExecutionAsync(created.ExecutionId)) is not null, because: "the fake executor doesn't wait for its begin");
 
         this.harness.Executors[created.ExecutionId].Actor.Tell(new FakeExecutor.Complete());
 

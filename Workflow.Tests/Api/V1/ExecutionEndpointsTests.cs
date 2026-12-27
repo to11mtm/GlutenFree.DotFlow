@@ -16,6 +16,7 @@ using FluentAssertions;
 using LanguageExt;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Workflow.Core.Models;
 using Workflow.Persistence.Sqlite.Serialization;
 using Xunit;
@@ -211,6 +212,38 @@ public sealed class ExecutionEndpointsTests : IClassFixture<ExecutionEndpointsTe
         body.GetProperty("workflowId").GetGuid().Should().Be(wfId);
         body.GetProperty("state").GetString().Should().Be("Completed");
         body.GetProperty("durationMs").GetDouble().Should().BeGreaterThanOrEqualTo(0);
+    }
+
+    [Theory]
+    [InlineData("execute")]
+    [InlineData("execute/sync")]
+    public async Task Execute_WhenTheServerCannotStartRuns_Returns503(string endpoint)
+    {
+        var refused = new Workflow.Api.Execution.StartResult(false, Guid.Empty, new[] { "The server is shutting down." }) { Unavailable = true };
+        var service = new Moq.Mock<Workflow.Api.Execution.IWorkflowExecutionService>();
+        service.SetReturnsDefault(Task.FromResult(refused));
+        service.SetReturnsDefault(Task.FromResult<(Workflow.Api.Execution.StartResult, Workflow.Api.Execution.ExecutionStatusResult?, bool)>((refused, null, false)));
+        using var host = this.factory.WithWebHostBuilder(b => b.ConfigureServices(s => s.AddSingleton(service.Object)));
+
+        var resp = await host.CreateClient().PostAsJsonAsync($"/api/v1/workflows/{Guid.NewGuid()}/{endpoint}", new { inputs = new { } });
+
+        resp.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+        (await resp.Content.ReadAsStringAsync()).Should().Contain("shutting down");
+    }
+
+    [Fact]
+    public async Task ARun_HasOneRecord_UnderTheIdItWasAcceptedWith()
+    {
+        var client = this.factory.CreateClient();
+        var wfId = await this.CreateWorkflowAsync(client, "one-record-" + Guid.NewGuid().ToString("N"));
+        var start = await client.PostAsJsonAsync($"/api/v1/workflows/{wfId}/execute/sync?timeoutSeconds=30", new { inputs = new { } });
+        var execId = (await start.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("executionId").GetGuid();
+
+        var history = this.factory.Services.GetRequiredService<Workflow.Persistence.Abstractions.IExecutionHistoryRepository>();
+        var runs = await history.GetExecutionsForWorkflowAsync(
+            wfId, Workflow.Persistence.Models.ExecutionFilter.None, new Workflow.Persistence.Models.Pagination(1, 10));
+
+        runs.Items.Should().ContainSingle().Which.ExecutionId.Should().Be(execId);
     }
 
     [Fact]

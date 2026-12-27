@@ -332,12 +332,13 @@ public sealed class NatsProviderTests : IAsyncLifetime
         var record = new ExecutionRecord(Guid.NewGuid(), Guid.NewGuid(), ExecutionState.Pending, DateTimeOffset.UtcNow);
         var id = await _provider.ExecutionHistory.CreateExecutionAsync(record);
 
-        await _provider.ExecutionHistory.UpdateExecutionStatusAsync(id, ExecutionState.Running);
+        (await _provider.ExecutionHistory.BeginExecutionAsync(
+            new ExecutionRecord(id, record.WorkflowId, ExecutionState.Running, DateTimeOffset.UtcNow, BeginToken: Guid.NewGuid()))).Should().BeTrue();
         var running = await _provider.ExecutionHistory.GetExecutionAsync(id);
         running!.State.Should().Be(ExecutionState.Running);
 
         var completedAt = DateTimeOffset.UtcNow;
-        await _provider.ExecutionHistory.UpdateExecutionStatusAsync(id, ExecutionState.Completed, completedAt);
+        await _provider.ExecutionHistory.EndExecutionAsync(id, ExecutionState.Completed, completedAt);
         var completed = await _provider.ExecutionHistory.GetExecutionAsync(id);
         completed!.State.Should().Be(ExecutionState.Completed);
         completed.CompletedAt.Should().BeCloseTo(completedAt, TimeSpan.FromSeconds(1));

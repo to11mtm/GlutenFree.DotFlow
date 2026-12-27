@@ -228,12 +228,16 @@ public partial class WorkflowExecutor
     /// The sink says another node owns this execution: stop at once. No node starts, no terminal event
     /// is published and nothing is written to the history or state stores.
     /// </summary>
-    private void LoseOwnership()
+    private void LoseOwnership() => StandDown("it is owned by another node now");
+
+    // Stops without writing anything: the run is someone else's.
+    private void StandDown(string reason)
     {
         _ownershipLost = true;
         _log.Warning(
-            "🚫 Execution {ExecutionId} is owned by another node now; stopping without writing anything",
-            _executionId);
+            "🚫 Execution {ExecutionId} is not run here: {Reason}; stopping without writing anything",
+            _executionId,
+            reason);
 
         _gate?.Clear();
         _pendingConstructStarts.Clear();
@@ -246,7 +250,7 @@ public partial class WorkflowExecutor
 
         _nodeActors.Clear();
         _runningNodes = LanguageExt.HashSet<string>.Empty;
-        StopSelf("execution ownership lost");
+        StopSelf(reason);
     }
 
     #region Capture

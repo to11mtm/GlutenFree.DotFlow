@@ -10,17 +10,60 @@ using Workflow.Persistence.Models;
 /// <summary>
 /// 📊 Repository for tracking workflow execution history and per-node execution records~ ✨💖
 /// </summary>
+/// <remarks>
+/// A run is accepted, begun and ended, each with a conditional write, so two executors can't both run it and its
+/// first result can't be replaced. A failed call throws; a returned "no" always means that the condition didn't hold.
+/// </remarks>
 public interface IExecutionHistoryRepository
 {
-    /// <summary>Creates a new execution record and returns its ID~ 🚀.</summary>
+    /// <summary>
+    /// Inserts a record as it is and returns its ID. For a run that is started, use <see cref="AcceptExecutionAsync"/>
+    /// and <see cref="BeginExecutionAsync"/>.
+    /// </summary>
     Task<Guid> CreateExecutionAsync(ExecutionRecord record, CancellationToken ct = default);
 
-    /// <summary>Updates an execution's state and optional end time / error~ 🔄.</summary>
-    Task UpdateExecutionStatusAsync(
+    /// <summary>Records a run that is about to be started, as <see cref="ExecutionState.Pending"/>. Its inputs are ignored.</summary>
+    /// <param name="record">The run.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns><c>false</c> when there already is a run with this id; nothing is changed then.</returns>
+    Task<bool> AcceptExecutionAsync(ExecutionRecord record, CancellationToken ct = default);
+
+    /// <summary>
+    /// Turns a pending run into a running one, with the start time, inputs, revision and begin token of
+    /// <paramref name="record"/>. A run that nobody accepted is inserted. Only one executor gets <c>true</c>, and it
+    /// gets it again when it repeats the call with the same begin token.
+    /// </summary>
+    /// <param name="record">The run, with a <c>BeginToken</c> that no other executor has.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns><c>false</c> when another executor has the run or it already ended: don't run it.</returns>
+    Task<bool> BeginExecutionAsync(ExecutionRecord record, CancellationToken ct = default);
+
+    /// <summary>Records how a run ended, unless it already has an end: the first result stays.</summary>
+    /// <param name="executionId">The run.</param>
+    /// <param name="state">A terminal state.</param>
+    /// <param name="endTime">When it ended.</param>
+    /// <param name="error">Why, for a failed or cancelled run.</param>
+    /// <param name="onlyFrom">Ends the run only if it is in this state (<c>null</c>: any unfinished state).</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns>Whether this call ended it.</returns>
+    Task<EndExecutionResult> EndExecutionAsync(
         Guid executionId,
         ExecutionState state,
-        DateTimeOffset? endTime = null,
+        DateTimeOffset endTime,
         string? error = null,
+        ExecutionState? onlyFrom = null,
+        CancellationToken ct = default);
+
+    /// <summary>Gets the oldest runs of all workflows in <paramref name="state"/> that started before a time.</summary>
+    /// <param name="state">The state, usually an unfinished one.</param>
+    /// <param name="startedBefore">The time (exclusive).</param>
+    /// <param name="limit">The most runs to return.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns>The runs, oldest first.</returns>
+    Task<IReadOnlyList<ExecutionRecord>> GetExecutionsInStateAsync(
+        ExecutionState state,
+        DateTimeOffset startedBefore,
+        int limit,
         CancellationToken ct = default);
 
     /// <summary>Gets an execution record by ID. Returns <c>null</c> if not found~ 🔍.</summary>

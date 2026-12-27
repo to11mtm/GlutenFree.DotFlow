@@ -408,8 +408,8 @@ flowchart TB
         Start["Run button · API · webhook"]
         Load["WorkflowSupervisor loads the current revision,<br/>or exactly the one asked for"]
         Check{"Workflow and<br/>modules valid?"}
-        Refuse["Refused — no run"]
-        Exec["WorkflowExecutor<br/>runs the steps, routes their outputs"]
+        Refuse["Refused — recorded as Failed"]
+        Exec["WorkflowExecutor<br/>begins the run record, then runs the steps"]
         End(["Completed · Failed · Cancelled"])
         Start --> Load --> Check
         Check -- no --> Refuse
@@ -425,16 +425,18 @@ flowchart TB
     Cancel["Cancel"]
 
     Tx --> Load
-    Exec -- "records as it goes (best effort)" --> Hist
+    Start -- "accept: Pending" --> Hist
+    Exec -- "begin and end (must succeed),<br/>steps (best effort)" --> Hist
     Exec -. "live events (SignalR)" .-> View
     Tx --> Audit
     Cancel -- "audit row first" --> Audit
     Cancel -- "then" --> Exec
 ```
 
-History writes are **best effort**: if the store fails, the run continues and the history can have gaps. The audit log is
-strict: if its row can't be written, the change or the cancel doesn't happen. With workflows in NATS there is no audit log, and
-a save is two writes in an order that is safe to interrupt, instead of one transaction. Plan 13 (G3) makes the run record strict as well.
+The **run record is strict**: no step runs before the record says the run began, and the end is written again until it is saved.
+The records of single steps are **best effort**: if the store fails, the run continues and they can have gaps. The audit log is
+strict too: if its row can't be written, the change or the cancel doesn't happen. With workflows in NATS there is no audit log, and
+a save is two writes in an order that is safe to interrupt, instead of one transaction.
 
 ---
 
@@ -500,8 +502,8 @@ section, which lists concrete code-level issues found while writing it. The
 - **The UI deliberately shares no code.** `Workflow.UI.Client` doesn't reference `Workflow.Core`,
   which keeps a future React port additive. DTOs and graph logic (`StreamGraph`, split preview) are
   mirrored and kept honest by drift-guard tests.
-- **History is a copy, not the truth.** The state of a run lives in its executor, and history writes are best effort. Making
-  the run record come first is step G3 of [plan 13](plans/13-run-groundwork.md).
+- **The run record decides who runs and how it ended; the rest of history is a copy.** The steps of a run live in its executor,
+  and their records are best effort. See G3 in [plan 13](plans/13-run-groundwork.md).
 - **Roslyn is quarantined.** Everything that compiles user C# (Scripting.Roslyn, Database.Linq,
   Transform.Script) sits outside the core module assembly and is wired by the host.
   `AddDatabaseModules()` is also registered separately, to avoid a circular reference.

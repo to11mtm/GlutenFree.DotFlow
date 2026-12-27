@@ -371,9 +371,9 @@ public partial class WorkflowExecutor : ReceiveActor
         Receive<Terminated>(HandleTerminated);
         Receive<SubGraphCompleted>(HandleErrorHandlerCompleted);
         Receive<SubGraphFailed>(HandleErrorHandlerFailed);
-        Receive<PersistenceExecutionCreated>(HandleExecutionRecordCreated);
+        Receive<RunBegun>(HandleRunBegun);
         Receive<PersistenceNodeRecorded>(HandlePersistenceNodeRecorded);
-        Receive<PersistenceExecutionStatusUpdated>(HandlePersistenceExecutionStatusUpdated);
+        Receive<RunEndWritten>(HandleRunEndWritten);
         Receive<PersistenceSnapshotSaved>(HandlePersistenceSnapshotSaved);
         Receive<PersistenceVariableUpdatesSaved>(HandlePersistenceVariableUpdatesSaved);
         Receive<TerminalGraceElapsed>(_ =>
@@ -381,7 +381,7 @@ public partial class WorkflowExecutor : ReceiveActor
             _graceElapsed = true;
             TryStopWhenDrained();
         });
-        Receive<TerminalStopTimedOut>(_ => StopSelf("persistence acks timed out"));
+        Receive<TerminalStopTimedOut>(_ => HandleTerminalStopTimedOut());
         Receive<VariablesHydrated>(HandleVariablesHydrated);
         Receive<CheckpointFlush>(HandleCheckpointFlush);
         Receive<CheckpointSaved>(HandleCheckpointSaved);
@@ -726,7 +726,7 @@ public partial class WorkflowExecutor : ReceiveActor
         }
 
         LogVariableWarnings();
-        QueueCreateExecutionRecord(now);
+        QueueBeginRun(now);
     }
 
     /// <summary>
@@ -789,7 +789,7 @@ public partial class WorkflowExecutor : ReceiveActor
         }
 
         LogVariableWarnings();
-        QueueCreateExecutionRecord(_startedAt);
+        QueueBeginRun(_startedAt);
     }
 
     private void LogVariableWarnings()
@@ -798,22 +798,6 @@ public partial class WorkflowExecutor : ReceiveActor
         {
             _log.Warning("⚠️ {Warning}", warning);
         }
-    }
-
-    private void HandleExecutionRecordCreated(PersistenceExecutionCreated message)
-    {
-        _executionRecordReady = message.Success;
-
-        if (!message.Success)
-        {
-            _log.Warning(
-                "⚠️ Failed to persist execution start record for {ExecutionId}: {Error}. Continuing with in-memory execution~",
-                _executionId,
-                message.Error ?? "unknown error");
-        }
-
-        StartInitialNodes();
-        OnPersistenceAck();
     }
 
     private void StartInitialNodes()
@@ -2280,7 +2264,7 @@ public partial class WorkflowExecutor : ReceiveActor
         TransitionExecutionState(ExecutionState.Cancelled, now, message.Description);
         _context = _context with { EndTime = Option<DateTimeOffset>.Some(now) };
         _executionTimer.Stop();
-        QueueUpdateExecutionStatus(ExecutionState.Cancelled, now, message.Description);
+        QueueEndRun(ExecutionState.Cancelled, now, message.Description);
 
         // Save final snapshot~ 💾
         SaveSnapshotAsync();
@@ -2366,23 +2350,17 @@ public partial class WorkflowExecutor : ReceiveActor
     /// </summary>
     private void SaveSnapshotAsync()
     {
-        if (_ownershipLost || (_stateStore == null && _executionHistoryRepository == null))
+        if (_ownershipLost || _stateStore == null)
         {
             return;
         }
 
         var snapshot = _context;
 
-        // 🔒 §10.6 — the history copy of the error hides secrets; the state-store snapshot stays
-        // verbatim (resume needs it; storage at rest is out of scope, plan 03 Finding D)~
-        // (IfNoneUnsafe: LanguageExt's Match throws when a branch returns null.)
-        var historyError = Secrets.Text(snapshot.Error.IfNoneUnsafe((string?)null));
-
         _pendingPersistence++;
         Task.Run(
             async () =>
             {
-                var errors = new List<string>();
                 try
                 {
                     if (!await StillOwnedAsync().ConfigureAwait(false))
@@ -2395,39 +2373,15 @@ public partial class WorkflowExecutor : ReceiveActor
                     return new PersistenceSnapshotSaved(false, $"ownership check failed: {ex.Message}");
                 }
 
-                if (_executionHistoryRepository != null
-                    && _executionRecordReady
-                    && snapshot.EndTime.IsSome)
+                try
                 {
-                    try
-                    {
-                        await _executionHistoryRepository.UpdateExecutionStatusAsync(
-                            _executionId,
-                            snapshot.State,
-                            snapshot.EndTime.Match(Some: x => (DateTimeOffset?)x, None: () => null),
-                            historyError).ConfigureAwait(false);
-                    }
-                    catch (Exception ex)
-                    {
-                        errors.Add($"execution history update failed: {ex.Message}");
-                    }
+                    await _stateStore.SaveSnapshotAsync(snapshot).ConfigureAwait(false);
+                    return new PersistenceSnapshotSaved(true);
                 }
-
-                if (_stateStore != null)
+                catch (Exception ex)
                 {
-                    try
-                    {
-                        await _stateStore.SaveSnapshotAsync(snapshot).ConfigureAwait(false);
-                    }
-                    catch (Exception ex)
-                    {
-                        errors.Add($"snapshot store save failed: {ex.Message}");
-                    }
+                    return new PersistenceSnapshotSaved(false, $"snapshot store save failed: {ex.Message}");
                 }
-
-                return errors.Count == 0
-                    ? new PersistenceSnapshotSaved(true)
-                    : new PersistenceSnapshotSaved(false, string.Join(" | ", errors));
             }).PipeTo(Self);
     }
 
@@ -2570,7 +2524,7 @@ public partial class WorkflowExecutor : ReceiveActor
             _completedNodes.Count,
             _definition.Nodes.Count);
 
-        QueueUpdateExecutionStatus(ExecutionState.Completed, now);
+        QueueEndRun(ExecutionState.Completed, now);
 
         // Save final snapshot~ 💾
         SaveSnapshotAsync();
@@ -2618,7 +2572,7 @@ public partial class WorkflowExecutor : ReceiveActor
             _executionTimer.ElapsedMilliseconds,
             error.Message);
 
-        QueueUpdateExecutionStatus(ExecutionState.Failed, now, error.Message);
+        QueueEndRun(ExecutionState.Failed, now, error.Message);
 
         // Save final snapshot~ 💾
         SaveSnapshotAsync();
@@ -3059,6 +3013,9 @@ public partial class WorkflowExecutor : ReceiveActor
 
         if (!_isRestarting)
         {
+            // Nobody is left to hear the answer of a begin or end that is still being retried.
+            _recordRetries.Cancel();
+
             // True shutdown — clean up running node actors~ 🛑
             if (_nodeActors.Count > 0)
             {
@@ -3125,40 +3082,6 @@ public partial class WorkflowExecutor : ReceiveActor
     // A node that was frozen or cut off can wake up after another node took its run over. Whatever it still writes
     // about the run must not overwrite what the new owner wrote, so ask first. Always true without clustering.
     private async Task<bool> StillOwnedAsync() => _stillOwned is null || await _stillOwned().ConfigureAwait(false);
-
-    private void QueueCreateExecutionRecord(DateTimeOffset startedAt)
-    {
-        _pendingPersistence++;
-        if (_executionHistoryRepository == null)
-        {
-            Self.Tell(new PersistenceExecutionCreated(true));
-            return;
-        }
-
-        var inputsCopy = Secrets.Map(new Dictionary<string, object?>(_workflowInputs));
-
-        Task.Run(
-            async () =>
-            {
-                try
-                {
-                    await _executionHistoryRepository.CreateExecutionAsync(new ExecutionRecord(
-                        ExecutionId: _executionId,
-                        WorkflowId: _definition.Id,
-                        State: ExecutionState.Running,
-                        StartedAt: startedAt,
-                        Inputs: inputsCopy,
-                        TriggeredBy: _triggeredBy,
-                        WorkflowRevision: _definition.Revision)).ConfigureAwait(false);
-
-                    return new PersistenceExecutionCreated(true);
-                }
-                catch (Exception ex)
-                {
-                    return new PersistenceExecutionCreated(false, ex.Message);
-                }
-            }).PipeTo(Self);
-    }
 
     private void QueueRecordNodeExecution(NodeExecutionRecord nodeRecord)
     {
@@ -3237,41 +3160,6 @@ public partial class WorkflowExecutor : ReceiveActor
             }).PipeTo(Self);
     }
 
-    private void QueueUpdateExecutionStatus(ExecutionState state, DateTimeOffset? endTime = null, string? error = null)
-    {
-        if (_executionHistoryRepository == null || !_executionRecordReady)
-        {
-            return;
-        }
-
-        var redactedError = Secrets.Text(error);
-
-        _pendingPersistence++;
-        Task.Run(
-            async () =>
-            {
-                try
-                {
-                    if (!await StillOwnedAsync().ConfigureAwait(false))
-                    {
-                        return new PersistenceExecutionStatusUpdated(state, false, NoLongerOwned);
-                    }
-
-                    await _executionHistoryRepository.UpdateExecutionStatusAsync(
-                        _executionId,
-                        state,
-                        endTime,
-                        redactedError).ConfigureAwait(false);
-
-                    return new PersistenceExecutionStatusUpdated(state, true);
-                }
-                catch (Exception ex)
-                {
-                    return new PersistenceExecutionStatusUpdated(state, false, ex.Message);
-                }
-            }).PipeTo(Self);
-    }
-
     private void HandlePersistenceNodeRecorded(PersistenceNodeRecorded message)
     {
         OnPersistenceAck();
@@ -3280,19 +3168,6 @@ public partial class WorkflowExecutor : ReceiveActor
             _log.Warning(
                 "⚠️ Failed to persist node execution record for node {NodeId} in execution {ExecutionId}: {Error}",
                 message.NodeId,
-                _executionId,
-                message.Error ?? "unknown error");
-        }
-    }
-
-    private void HandlePersistenceExecutionStatusUpdated(PersistenceExecutionStatusUpdated message)
-    {
-        OnPersistenceAck();
-        if (!message.Success)
-        {
-            _log.Warning(
-                "⚠️ Failed to persist execution status {State} for {ExecutionId}: {Error}",
-                message.State,
                 _executionId,
                 message.Error ?? "unknown error");
         }
@@ -3327,8 +3202,6 @@ public partial class WorkflowExecutor : ReceiveActor
         }
     }
 
-    private sealed record PersistenceExecutionCreated(bool Success, string? Error = null);
-
     private sealed class TerminalGraceElapsed
     {
         public static readonly TerminalGraceElapsed Instance = new();
@@ -3340,8 +3213,6 @@ public partial class WorkflowExecutor : ReceiveActor
     }
 
     private sealed record PersistenceNodeRecorded(string NodeId, bool Success, string? Error = null);
-
-    private sealed record PersistenceExecutionStatusUpdated(ExecutionState State, bool Success, string? Error = null);
 
     private sealed record PersistenceSnapshotSaved(bool Success, string? Error = null);
 

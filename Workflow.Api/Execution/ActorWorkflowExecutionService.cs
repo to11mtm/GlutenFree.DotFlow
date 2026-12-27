@@ -31,8 +31,7 @@ public sealed class ActorWorkflowExecutionService : IWorkflowExecutionService
     private readonly IWorkflowRepository workflows;
     private readonly IExecutionHistoryRepository history;
     private readonly IAuditLog? audit;
-    private readonly IWorkflowMetrics metrics;
-    private readonly bool clustered;
+    private readonly RunStarter starter;
     private readonly ILogger<ActorWorkflowExecutionService> logger;
 
     /// <summary>Initializes a new instance of the <see cref="ActorWorkflowExecutionService"/> class~ 🚀.</summary>
@@ -55,8 +54,7 @@ public sealed class ActorWorkflowExecutionService : IWorkflowExecutionService
         this.supervisor = supervisor;
         this.workflows = workflows;
         this.history = history;
-        this.metrics = metrics;
-        this.clustered = cluster is { Enabled: true };
+        this.starter = new RunStarter(supervisor, history, metrics, cluster is { Enabled: true }, logger);
         this.logger = logger;
         this.audit = audit;
     }
@@ -91,38 +89,15 @@ public sealed class ActorWorkflowExecutionService : IWorkflowExecutionService
             definition = requested;
         }
 
-        var inputMap = inputs.Aggregate(
-            HashMap<string, object?>.Empty,
-            (acc, kv) => acc.Add(kv.Key, kv.Value));
-
-        using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        linkedCts.CancelAfter(AskTimeout);
-
-        try
-        {
-            var response = await this.supervisor.ActorRef
-                .Ask<IWorkflowMessage>(
-                    new CreateWorkflowInstance(definition.Id, definition, inputMap, options, revision),
-                    Timeout.InfiniteTimeSpan, // the linked token is the timeout (Akka 1.6 defaults to 5s)~
-                    cancellationToken: linkedCts.Token)
-                .ConfigureAwait(false);
-
-            return response switch
-            {
-                WorkflowInstanceCreated created => this.OnStarted(created.ExecutionId),
-                WorkflowInstanceCreationFailed failed => new StartResult(false, Guid.Empty, failed.Errors.ToArray()),
-                _ => new StartResult(false, Guid.Empty, new[] { $"Unexpected supervisor response: {response.GetType().Name}" }),
-            };
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
-        {
-            this.logger.LogError(ex, "🚀 Failed to start workflow {WorkflowId}", definitionId);
-            return new StartResult(false, Guid.Empty, new[] { $"Failed to start execution: {ex.Message}" });
-        }
+        return await this.starter.StartAsync(definition, inputs, options, revision, ct).ConfigureAwait(false);
     }
 
     /// <inheritdoc/>
     public async Task<ExecutionStatusResult?> GetStatusAsync(Guid executionId, CancellationToken ct = default)
+        => (await this.FindAsync(executionId, ct).ConfigureAwait(false)).Status;
+
+    // Live: an executor answered. Otherwise the status is what history says.
+    private async Task<(ExecutionStatusResult? Status, bool Live)> FindAsync(Guid executionId, CancellationToken ct)
     {
         // 1️⃣ Try the live actor status~
         using (var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(ct))
@@ -134,7 +109,7 @@ public sealed class ActorWorkflowExecutionService : IWorkflowExecutionService
                     .Ask<WorkflowStatusResponse>(new GetWorkflowStatus(executionId), Timeout.InfiniteTimeSpan, cancellationToken: linkedCts.Token)
                     .ConfigureAwait(false);
 
-                return FromLiveStatus(status);
+                return (FromLiveStatus(status), true);
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
             {
@@ -147,19 +122,19 @@ public sealed class ActorWorkflowExecutionService : IWorkflowExecutionService
         var record = await this.history.GetExecutionAsync(executionId, ct).ConfigureAwait(false);
         if (record is null)
         {
-            return null;
+            return (null, false);
         }
 
         // §12.2: finished executors stop, so history is the normal source for done runs — include
         // per-node states (latest record per node; loop bodies record one per iteration)~
         var nodes = await this.history.GetNodeExecutionsAsync(executionId, ct).ConfigureAwait(false);
-        return FromHistory(record, nodes);
+        return (FromHistory(record, nodes), false);
     }
 
     /// <inheritdoc/>
     public async Task<bool> CancelAsync(Guid executionId, ChangeContext change, CancellationToken ct = default)
     {
-        var status = await this.GetStatusAsync(executionId, ct).ConfigureAwait(false);
+        var (status, live) = await this.FindAsync(executionId, ct).ConfigureAwait(false);
         if (status is null)
         {
             return false;
@@ -185,8 +160,19 @@ public sealed class ActorWorkflowExecutionService : IWorkflowExecutionService
                 ct).ConfigureAwait(false);
         }
 
+        var cancel = new CancelExecution(executionId, change.Actor);
+
+        // Accepted but not begun, and no executor to tell: end the record, and whoever would still begin it doesn't.
+        if (!live && status.State == ExecutionState.Pending
+            && await this.history
+                .EndExecutionAsync(executionId, ExecutionState.Cancelled, DateTimeOffset.UtcNow, cancel.Description, onlyFrom: ExecutionState.Pending, ct)
+                .ConfigureAwait(false) == EndExecutionResult.Ended)
+        {
+            return true;
+        }
+
         // Fire-and-forget cancel through the supervisor (the executor doesn't reply to Ask)~ 🛑
-        this.supervisor.ActorRef.Tell(new CancelExecution(executionId, change.Actor));
+        this.supervisor.ActorRef.Tell(cancel);
         return true;
     }
 
@@ -232,19 +218,6 @@ public sealed class ActorWorkflowExecutionService : IWorkflowExecutionService
 
     private static bool IsTerminal(ExecutionState state)
         => state is ExecutionState.Completed or ExecutionState.Failed or ExecutionState.Cancelled;
-
-    private StartResult OnStarted(Guid executionId)
-    {
-        // Terminal outcomes are recorded for every run by ExecutionMetricsRecorder (§9.3), not here —
-        // recording them on the wait path too would double-count sync runs~
-        // With clustering the run may execute on another node, which counts it (ExecutionMetricsRecorder)~
-        if (!this.clustered)
-        {
-            this.metrics.RecordStarted();
-        }
-
-        return new StartResult(true, executionId, Array.Empty<string>());
-    }
 
     private static ExecutionStatusResult FromLiveStatus(WorkflowStatusResponse s)
     {

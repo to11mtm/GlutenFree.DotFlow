@@ -57,29 +57,93 @@ public sealed class NatsExecutionHistoryRepository : IExecutionHistoryRepository
     }
 
     /// <inheritdoc/>
-    public async Task UpdateExecutionStatusAsync(
+    public Task<bool> AcceptExecutionAsync(ExecutionRecord record, CancellationToken ct = default)
+        => TryCreateAsync(record with { State = ExecutionState.Pending, Inputs = null, BeginToken = null }, ct);
+
+    /// <inheritdoc/>
+    public async Task<bool> BeginExecutionAsync(ExecutionRecord record, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(record.BeginToken);
+        var begun = record with { State = ExecutionState.Running };
+        while (true)
+        {
+            if (await GetEntryAsync(record.ExecutionId.ToString(), ct).ConfigureAwait(false) is not { } found)
+            {
+                if (await TryCreateAsync(begun, ct).ConfigureAwait(false))
+                {
+                    return true;
+                }
+
+                continue; // it appeared in between: look at what it is
+            }
+
+            var (existing, revision) = found;
+            if (existing.State == ExecutionState.Running && existing.BeginToken == record.BeginToken)
+            {
+                return true; // this executor's own begin went through and only the answer was lost
+            }
+
+            if (existing.State != ExecutionState.Pending)
+            {
+                return false;
+            }
+
+            if (await TryReplaceAsync(begun with { TriggeredBy = begun.TriggeredBy ?? existing.TriggeredBy }, revision, ct).ConfigureAwait(false))
+            {
+                return true;
+            }
+        }
+    }
+
+    /// <inheritdoc/>
+    public async Task<EndExecutionResult> EndExecutionAsync(
         Guid executionId,
         ExecutionState state,
-        DateTimeOffset? endTime = null,
+        DateTimeOffset endTime,
         string? error = null,
+        ExecutionState? onlyFrom = null,
         CancellationToken ct = default)
     {
-        var existing = await GetExecutionDocAsync(executionId.ToString(), ct).ConfigureAwait(false);
-
-        if (existing is null)
+        ExecutionStates.RequireTerminal(state);
+        while (true)
         {
-            throw new InvalidOperationException($"Execution {executionId} not found~ 😿");
+            if (await GetEntryAsync(executionId.ToString(), ct).ConfigureAwait(false) is not { } found)
+            {
+                return EndExecutionResult.Missing;
+            }
+
+            var (existing, revision) = found;
+            if (existing.State.IsTerminal() || (onlyFrom is { } required && existing.State != required))
+            {
+                return EndExecutionResult.Unchanged;
+            }
+
+            if (await TryReplaceAsync(existing with { State = state, CompletedAt = endTime, Error = error }, revision, ct).ConfigureAwait(false))
+            {
+                return EndExecutionResult.Ended;
+            }
+        }
+    }
+
+    /// <inheritdoc/>
+    public async Task<IReadOnlyList<ExecutionRecord>> GetExecutionsInStateAsync(
+        ExecutionState state,
+        DateTimeOffset startedBefore,
+        int limit,
+        CancellationToken ct = default)
+    {
+        // Reads every run: the store can't search by state.
+        var found = new List<ExecutionRecord>();
+        await foreach (var key in _execStore.GetKeysAsync(cancellationToken: ct).ConfigureAwait(false))
+        {
+            var record = await GetExecutionDocAsync(key, ct).ConfigureAwait(false);
+            if (record is not null && record.State == state && record.StartedAt < startedBefore)
+            {
+                found.Add(record);
+            }
         }
 
-        var updated = existing with
-        {
-            State = state,
-            CompletedAt = endTime ?? existing.CompletedAt,
-            Error = error ?? existing.Error,
-        };
-
-        await _execStore.PutAsync(executionId.ToString(), NatsJsonHelper.Serialize(updated), cancellationToken: ct)
-            .ConfigureAwait(false);
+        return found.OrderBy(r => r.StartedAt).Take(limit).ToList();
     }
 
     /// <inheritdoc/>
@@ -188,23 +252,41 @@ public sealed class NatsExecutionHistoryRepository : IExecutionHistoryRepository
     // ── Helpers ───────────────────────────────────────────────────────────────
 
     private async Task<ExecutionRecord?> GetExecutionDocAsync(string key, CancellationToken ct)
+        => (await GetEntryAsync(key, ct).ConfigureAwait(false))?.Record;
+
+    private async Task<(ExecutionRecord Record, ulong Revision)?> GetEntryAsync(string key, CancellationToken ct)
     {
         try
         {
             var entry = await _execStore.GetEntryAsync<string>(key, cancellationToken: ct)
                 .ConfigureAwait(false);
 
-            if (entry.Operation != NatsKVOperation.Put || entry.Value is null)
-            {
-                return null;
-            }
-
-            return NatsJsonHelper.Deserialize<ExecutionRecord>(entry.Value);
+            return entry.Operation == NatsKVOperation.Put && entry.Value is not null
+                && NatsJsonHelper.Deserialize<ExecutionRecord>(entry.Value) is { } record
+                ? (record, entry.Revision)
+                : null;
         }
-        catch (NatsKVKeyNotFoundException)
+        catch (Exception ex) when (ex is NatsKVKeyNotFoundException or NatsKVKeyDeletedException)
         {
             return null;
         }
     }
-}
 
+    private async Task<bool> TryCreateAsync(ExecutionRecord record, CancellationToken ct)
+    {
+        var result = await _execStore
+            .TryCreateAsync(record.ExecutionId.ToString(), NatsJsonHelper.Serialize(record), cancellationToken: ct)
+            .ConfigureAwait(false);
+        return result.Success
+            || (result.Error is NatsKVCreateException or NatsKVWrongLastRevisionException ? false : throw result.Error);
+    }
+
+    // Writes only if nobody wrote since the revision that was read.
+    private async Task<bool> TryReplaceAsync(ExecutionRecord record, ulong revision, CancellationToken ct)
+    {
+        var result = await _execStore
+            .TryUpdateAsync(record.ExecutionId.ToString(), NatsJsonHelper.Serialize(record), revision, cancellationToken: ct)
+            .ConfigureAwait(false);
+        return result.Success || (result.Error is NatsKVWrongLastRevisionException ? false : throw result.Error);
+    }
+}

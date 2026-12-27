@@ -63,10 +63,10 @@ public sealed class ExecutionMetricsRecorder : IHostedService
         this.listener = this.system.ActorOf(Props.Create(() => new TerminalListener(this.metrics, this.clustered)), "execution-metrics-recorder");
         this.system.EventStream.Subscribe(this.listener, typeof(WorkflowCompleted));
         this.system.EventStream.Subscribe(this.listener, typeof(WorkflowFailed));
+        this.system.EventStream.Subscribe(this.listener, typeof(ExecutionLeftNode));
         if (this.clustered)
         {
             this.system.EventStream.Subscribe(this.listener, typeof(ExecutionStateChanged));
-            this.system.EventStream.Subscribe(this.listener, typeof(ExecutionLeftNode));
         }
 
         return Task.CompletedTask;
@@ -141,6 +141,11 @@ public sealed class ExecutionMetricsRecorder : IHostedService
                         metrics.RecordAbandoned();
                     }
                 });
+            }
+            else
+            {
+                // An executor stood down: the run is another's, or had already ended.
+                this.Receive<ExecutionLeftNode>(_ => metrics.RecordAbandoned());
             }
         }
 

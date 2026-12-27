@@ -13,6 +13,8 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Workflow.Api.Cluster;
+using Workflow.Api.Execution;
+using Workflow.Api.Webhooks;
 using Workflow.Core.Abstractions;
 using Workflow.Core.Models;
 using Workflow.Engine.Actors;
@@ -239,62 +241,58 @@ public sealed class ClusterDrainTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task RunsSubmittedDuringADrain_AllStartOnOtherNodes_ExactlyOnce()
+    public async Task RunsSubmittedDuringADrain_KeepTheirId_AndStartExactlyOnceElsewhere_OnceTheNodeHasLeft()
     {
         var n1 = await this.harness.AddNodeAsync("n1");
         var n2 = await this.harness.AddNodeAsync("n2");
         var n3 = await this.harness.AddNodeAsync("n3");
         _ = n1.Services.Drain.BeginDrain();
 
-        var created = new List<Guid>();
-        for (var i = 0; i < 30; i++)
-        {
-            created.Add((await this.harness.StartRunAsync(new[] { n1, n2, n3 }[i % 3])).ExecutionId);
-        }
+        var starts = Enumerable.Range(0, 30).Select(i => this.StartAsync(new[] { n2, n3 }[i % 2], TimeSpan.FromSeconds(60))).ToArray();
+        await ClusterHarness.Eventually(() => n1.Services.Drain.Postponed > 0, 30, "some of the runs belong to a shard of n1");
+        this.harness.Starts.Should().NotContain(s => s.Node == "n1");
+        await CoordinatedShutdown.Get(n1.System).Run(CoordinatedShutdown.ClrExitReason.Instance);
 
-        await ClusterHarness.Eventually(() => created.All(id => this.harness.Starts.Any(s => s.ExecutionId == id)), 60);
-        await ClusterHarness.StaysFalse(() => this.harness.Starts.Count > created.Count, TimeSpan.FromSeconds(3), "no run starts twice");
-        foreach (var id in created)
-        {
-            var starts = this.harness.Starts.Where(s => s.ExecutionId == id).ToArray();
-            starts.Should().ContainSingle();
-            starts[0].Node.Should().NotBe("n1", because: "n1 is draining");
-        }
+        var results = await Task.WhenAll(starts);
 
-        this.harness.Starts.Should().HaveCount(created.Count, because: "a passed-on run's first id never started anything");
-        var rows = await this.harness.Ownership.ListAsync();
-        rows.Select(r => r.ExecutionId).Should().BeEquivalentTo(created);
-        rows.Should().NotContain(r => r.Owner == n1.Owner);
+        results.Should().OnlyContain(r => r.Success);
+        var ids = results.Select(r => r.ExecutionId).ToArray();
+        await ClusterHarness.StaysFalse(() => this.harness.Starts.Count > ids.Length, TimeSpan.FromSeconds(2), "no run starts twice");
+        this.harness.Starts.Select(s => s.ExecutionId).Should().BeEquivalentTo(ids);
+        this.harness.Starts.Should().NotContain(s => s.Node == "n1", because: "n1 is draining");
+        (await this.harness.Ownership.ListAsync()).Select(r => r.ExecutionId).Should().BeEquivalentTo(ids);
+        (await this.harness.History.GetExecutionsInStateAsync(ExecutionState.Pending, DateTimeOffset.MaxValue, 100))
+            .Should().BeEmpty(because: "every run was started under the id it was accepted with");
     }
 
     [Fact]
-    public async Task DrainingTheLastNode_RefusesTheRun_InsteadOfLooping()
+    public async Task DrainingTheLastNode_RefusesTheRunForNow_AndItStaysPending()
     {
         var n1 = await this.harness.AddNodeAsync("n1");
         _ = n1.Services.Drain.BeginDrain();
 
-        var attempt = () => this.harness.StartRunAsync(n1);
+        var result = await this.StartAsync(n1, TimeSpan.FromSeconds(3));
 
-        (await attempt.Should().ThrowAsync<InvalidOperationException>()).WithMessage("*shutting down*");
-        n1.Services.Drain.Redirected.Should().Be(PlaceExecution.MaxHops, because: "the run was passed on ten times, then refused");
+        (result.Success, result.Unavailable).Should().Be((false, true));
+        n1.Services.Drain.Postponed.Should().BeGreaterThan(1, because: "it was asked again until the time was up");
         this.harness.Starts.Should().BeEmpty();
         (await this.harness.Ownership.ListAsync()).Should().BeEmpty();
+        (await this.harness.History.GetExecutionsInStateAsync(ExecutionState.Pending, DateTimeOffset.MaxValue, 100)).Should().ContainSingle();
     }
 
-    [Theory]
-    [InlineData(PlaceExecution.MaxHops)]
-    [InlineData(PlaceExecution.MaxHops - 1)]
-    public async Task ARunPassedOnEnoughTimes_IsRefusedWithAClearError(int hops)
+    [Fact]
+    public async Task ADrainingNode_AnswersThatTheSameStartCanBeAskedAgain()
     {
         var n1 = await this.harness.AddNodeAsync("n1");
         _ = n1.Services.Drain.BeginDrain();
         var definition = ClusterHarness.Definition();
+        var id = Guid.NewGuid();
 
-        var reply = await n1.Region.Ask<Status.Failure>(
-            new PlaceExecution(Guid.NewGuid(), new CreateWorkflowInstance(definition.Id, definition, HashMap<string, object?>.Empty), hops),
+        var reply = await n1.Region.Ask<StartPostponed>(
+            new PlaceExecution(id, new CreateWorkflowInstance(definition.Id, definition, HashMap<string, object?>.Empty)),
             TimeSpan.FromSeconds(15));
 
-        reply.Cause.Message.Should().Contain("shutting down");
+        reply.ExecutionId.Should().Be(id);
         this.harness.Starts.Should().BeEmpty();
     }
 
@@ -333,6 +331,10 @@ public sealed class ClusterDrainTests : IAsyncLifetime
         (await ClusterDrain.RunAsync(n2.System, n2.Services.Drain, TimeSpan.FromSeconds(60))).Should().Be(DrainOutcome.Skipped);
         (DateTime.UtcNow - started).Should().BeLessThan(TimeSpan.FromSeconds(10));
     }
+
+    private Task<StartResult> StartAsync(TestNode via, TimeSpan limit)
+        => new RunStarter(new WorkflowSupervisorActorRef(via.Supervisor), via.History, null, clustered: true, NullLogger.Instance, limit)
+            .StartAsync(ClusterHarness.Definition(), new Dictionary<string, object?>(), null, null, CancellationToken.None);
 
     private async Task WaitUntilRunningAsync(Guid id)
     {

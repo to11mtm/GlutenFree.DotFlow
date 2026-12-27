@@ -23,6 +23,7 @@ using Workflow.Modules.Abstractions;
 using Workflow.Persistence.Abstractions;
 using Workflow.Persistence.Models;
 using Xunit;
+using Workflow.Tests.Persistence;
 #pragma warning disable SA1204 // StaticElementsMustAppearBeforeInstanceElements
 
 /// <summary>
@@ -44,7 +45,7 @@ public class LoopScopeTests : TestKit
     {
         // Arrange — single-node workflow, capturing history repo
         var captured = new List<NodeExecutionRecord>();
-        var histRepo = new CapturingHistoryRepository(captured);
+        var histRepo = new InMemoryExecutionHistory(captured);
 
         var registry = new InMemoryModuleRegistry(skipValidation: true);
         registry.RegisterModule(new StubPassthroughModule("pass.loop"));
@@ -101,7 +102,7 @@ public class LoopScopeTests : TestKit
     {
         // Arrange
         var captured = new List<NodeExecutionRecord>();
-        var histRepo = new CapturingHistoryRepository(captured);
+        var histRepo = new InMemoryExecutionHistory(captured);
 
         var registry = new InMemoryModuleRegistry(skipValidation: true);
         registry.RegisterModule(new StubPassthroughModule("pass.noloop"));
@@ -151,7 +152,7 @@ public class LoopScopeTests : TestKit
     public void LoopScope_PopBeforeExecution_RecordsHaveNullLoopId()
     {
         var captured = new List<NodeExecutionRecord>();
-        var histRepo = new CapturingHistoryRepository(captured);
+        var histRepo = new InMemoryExecutionHistory(captured);
 
         var registry = new InMemoryModuleRegistry(skipValidation: true);
         registry.RegisterModule(new StubPassthroughModule("pass.pop"));
@@ -201,7 +202,7 @@ public class LoopScopeTests : TestKit
     public void LoopScope_Nested_InnerScopeStampsWhenActive()
     {
         var captured = new List<NodeExecutionRecord>();
-        var histRepo = new CapturingHistoryRepository(captured);
+        var histRepo = new InMemoryExecutionHistory(captured);
 
         var registry = new InMemoryModuleRegistry(skipValidation: true);
         registry.RegisterModule(new StubPassthroughModule("pass.inner"));
@@ -261,41 +262,6 @@ public class LoopScopeTests : TestKit
 
         public Task<ModuleResult> ExecuteAsync(ModuleExecutionContext ctx, CancellationToken ct = default)
             => Task.FromResult(ModuleResult.Ok(new Dictionary<string, object?> { ["output"] = $"{ctx.NodeId}-done" }));
-    }
-
-    /// <summary>Thread-safe capturing history repository~ 💾</summary>
-    private sealed class CapturingHistoryRepository : IExecutionHistoryRepository
-    {
-        private readonly List<NodeExecutionRecord> _records;
-        public CapturingHistoryRepository(List<NodeExecutionRecord> records) => _records = records;
-
-        public Task<Guid> CreateExecutionAsync(ExecutionRecord record, CancellationToken ct = default)
-            => Task.FromResult(record.ExecutionId);
-
-        public Task RecordNodeExecutionAsync(NodeExecutionRecord nodeRecord, CancellationToken ct = default)
-        {
-            lock (_records)
-            {
-                _records.Add(nodeRecord);
-            }
-
-            return Task.CompletedTask;
-        }
-
-        public Task UpdateExecutionStatusAsync(Guid executionId, ExecutionState state,
-            DateTimeOffset? endTime = null, string? error = null, CancellationToken ct = default)
-            => Task.CompletedTask;
-
-        public Task<IReadOnlyList<NodeExecutionRecord>> GetNodeExecutionsAsync(Guid executionId,
-            CancellationToken ct = default)
-            => Task.FromResult<IReadOnlyList<NodeExecutionRecord>>(new List<NodeExecutionRecord>());
-
-        public Task<ExecutionRecord?> GetExecutionAsync(Guid executionId, CancellationToken ct = default)
-            => Task.FromResult<ExecutionRecord?>(null);
-
-        public Task<PagedResult<ExecutionRecord>> GetExecutionsForWorkflowAsync(
-            Guid workflowId, ExecutionFilter filter, Pagination pagination, CancellationToken ct = default)
-            => Task.FromResult(new PagedResult<ExecutionRecord>(new List<ExecutionRecord>(), 0, 1, 20));
     }
 }
 

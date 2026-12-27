@@ -12,6 +12,7 @@ using Workflow.Core.Models;
 using Workflow.Modules.Streaming;
 using Workflow.Persistence.Abstractions;
 using Workflow.Persistence.Models;
+using Workflow.Tests.Persistence;
 
 namespace Workflow.Tests.Streaming;
 
@@ -51,7 +52,7 @@ public class SpillCleanupTests
         var executionId = Guid.NewGuid();
 
         var store = new FakeSpillStore(executionId);
-        var history = new FakeHistory
+        var history = new InMemoryExecutionHistory
         {
             [executionId] = new ExecutionRecord(executionId, Guid.NewGuid(), ExecutionState.Running, now.AddMinutes(-5)),
         };
@@ -72,7 +73,7 @@ public class SpillCleanupTests
         var executionId = Guid.NewGuid();
 
         var store = new FakeSpillStore(executionId);
-        var history = new FakeHistory
+        var history = new InMemoryExecutionHistory
         {
             [executionId] = new ExecutionRecord(
                 executionId, Guid.NewGuid(), ExecutionState.Completed, now.AddHours(-2), now.AddMinutes(-10)),
@@ -96,7 +97,7 @@ public class SpillCleanupTests
         var executionId = Guid.NewGuid();
 
         var store = new FakeSpillStore(executionId);
-        var history = new FakeHistory
+        var history = new InMemoryExecutionHistory
         {
             [executionId] = new ExecutionRecord(
                 executionId, Guid.NewGuid(), state, now.AddHours(-5), now.AddHours(-3)),
@@ -119,7 +120,7 @@ public class SpillCleanupTests
         var executionId = Guid.NewGuid();
 
         var store = new FakeSpillStore(executionId);
-        var history = new FakeHistory
+        var history = new InMemoryExecutionHistory
         {
             [executionId] = new ExecutionRecord(
                 executionId, Guid.NewGuid(), ExecutionState.Running, now.AddDays(-10)),
@@ -142,7 +143,7 @@ public class SpillCleanupTests
 
         var store = new FakeSpillStore(executionId);
 
-        var reclaimed = await Service(store, new FakeHistory(), clock).SweepAsync();
+        var reclaimed = await Service(store, new InMemoryExecutionHistory(), clock).SweepAsync();
 
         reclaimed.Should().Be(1);
         store.Purged.Should().Contain(executionId);
@@ -205,28 +206,7 @@ public class SpillCleanupTests
         }
     }
 
-    private class FakeHistory : Dictionary<Guid, ExecutionRecord>, IExecutionHistoryRepository
-    {
-        public Task<Guid> CreateExecutionAsync(ExecutionRecord record, CancellationToken ct = default)
-            => throw new NotSupportedException();
-
-        public Task UpdateExecutionStatusAsync(Guid executionId, ExecutionState state, DateTimeOffset? endTime = null, string? error = null, CancellationToken ct = default)
-            => throw new NotSupportedException();
-
-        public virtual Task<ExecutionRecord?> GetExecutionAsync(Guid executionId, CancellationToken ct = default)
-            => Task.FromResult(this.TryGetValue(executionId, out var record) ? record : null);
-
-        public Task<PagedResult<ExecutionRecord>> GetExecutionsForWorkflowAsync(Guid workflowId, ExecutionFilter filter, Pagination pagination, CancellationToken ct = default)
-            => throw new NotSupportedException();
-
-        public Task RecordNodeExecutionAsync(NodeExecutionRecord nodeRecord, CancellationToken ct = default)
-            => throw new NotSupportedException();
-
-        public Task<IReadOnlyList<NodeExecutionRecord>> GetNodeExecutionsAsync(Guid executionId, CancellationToken ct = default)
-            => throw new NotSupportedException();
-    }
-
-    private sealed class ThrowingHistory : FakeHistory
+    private sealed class ThrowingHistory : InMemoryExecutionHistory
     {
         public override Task<ExecutionRecord?> GetExecutionAsync(Guid executionId, CancellationToken ct = default)
             => throw new InvalidOperationException("the database is having a day~");

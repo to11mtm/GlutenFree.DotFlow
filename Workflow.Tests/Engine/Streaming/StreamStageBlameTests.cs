@@ -26,6 +26,7 @@ using Workflow.Modules.Abstractions;
 using Workflow.Persistence.Abstractions;
 using Workflow.Persistence.Models;
 using Xunit;
+using Workflow.Tests.Persistence;
 
 /// <summary>
 /// Stage 7.8 (03 §9.3) — a failure inside a streaming region is blamed on the stage that failed:
@@ -245,7 +246,7 @@ public sealed class StreamStageBlameTests : TestKit
         var services = new ServiceCollection().AddSingleton<IModuleRegistry>(registry);
         if (records is not null)
         {
-            services.AddSingleton<IExecutionHistoryRepository>(new CapturingHistory(records));
+            services.AddSingleton<IExecutionHistoryRepository>(new InMemoryExecutionHistory(records));
         }
 
         var states = this.CreateTestProbe();
@@ -503,35 +504,5 @@ public sealed class StreamStageBlameTests : TestKit
             Interlocked.Increment(ref this.calls);
             return Task.FromResult(ModuleResult.Ok(new Dictionary<string, object?> { ["output"] = "ok" }));
         }
-    }
-
-    private sealed class CapturingHistory : IExecutionHistoryRepository
-    {
-        private readonly List<NodeExecutionRecord> records;
-
-        public CapturingHistory(List<NodeExecutionRecord> records) => this.records = records;
-
-        public Task<Guid> CreateExecutionAsync(ExecutionRecord record, CancellationToken ct = default) => Task.FromResult(record.ExecutionId);
-
-        public Task RecordNodeExecutionAsync(NodeExecutionRecord nodeRecord, CancellationToken ct = default)
-        {
-            lock (this.records)
-            {
-                this.records.Add(nodeRecord);
-            }
-
-            return Task.CompletedTask;
-        }
-
-        public Task UpdateExecutionStatusAsync(Guid executionId, ExecutionState state, DateTimeOffset? endTime = null, string? error = null, CancellationToken ct = default)
-            => Task.CompletedTask;
-
-        public Task<IReadOnlyList<NodeExecutionRecord>> GetNodeExecutionsAsync(Guid executionId, CancellationToken ct = default)
-            => Task.FromResult<IReadOnlyList<NodeExecutionRecord>>(new List<NodeExecutionRecord>());
-
-        public Task<ExecutionRecord?> GetExecutionAsync(Guid executionId, CancellationToken ct = default) => Task.FromResult<ExecutionRecord?>(null);
-
-        public Task<PagedResult<ExecutionRecord>> GetExecutionsForWorkflowAsync(Guid workflowId, ExecutionFilter filter, Pagination pagination, CancellationToken ct = default)
-            => Task.FromResult(new PagedResult<ExecutionRecord>(new List<ExecutionRecord>(), 0, pagination.Page, pagination.PageSize));
     }
 }

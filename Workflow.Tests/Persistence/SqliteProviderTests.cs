@@ -342,7 +342,7 @@ public sealed class SqliteProviderTests : IAsyncLifetime
             new ExecutionRecord(Guid.NewGuid(), workflowId, ExecutionState.Running, DateTimeOffset.UtcNow));
 
         var completedAt = DateTimeOffset.UtcNow;
-        await _provider.ExecutionHistory.UpdateExecutionStatusAsync(
+        await _provider.ExecutionHistory.EndExecutionAsync(
             id, ExecutionState.Completed, completedAt);
 
         var retrieved = await _provider.ExecutionHistory.GetExecutionAsync(id);

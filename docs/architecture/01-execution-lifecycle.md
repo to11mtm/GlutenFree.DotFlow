@@ -75,7 +75,8 @@ sequenceDiagram
     C->>E: POST /api/v1/workflows/{id}/execute (?revision=n)
     E->>S: StartAsync(id, inputs, options, revision)
     S->>P: GetByIdAsync (and GetRevisionAsync if one is asked for)
-    S->>Sup: Ask CreateWorkflowInstance
+    S->>P: AcceptExecution (Pending, without inputs)
+    S->>Sup: Ask CreateWorkflowInstance (with the execution id)
     Sup->>P: load the current definition, or exactly revision n
     Sup->>Sup: WorkflowValidator.Validate
     Sup->>X: spawn "executor-{id:N}", Watch
@@ -86,7 +87,8 @@ sequenceDiagram
     X->>X: Pending → Running (publish ExecutionStateChanged)
     X-->>B: ExecutionStateChanged → "ExecutionStarted"
     X->>P: hydrate Global + Workflow variables
-    X->>P: CreateExecution record (with the revision that runs)
+    X->>P: BeginExecution (Pending → Running, with inputs and the revision that runs)
+    Note over X: no node starts before this is written
     loop every ready node
         X->>N: spawn "node-{id}", Execute(inputs, variables)
         X-->>B: NodeStateChanged(Running) → "NodeStarted"
@@ -97,11 +99,18 @@ sequenceDiagram
         X->>P: RecordNodeExecution, SetVariable (per write mode)
         X->>X: DispatchCore.ExecuteReadySuccessors
     end
-    X->>P: UpdateExecutionStatus(Completed), snapshot
+    X->>P: EndExecution(Completed), snapshot
     X->>Sup: WorkflowCompleted (Tell to parent)
 ```
 
-Two details matter here:
+Webhooks take the same path: both go through `RunStarter`.
+
+Some details matter here:
+
+- **The API makes the execution id** and puts the run on record before it asks the engine. If that write fails, the answer is 503
+  and nothing starts. A refused start ends the record as `Failed` with the reason.
+- A draining cluster node answers `StartPostponed`. `RunStarter` repeats the start with the same id for up to 15 seconds, then
+  answers 503 and leaves the run `Pending`.
 
 - The supervisor loads the definition from the repository **again**, and prefers the stored copy
   over the one in the message. It falls back to the message's copy if the store can't be read, except when a revision was
@@ -129,8 +138,9 @@ Two details matter here:
    run inputs. Run inputs win, and `SeedOnly` declarations give way to stored values. A failed load
    is non-fatal and logged, because "store unreachable" and "store empty" look the same from inside
    a workflow.
-4. **Create the execution record** via `IExecutionHistoryRepository`. This is also non-fatal: the
-   run continues in memory if it fails.
+4. **Begin the run** via `IExecutionHistoryRepository.BeginExecutionAsync`. A failed call is repeated with growing pauses; after
+   a minute (`ExecutorLifecycleOptions.BeginTimeLimit`) the run fails without having run a node. If the store says that another
+   executor has the run, or that it has ended, this executor stops and writes nothing (`StandDown`).
 5. **Start the initial nodes**: every node with in-degree 0. If there are none (an empty graph or a
    pure cycle), the run completes immediately.
 
@@ -371,17 +381,28 @@ There is no REST endpoint for pause or resume yet. The messages exist on the act
 
 ## 10. Persistence writes
 
-All writes are queued from the actor through `Task.Run(...).PipeTo(Self)`, and every failure is
-logged and tolerated. The engine keeps going if the store is down.
+All writes are queued from the actor through `Task.Run(...).PipeTo(Self)`. The begin and the end of a run are repeated until they
+are written; the executor stays alive for that. Every other failure is logged and tolerated.
 
 | When | Method | Store call |
 | --- | --- | --- |
-| Run starts | `QueueCreateExecutionRecord` | `IExecutionHistoryRepository` create execution |
+| Run starts | `QueueBeginRun` | `BeginExecutionAsync`: `Pending` → `Running`, for one executor only |
 | Node completes or fails | `QueueRecordNodeExecution` | node record (inputs, outputs or error, duration, loop metadata) |
 | Node emits variable updates | `QueuePersistVariableUpdates` | `IVariableStore.SetVariableAsync` in the `Execution` scope, the `Workflow` scope, or both (`VariableWriteMode`) |
-| State changes to terminal | `QueueUpdateExecutionStatus` | execution status, end time, error |
+| State changes to terminal | `QueueEndRun` | `EndExecutionAsync`: status, end time, error; the first end stays |
 | Pause, cancel, complete, fail | `SaveSnapshotAsync` | `IExecutionStateStore.SaveSnapshotAsync`. Always `InMemoryExecutionStateStore` today. |
 | Inside sub-graphs | `SubGraphExecutor.QueuePersistNode` | node records for body nodes |
+
+### Runs left behind
+
+| Situation | Who cleans up | Result |
+| --- | --- | --- |
+| `Pending` for more than 5 minutes | `RecoveryCoordinator` (cluster) or `SingleNodeRunCleanupService` | `Failed`: never started |
+| `Running`, its node is gone, cluster | `RecoveryCoordinator` | `Failed` or resumed |
+| `Running`, its process is gone, single node | `SingleNodeRunCleanupService`, after a restart | `Failed`: the process stopped |
+
+The single-node service acts only while it holds the lock `single-node-host`, so a second process on the same database can't
+fail the first one's runs.
 
 ---
 

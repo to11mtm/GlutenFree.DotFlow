@@ -430,7 +430,7 @@ public sealed class GuardedHistory : IExecutionHistoryRepository
         this.node = node;
     }
 
-    /// <summary>Gets the terminal-state writes seen, per execution (across all nodes of the harness's life for this node).</summary>
+    /// <summary>Gets the terminal-state writes that took effect, per execution (across all nodes of the harness's life for this node).</summary>
     public ConcurrentQueue<(Guid Id, ExecutionState State, string? Error)> StatusWrites { get; } = new();
 
     public int FailUpdates { get; set; }
@@ -457,7 +457,20 @@ public sealed class GuardedHistory : IExecutionHistoryRepository
         return this.inner.CreateExecutionAsync(record, ct);
     }
 
-    public async Task UpdateExecutionStatusAsync(Guid executionId, ExecutionState state, DateTimeOffset? endTime = null, string? error = null, CancellationToken ct = default)
+    public Task<bool> AcceptExecutionAsync(ExecutionRecord record, CancellationToken ct = default)
+    {
+        this.Guard();
+        return this.inner.AcceptExecutionAsync(record, ct);
+    }
+
+    public Task<bool> BeginExecutionAsync(ExecutionRecord record, CancellationToken ct = default)
+    {
+        this.Guard();
+        return this.inner.BeginExecutionAsync(record, ct);
+    }
+
+    public async Task<EndExecutionResult> EndExecutionAsync(
+        Guid executionId, ExecutionState state, DateTimeOffset endTime, string? error = null, ExecutionState? onlyFrom = null, CancellationToken ct = default)
     {
         this.Guard();
         if (this.UpdateGate is { } gate)
@@ -472,8 +485,19 @@ public sealed class GuardedHistory : IExecutionHistoryRepository
             throw new InvalidOperationException("history is down");
         }
 
-        this.StatusWrites.Enqueue((executionId, state, error));
-        await this.inner.UpdateExecutionStatusAsync(executionId, state, endTime, error, ct).ConfigureAwait(false);
+        var result = await this.inner.EndExecutionAsync(executionId, state, endTime, error, onlyFrom, ct).ConfigureAwait(false);
+        if (result == EndExecutionResult.Ended)
+        {
+            this.StatusWrites.Enqueue((executionId, state, error));
+        }
+
+        return result;
+    }
+
+    public Task<IReadOnlyList<ExecutionRecord>> GetExecutionsInStateAsync(ExecutionState state, DateTimeOffset startedBefore, int limit, CancellationToken ct = default)
+    {
+        this.Guard();
+        return this.inner.GetExecutionsInStateAsync(state, startedBefore, limit, ct);
     }
 
     public Task<ExecutionRecord?> GetExecutionAsync(Guid executionId, CancellationToken ct = default)
@@ -585,7 +609,7 @@ public sealed class FakeExecutor : ReceiveActor
         {
             if (this.start.ResumeFrom is null)
             {
-                await this.node.History.CreateExecutionAsync(new ExecutionRecord(id, this.start.Definition.Id, ExecutionState.Running, this.startedAt));
+                await this.node.History.BeginExecutionAsync(new ExecutionRecord(id, this.start.Definition.Id, ExecutionState.Running, this.startedAt, BeginToken: Guid.NewGuid()));
                 if (this.start.CheckpointSink is { } sink)
                 {
                     await sink.SaveAsync(Checkpoint(id, this.start.Definition, this.start.Inputs, this.startedAt));
@@ -616,7 +640,7 @@ public sealed class FakeExecutor : ReceiveActor
         {
             try
             {
-                await this.node.History.UpdateExecutionStatusAsync(id, terminal, DateTimeOffset.UtcNow, error);
+                await this.node.History.EndExecutionAsync(id, terminal, DateTimeOffset.UtcNow, error);
             }
             catch (Exception)
             {

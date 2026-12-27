@@ -26,6 +26,7 @@ using Workflow.Modules.Builtin.Flow;
 using Workflow.Persistence.Abstractions;
 using Workflow.Persistence.Models;
 using Xunit;
+using Workflow.Tests.Persistence;
 
 /// <summary>
 /// §12.10 follow-up: history records written for body nodes carry the scope path of the constructs
@@ -203,7 +204,7 @@ public class NestedConstructHistoryTests : TestKit
         var records = new List<NodeExecutionRecord>();
         var services = new ServiceCollection()
             .AddSingleton<IModuleRegistry>(registry)
-            .AddSingleton<IExecutionHistoryRepository>(new CapturingHistoryRepository(records));
+            .AddSingleton<IExecutionHistoryRepository>(new InMemoryExecutionHistory(records));
 
         var executionId = Guid.NewGuid();
         var parent = this.CreateTestProbe();
@@ -290,40 +291,5 @@ public class NestedConstructHistoryTests : TestKit
 
         public Task<ModuleResult> ExecuteAsync(ModuleExecutionContext context, CancellationToken cancellationToken = default)
             => Task.FromResult(this.result());
-    }
-
-    /// <summary>Thread-safe capturing history repository.</summary>
-    private sealed class CapturingHistoryRepository : IExecutionHistoryRepository
-    {
-        private readonly List<NodeExecutionRecord> records;
-
-        public CapturingHistoryRepository(List<NodeExecutionRecord> records) => this.records = records;
-
-        public Task<Guid> CreateExecutionAsync(ExecutionRecord record, CancellationToken ct = default)
-            => Task.FromResult(record.ExecutionId);
-
-        public Task RecordNodeExecutionAsync(NodeExecutionRecord nodeRecord, CancellationToken ct = default)
-        {
-            lock (this.records)
-            {
-                this.records.Add(nodeRecord);
-            }
-
-            return Task.CompletedTask;
-        }
-
-        public Task UpdateExecutionStatusAsync(
-            Guid executionId, ExecutionState state, DateTimeOffset? endTime = null, string? error = null, CancellationToken ct = default)
-            => Task.CompletedTask;
-
-        public Task<IReadOnlyList<NodeExecutionRecord>> GetNodeExecutionsAsync(Guid executionId, CancellationToken ct = default)
-            => Task.FromResult<IReadOnlyList<NodeExecutionRecord>>(new List<NodeExecutionRecord>());
-
-        public Task<ExecutionRecord?> GetExecutionAsync(Guid executionId, CancellationToken ct = default)
-            => Task.FromResult<ExecutionRecord?>(null);
-
-        public Task<PagedResult<ExecutionRecord>> GetExecutionsForWorkflowAsync(
-            Guid workflowId, ExecutionFilter filter, Pagination pagination, CancellationToken ct = default)
-            => Task.FromResult(new PagedResult<ExecutionRecord>(new List<ExecutionRecord>(), 0, pagination.Page, pagination.PageSize));
     }
 }

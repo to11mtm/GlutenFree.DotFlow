@@ -215,7 +215,7 @@ public sealed class ExecutionEntityLifecycleTests : IAsyncLifetime
         await ClusterHarness.Eventually(async () => (await this.harness.History.GetExecutionAsync(id)) is not null);
 
         // The executor says Failed to its parent but history already says Cancelled (someone else's write).
-        await this.harness.History.UpdateExecutionStatusAsync(id, ExecutionState.Cancelled, DateTimeOffset.UtcNow, "Cancelled by user");
+        await this.harness.History.EndExecutionAsync(id, ExecutionState.Cancelled, DateTimeOffset.UtcNow, "Cancelled by user");
         n1.History.FailUpdates = 1;
         this.harness.Executors[id].Actor.Tell(new FakeExecutor.Fail("late failure"));
 

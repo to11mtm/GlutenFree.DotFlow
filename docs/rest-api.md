@@ -158,6 +158,14 @@ API can't change or delete rows.
 
 The execution lifecycle states are `Pending → Running → (Completed | Failed | Cancelled)`.
 
+- **`Pending`** means accepted, but no step has run yet. You can see it right after a start, and you can cancel such a run.
+- **A refused start** (for example an invalid workflow) is in the history as a `Failed` run with the reason.
+- **`503` on a start** means that the run couldn't be recorded or no server could take it in time. It didn't run; try again later.
+  A repeated request is a new run.
+- **After a crash** of a server without clustering, its unfinished runs are marked `Failed` when it is back, up to a minute after
+  the start (`RunCleanup:HostLeaseSeconds`, default 60). A run that is `Pending` for 5 minutes is marked `Failed` as never started
+  (`RunCleanup:PendingLimitSeconds`, default 300). Don't let two servers use one database without [clustering](clustering.md).
+
 ## Modules 📦 (`/api/v1/modules`)
 
 Read endpoints are available to any authenticated reader; management verbs (Phase 2.8) require

@@ -264,6 +264,10 @@ builder.Services.Configure<LinqEndpointsOptions>(
 // CopilotNote: The factory runs lazily on first IWorkflowLauncher resolution so the full DI
 // container (including IWorkflowRepository) is available at that point~
 builder.Services.AddDotFlowActorSystem(builder.Configuration);
+var runCleanup = new Workflow.Api.Execution.RunCleanupOptions();
+builder.Configuration.GetSection(Workflow.Api.Execution.RunCleanupOptions.SectionName).Bind(runCleanup);
+runCleanup.ThrowIfInvalid();
+builder.Services.AddSingleton(runCleanup);
 builder.Services.AddSingleton(sp =>
 {
     var system = sp.GetRequiredService<ActorSystem>();
@@ -317,6 +321,17 @@ if (persistenceProvider is not null)
 
     // Phase 4.4.5 — the provider's database lock, else a process-local one
     builder.Services.AddSingleton<IDistributedLock>(persistenceProvider.Locks ?? new InProcessDistributedLock());
+
+    // Runs that a stopped process left unfinished. In a cluster the recovery coordinator does this.
+    if (!builder.Configuration.GetValue<bool>(Workflow.Engine.Cluster.ClusterOptions.SectionName + ":Enabled"))
+    {
+        builder.Services.AddHostedService(sp => new Workflow.Api.Execution.SingleNodeRunCleanupService(
+            () => sp.GetRequiredService<IExecutionHistoryRepository>(),
+            sp.GetRequiredService<IDistributedLock>(),
+            sp.GetRequiredService<WorkflowSupervisorActorRef>(),
+            runCleanup,
+            sp.GetRequiredService<ILogger<Workflow.Api.Execution.SingleNodeRunCleanupService>>()));
+    }
 
     //  Phase 2.3.9 — If the persistence provider supports webhook persistence, use it~
     // CopilotNote: Swap out the InMemory default registered above with the provider's repo.

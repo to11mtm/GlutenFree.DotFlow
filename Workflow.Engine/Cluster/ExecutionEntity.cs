@@ -142,11 +142,7 @@ public sealed class ExecutionEntity : ReceiveActor, IWithUnboundedStash
             return;
         }
 
-        var record = await services.History.GetExecutionAsync(id, token).ConfigureAwait(false);
-        if (record is not null && !IsTerminal(record.State))
-        {
-            await services.History.UpdateExecutionStatusAsync(id, info.State, info.At, info.Error, token).ConfigureAwait(false);
-        }
+        await services.History.EndExecutionAsync(id, info.State, info.At, info.Error, ct: token).ConfigureAwait(false);
     }
 
     private static async Task ReleaseAsync(ExecutionPlacementServices services, Guid id, string owner)
@@ -196,7 +192,11 @@ public sealed class ExecutionEntity : ReceiveActor, IWithUnboundedStash
     {
         if (!this.services.Drain.TryEnter())
         {
-            this.Redirect(place);
+            // This node is draining and starts no run. The id is on record, so the run can't go elsewhere under
+            // another one: the caller asks again, until the shard has moved.
+            this.services.Drain.CountPostponed();
+            this.Sender.Tell(new StartPostponed(place.ExecutionId));
+            this.Passivate();
             return;
         }
 
@@ -248,25 +248,6 @@ public sealed class ExecutionEntity : ReceiveActor, IWithUnboundedStash
                 return new CreateResult(place, requester, CreateOutcome.StoreFailed, ex);
             }
         }).PipeTo(self);
-    }
-
-    // This node is draining and starts no run: pass it on to the region with a new id, so it lands on another
-    // shard, with the original requester. Each hop may land back here; after MaxHops (a cluster that is all
-    // draining, or just this node) the run is refused rather than looped.
-    private void Redirect(PlaceExecution place)
-    {
-        if (place.Hops >= PlaceExecution.MaxHops)
-        {
-            this.Sender.Tell(new Status.Failure(new InvalidOperationException("The cluster is shutting down; the workflow could not be started.")));
-        }
-        else
-        {
-            this.services.Drain.CountRedirect();
-            var region = ClusterSharding.Get(Context.System).ShardRegion(ExecutionShards.TypeName);
-            region.Tell(place with { ExecutionId = Guid.NewGuid(), Hops = place.Hops + 1 }, this.Sender);
-        }
-
-        this.Passivate();
     }
 
     // The run no longer counts as executing here (it ended, or this entity is going away).
@@ -503,7 +484,7 @@ public sealed class ExecutionEntity : ReceiveActor, IWithUnboundedStash
             return;
         }
 
-        if (checkedOwnership.Claimed.History is { } known && IsTerminal(known.State))
+        if (checkedOwnership.Claimed.History is { } known && known.State.IsTerminal())
         {
             // The history already says how it ended: only the row is left.
             this.terminal = true;
@@ -592,8 +573,6 @@ public sealed class ExecutionEntity : ReceiveActor, IWithUnboundedStash
         this.endState = EndState.Settled;
         this.Leave();
     }
-
-    private static bool IsTerminal(ExecutionState state) => state is ExecutionState.Completed or ExecutionState.Failed or ExecutionState.Cancelled;
 
     // ── Recover ─────────────────────────────────────────────────────────────────────────────
 
@@ -717,7 +696,6 @@ public sealed class ExecutionEntity : ReceiveActor, IWithUnboundedStash
         var ownerString = this.owner;
         var workflowId = claimed.Row?.WorkflowId ?? Guid.Empty;
         var startedAt = claimed.History?.StartedAt;
-        var hasRecord = claimed.History is not null;
         var token = this.stopping.Token;
         this.BecomeFinishing();
 
@@ -728,18 +706,16 @@ public sealed class ExecutionEntity : ReceiveActor, IWithUnboundedStash
             {
                 try
                 {
-                    if (!hasRecord)
-                    {
-                        await svc.History.CreateExecutionAsync(new ExecutionRecord(id, workflowId, ExecutionState.Running, now)).ConfigureAwait(false);
-                        hasRecord = true;
-                    }
-
                     if (!await StillOwnedAsync(svc, id, ownerString, token).ConfigureAwait(false))
                     {
                         return new FailureWritten(false, now, startedAt, workflowId, reason, new InvalidOperationException("another node took the run over"));
                     }
 
-                    await svc.History.UpdateExecutionStatusAsync(id, ExecutionState.Failed, now, reason).ConfigureAwait(false);
+                    if (await svc.History.EndExecutionAsync(id, ExecutionState.Failed, now, reason).ConfigureAwait(false) == EndExecutionResult.Missing)
+                    {
+                        await svc.History.CreateExecutionAsync(new ExecutionRecord(id, workflowId, ExecutionState.Failed, now, now, Error: reason)).ConfigureAwait(false);
+                    }
+
                     return new FailureWritten(true, now, startedAt, workflowId, reason, null);
                 }
                 catch (Exception ex)
