@@ -28,8 +28,8 @@ using LanguageExt;
 /// connection string. In-memory databases (<c>Cache=Shared;Mode=Memory</c>) are supported for testing~
 /// </para>
 /// <para>
-/// CopilotNote: The <c>webhook_id</c> column is COLLATE NOCASE at the DDL level (Migration_005)
-/// so all lookups are automatically case-insensitive — no extra <c>ToLower()</c> needed here~
+/// Ids ignore case through the <c>NOCASE</c> collation of their column. For ids from before that, which may
+/// differ only in case, an exact match wins; see <see cref="CaseTwins"/>.
 /// </para>
 /// </remarks>
 public sealed class SqliteWebhookRegistrationRepository : IWebhookRegistrationRepository
@@ -58,6 +58,7 @@ public sealed class SqliteWebhookRegistrationRepository : IWebhookRegistrationRe
                 () => new WebhookRegistrationEntity
                 {
                     WebhookId = entity.WebhookId,
+                    CaseTwin = 0,
                     WorkflowDefId = entity.WorkflowDefId,
                     AllowedMethods = entity.AllowedMethods,
                     SecretKey = entity.SecretKey,
@@ -81,8 +82,16 @@ public sealed class SqliteWebhookRegistrationRepository : IWebhookRegistrationRe
     {
         var entity = ToEntity(registration);
         await using var db = _factory.Create();
-        var updated = await db.WebhookRegistrations
-            .Where(w => w.WebhookId == entity.WebhookId)
+        await using var tx = await db.BeginTransactionAsync(ct).ConfigureAwait(false);
+        var rows = await RowsAsync(db, entity.WebhookId, ct).ConfigureAwait(false);
+        var existing = CaseTwins.Pick(rows, w => w.WebhookId, entity.WebhookId);
+        if (existing is null)
+        {
+            return WebhookRegistrationResult.NotFound(registration.WebhookId);
+        }
+
+        await db.WebhookRegistrations
+            .Where(w => w.WebhookId == existing.WebhookId && w.CaseTwin == existing.CaseTwin)
             .Set(w => w.WebhookId, entity.WebhookId) // the key too: its casing may have changed
             .Set(w => w.WorkflowDefId, entity.WorkflowDefId)
             .Set(w => w.AllowedMethods, entity.AllowedMethods)
@@ -92,30 +101,48 @@ public sealed class SqliteWebhookRegistrationRepository : IWebhookRegistrationRe
             .Set(w => w.Enabled, entity.Enabled)
             .UpdateAsync(token: ct)
             .ConfigureAwait(false);
-
-        return updated == 1
-            ? WebhookRegistrationResult.Ok(registration)
-            : WebhookRegistrationResult.NotFound(registration.WebhookId);
+        await tx.CommitAsync(ct).ConfigureAwait(false);
+        return WebhookRegistrationResult.Ok(registration);
     }
 
     /// <inheritdoc />
     public async Task<bool> DeleteAsync(string webhookId, CancellationToken ct = default)
     {
         await using var db = _factory.Create();
-        var affected = await db.WebhookRegistrations
-            .Where(w => w.WebhookId == webhookId)
+        await using var tx = await db.BeginTransactionAsync(ct).ConfigureAwait(false);
+        var rows = await RowsAsync(db, webhookId, ct).ConfigureAwait(false);
+        var existing = CaseTwins.Pick(rows, w => w.WebhookId, webhookId);
+        if (existing is null)
+        {
+            return false;
+        }
+
+        await db.WebhookRegistrations
+            .Where(w => w.WebhookId == webhookId && w.CaseTwin == existing.CaseTwin)
             .DeleteAsync(token: ct)
             .ConfigureAwait(false);
-        return affected > 0;
+
+        // If a twin is left, one has to have 0, or a new row could get the same id.
+        if (existing.CaseTwin == 0 && rows.Count > 1)
+        {
+            var next = rows.Where(w => w.CaseTwin > 0).Min(w => w.CaseTwin);
+            await db.WebhookRegistrations
+                .Where(w => w.WebhookId == webhookId && w.CaseTwin == next)
+                .Set(w => w.CaseTwin, 0)
+                .UpdateAsync(token: ct)
+                .ConfigureAwait(false);
+        }
+
+        await tx.CommitAsync(ct).ConfigureAwait(false);
+        return true;
     }
 
     /// <inheritdoc />
     public async Task<WebhookRegistration?> GetAsync(string webhookId, CancellationToken ct = default)
     {
         await using var db = _factory.Create();
-        var entity = await db.WebhookRegistrations
-            .FirstOrDefaultAsync(w => w.WebhookId == webhookId, token: ct)
-            .ConfigureAwait(false);
+        var rows = await RowsAsync(db, webhookId, ct).ConfigureAwait(false);
+        var entity = CaseTwins.Pick(rows, w => w.WebhookId, webhookId);
         return entity is null ? null : ToDomain(entity);
     }
 
@@ -128,6 +155,9 @@ public sealed class SqliteWebhookRegistrationRepository : IWebhookRegistrationRe
             .ConfigureAwait(false);
         return entities.Select(ToDomain).ToList();
     }
+
+    private static Task<List<WebhookRegistrationEntity>> RowsAsync(WorkflowDataConnection db, string id, CancellationToken ct)
+        => db.WebhookRegistrations.Where(w => w.WebhookId == id).ToListAsync(token: ct);
 
     // ── Mapping helpers ────────────────────────────────────────────────────────────
 
