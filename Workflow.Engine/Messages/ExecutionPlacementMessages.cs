@@ -38,3 +38,11 @@ public sealed record PlaceExecutionWire(Guid ExecutionId, CreateWorkflowInstance
 /// <param name="DeadOwner">The owner string currently on the row (<c>host:port#uid</c>, or <c>released</c>).</param>
 [MessagePackObject(keyAsPropertyName: true)]
 public sealed record RecoverExecution(Guid ExecutionId, string DeadOwner) : IWorkflowMessage;
+
+/// <summary>
+/// Take over a parked run that can go on: one of its waits has an answer, or its deadline has passed. Harmless when the run
+/// isn't parked (any more): taking it is a compare-and-swap.
+/// </summary>
+/// <param name="ExecutionId">The execution id.</param>
+[MessagePackObject(keyAsPropertyName: true)]
+public sealed record WakeExecution(Guid ExecutionId) : IWorkflowMessage;

@@ -54,6 +54,8 @@ public sealed class ExecutionMessageExtractor : IMessageExtractor
         GetWorkflowStatus m => ExecutionShards.EntityId(m.ExecutionId),
         CancelExecution m => ExecutionShards.EntityId(m.ExecutionId),
         RecoverExecution m => ExecutionShards.EntityId(m.ExecutionId),
+        WakeExecution m => ExecutionShards.EntityId(m.ExecutionId),
+        WaitAnswered m => ExecutionShards.EntityId(m.ExecutionId),
         _ => null,
     };
 
@@ -67,6 +69,8 @@ public sealed class ExecutionMessageExtractor : IMessageExtractor
         GetWorkflowStatus m => ExecutionShards.ShardId(m.ExecutionId),
         CancelExecution m => ExecutionShards.ShardId(m.ExecutionId),
         RecoverExecution m => ExecutionShards.ShardId(m.ExecutionId),
+        WakeExecution m => ExecutionShards.ShardId(m.ExecutionId),
+        WaitAnswered m => ExecutionShards.ShardId(m.ExecutionId),
         _ => null,
     };
 

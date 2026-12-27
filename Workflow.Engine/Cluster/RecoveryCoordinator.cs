@@ -75,7 +75,7 @@ public sealed class OrphanTracker
 /// <summary>
 /// Phase 4.4 — the cluster singleton (on worker nodes) that finds runs whose owner is gone and asks the
 /// shard region to recover them. Triggers: start, a removed member, and a slow timer. It also fails runs that were
-/// accepted but that no node ever took.
+/// accepted but that no node ever took, and wakes parked runs whose wait is over.
 /// </summary>
 /// <remarks>
 /// It never acts on an unreachable member. After a removal it waits the down-removal margin first, so a
@@ -93,6 +93,8 @@ public sealed class RecoveryCoordinator : ReceiveActor
     private ICancelable? pendingTimer;
     private bool scanning;
     private bool failingPending;
+    private ICancelable? wakeTimer;
+    private bool findingDue;
 
     /// <summary>Initializes a new instance of the <see cref="RecoveryCoordinator"/> class.</summary>
     /// <param name="services">The placement services.</param>
@@ -107,6 +109,8 @@ public sealed class RecoveryCoordinator : ReceiveActor
         this.Receive<Listed>(this.OnListed);
         this.Receive<FailNeverStarted>(_ => this.StartFailingNeverStarted());
         this.Receive<NeverStartedFailed>(this.OnNeverStartedFailed);
+        this.Receive<FindDue>(_ => this.StartFindingDue());
+        this.Receive<DueFound>(this.OnDueFound);
     }
 
     /// <summary>Creates the props.</summary>
@@ -126,6 +130,12 @@ public sealed class RecoveryCoordinator : ReceiveActor
         var pendingInterval = this.services.Options.PendingScanInterval;
         this.pendingTimer = Context.System.Scheduler.ScheduleTellRepeatedlyCancelable(pendingInterval, pendingInterval, this.Self, FailNeverStarted.Instance, this.Self);
 
+        if (this.services.RunWaits is not null)
+        {
+            var wakeInterval = this.services.Options.WakeScanInterval;
+            this.wakeTimer = Context.System.Scheduler.ScheduleTellRepeatedlyCancelable(TimeSpan.Zero, wakeInterval, this.Self, FindDue.Instance, this.Self);
+        }
+
         // The first scan only notes who is missing; the one after the margin acts.
         this.Self.Tell(Scan.Instance);
         this.ScanAfterMargin();
@@ -136,6 +146,7 @@ public sealed class RecoveryCoordinator : ReceiveActor
     {
         this.timer?.Cancel();
         this.pendingTimer?.Cancel();
+        this.wakeTimer?.Cancel();
         this.cluster.Unsubscribe(this.Self);
     }
 
@@ -235,6 +246,51 @@ public sealed class RecoveryCoordinator : ReceiveActor
         {
             this.log.Warning("Execution {0} was accepted but never started; failed it", id);
         }
+    }
+
+    // Whoever stores an answer wakes the run at once. This finds deadlines, and answers whose message got lost.
+    private void StartFindingDue()
+    {
+        if (this.findingDue)
+        {
+            return;
+        }
+
+        this.findingDue = true;
+        var waits = this.services.RunWaits!;
+        var limit = Math.Max(1, this.services.Options.MaxRecoveriesPerScan);
+        Task.Run(async () =>
+        {
+            try
+            {
+                return new DueFound(await waits.FindDueAsync(DateTimeOffset.UtcNow, limit).ConfigureAwait(false), null);
+            }
+            catch (Exception ex)
+            {
+                return new DueFound(Array.Empty<Guid>(), ex);
+            }
+        }).PipeTo(this.Self);
+    }
+
+    private void OnDueFound(DueFound found)
+    {
+        this.findingDue = false;
+        if (found.Error is not null)
+        {
+            this.log.Warning("Could not look for runs whose wait is over: {0}", found.Error.Message);
+        }
+
+        foreach (var id in found.Runs)
+        {
+            this.region.Tell(new WakeExecution(id));
+        }
+    }
+
+    private sealed record DueFound(IReadOnlyList<Guid> Runs, Exception? Error);
+
+    private sealed class FindDue
+    {
+        public static readonly FindDue Instance = new();
     }
 
     private sealed record NeverStartedFailed(IReadOnlyList<Guid> Runs, Exception? Error);

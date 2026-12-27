@@ -157,7 +157,8 @@ API can't change or delete rows.
 | `POST /executions/{executionId}/cancel`         | Cancel a running execution                                 |
 | `GET /executions?workflowId=&correlationId=&status=&from=&to=` | List runs of a workflow, or with a correlation id, or both (paginated) |
 
-The execution lifecycle states are `Pending → Running → (Completed | Failed | Cancelled)`.
+The execution lifecycle states are `Pending → Running → (Completed | Failed | Cancelled)`. A run with nothing but waits left is
+`Waiting` and goes back to `Running` when one of them is over.
 
 - **`Pending`** means accepted, but no step has run yet. You can see it right after a start, and you can cancel such a run.
 - **A refused start** (for example an invalid workflow) is in the history as a `Failed` run with the reason.

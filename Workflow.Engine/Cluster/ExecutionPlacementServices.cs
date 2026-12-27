@@ -80,6 +80,9 @@ public sealed class ExecutionPlacementOptions
     /// <summary>Gets or sets how often to look for such runs.</summary>
     public TimeSpan PendingScanInterval { get; set; } = TimeSpan.FromMinutes(1);
 
+    /// <summary>Gets or sets how often to look for parked runs whose wait is over.</summary>
+    public TimeSpan WakeScanInterval { get; set; } = TimeSpan.FromSeconds(5);
+
     /// <summary>Gets or sets the most recoveries started per scan; the rest wait for the next one.</summary>
     public int MaxRecoveriesPerScan { get; set; } = 200;
 

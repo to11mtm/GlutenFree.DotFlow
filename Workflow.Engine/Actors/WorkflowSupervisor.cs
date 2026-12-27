@@ -70,6 +70,10 @@ public class WorkflowSupervisor : ReceiveActor
         // Handle workflow cancellation
         Receive<CancelExecution>(msg => HandleCancelExecution(msg));
 
+        // An answer to a wait: whoever has the run is told, or it is woken
+        Receive<WaitAnswered>(msg => this.executionRegion?.Region.Forward(msg));
+        Receive<ParkedRunCancelled>(msg => msg.Publish(Context.System.EventStream));
+
         // Handle child actor termination (death watch)
         Receive<Terminated>(msg => HandleTerminated(msg));
 

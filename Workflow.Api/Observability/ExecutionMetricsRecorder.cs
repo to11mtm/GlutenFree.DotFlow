@@ -131,6 +131,12 @@ public sealed class ExecutionMetricsRecorder : IHostedService
                     {
                         metrics.RecordStarted();
                     }
+
+                    // After a wait it goes on, or it ends without having gone on. It was counted as started when it was.
+                    else if (m.OldState == ExecutionState.Waiting && this.running.Add(m.ExecutionId))
+                    {
+                        metrics.RecordContinued();
+                    }
                 });
 
                 // Released or taken by another node: no outcome here. A run this node never counted changes nothing.

@@ -116,6 +116,19 @@ public sealed class RecoveryPlannerTests
     }
 
     [Fact]
+    public void AParkedRun_GoesOn_WhateverTheWorkflowSaysAboutFailures_AndHoweverOftenItWasResumed()
+    {
+        var often = Checkpoint() with { ResumesWithoutProgress = RecoveryPlanner.MaxResumesWithoutProgress + 5 };
+
+        RecoveryPlanner.DecideWake(this.id, Row(resumable: false, checkpoint: this.Stored(often)), History(ExecutionState.Running), this.protector, this.codec)
+            .Should().BeOfType<RecoveryPlan.Resume>().Which.Checkpoint.ResumesWithoutProgress.Should().Be(0);
+        RecoveryPlanner.DecideWake(this.id, Row(resumable: false, checkpoint: this.Stored(often)), History(ExecutionState.Cancelled), this.protector, this.codec)
+            .Should().BeOfType<RecoveryPlan.RemoveRow>();
+        RecoveryPlanner.DecideWake(this.id, Row(resumable: false, checkpoint: null), History(ExecutionState.Running), this.protector, this.codec)
+            .Should().BeOfType<RecoveryPlan.Fail>().Which.Reason.Should().StartWith("The execution could not go on after its wait");
+    }
+
+    [Fact]
     public void ACheckpointMarkedNotResumable_FailsTheRun_WithItsReason()
     {
         this.Decide(Row(resumable: true, checkpoint: this.Stored(Checkpoint() with { NotResumableReason = "a loop was in flight" })), History(ExecutionState.Running))

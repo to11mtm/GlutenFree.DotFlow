@@ -1,6 +1,6 @@
 ﻿# Plan 14: a run that waits
 
-**Status:** accepted 2026-12-26. W1 to W3 are built; W4 to W6 are not. This is step 2 of [plan 11](11-business-process-options.md#order). It builds on
+**Status:** accepted 2026-12-26. W1 to W4 are built; W5 and W6 are not. This is step 2 of [plan 11](11-business-process-options.md#order). It builds on
 [plan 10](10-clustering.md) (checkpoints, ownership) and [plan 13](13-run-groundwork.md) (run record). Code facts are from
 `feature/g6-completion-notices` @ `d42e0c5`, by reading the code.
 
@@ -68,6 +68,7 @@ run_waits
 | **Settle** | the executor asks how a wait ended; if its deadline has passed, that ends it here | An answer that was faster counts |
 | **Claim** | owner `waiting` → this server, history `Waiting` → `Running` | Another server has it |
 | **End, cancel** | as today, plus: delete the run's waits and answers | |
+| **Put back** | a claim that went wrong before anything ran: owner → `waiting` again | |
 
 - **Every step locks the run's history record first**, as ending a run does. So an answer is either seen by Park or finds the run
   parked, and none is stored for a run that has ended.
@@ -137,13 +138,27 @@ A run can wait for weeks, so its checkpoint can be older than the server that re
 | W5 | The same without a cluster | Waits everywhere, with a deadline only |
 | W6 | Signal address and endpoint, designer and monitor, docs | **Done** |
 
+## W4: park and wake in a cluster
+
+**Built 2026-12-26.** Decisions made on the way:
+
+- **While a run is being parked, its executor holds back** cancels, pauses and answers, because it can't know whether the run is still
+  its own. Once parked, they go to whoever has the run next.
+- **A wake that goes wrong puts the run back** instead of releasing it. Recovery would fail a released run whose workflow doesn't
+  resume on failover.
+- **A run stays in memory if its deadline is less than 10 seconds away**, and while it is paused.
+- **A gap that stays:** if a server dies after it took a parked run and before the run is parked again, the run is treated as
+  "running a step", even if no step had started.
+- `/status` and the metrics count a parked run as not active, and going on isn't another start.
+
+How it works: [W4](../changes/w4-park-and-wake.md).
+
 ## W3: the wait node
 
 **Built 2026-12-26** (`WaitModule`, `WorkflowExecutor.Waits.cs`). Decisions made on the way:
 
 - **Only the store says how a wait ended.** Messages, the deadline's timer and a regular look are just reasons to ask it.
-- **The node isn't offered in the designer yet**, and isn't in the list of built-in modules. Until W5 it works only with clustering,
-  and until W4 a waiting run stays in memory: a planned stop hands it over only if the workflow resumes on failover.
+- **The node isn't offered in the designer yet**, and isn't in the list of built-in modules. Until W5 it works only with clustering.
 - **Without a store for waits** the node fails and says what is missing.
 - A run that is paused takes the answer, but starts nothing until it goes on.
 

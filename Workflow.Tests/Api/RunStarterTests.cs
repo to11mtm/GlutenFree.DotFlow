@@ -21,6 +21,7 @@ using Workflow.Api.Execution;
 using Workflow.Api.Observability;
 using Workflow.Api.Webhooks;
 using Workflow.Core.Models;
+using Workflow.Engine.Cluster;
 using Workflow.Engine.Messages;
 using Workflow.Persistence.Abstractions;
 using Workflow.Persistence.Models;
@@ -177,6 +178,31 @@ public sealed class RunStarterTests : TestKit
 
         var record = this.history[id]!;
         (record.State, record.Error).Should().Be((ExecutionState.Cancelled, "Cancelled by ann"));
+    }
+
+    [Fact]
+    public async Task AParkedRun_CanBeCancelled_WithoutAnExecutor_AndLiveViewersHearOfIt()
+    {
+        var id = Guid.NewGuid();
+        this.history[id] = new ExecutionRecord(id, Workflow.Id, ExecutionState.Waiting, DateTimeOffset.UtcNow);
+        var told = new List<ParkedRunCancelled>();
+        var supervisor = this.Sys.ActorOf(Props.Create(() => new CancelListener(told)));
+        var service = new ActorWorkflowExecutionService(
+            new WorkflowSupervisorActorRef(supervisor), Workflows(), this.history, this.metrics, NullLogger<ActorWorkflowExecutionService>.Instance);
+
+        (await service.CancelAsync(id, new ChangeContext("ann", true))).Should().BeTrue();
+
+        (this.history[id]!.State, this.history[id]!.Error).Should().Be((ExecutionState.Cancelled, "Cancelled by ann"));
+        await this.AwaitAssertAsync(() => told.Should().ContainSingle().Which.ExecutionId.Should().Be(id));
+    }
+
+    private sealed class CancelListener : ReceiveActor
+    {
+        public CancelListener(List<ParkedRunCancelled> told)
+        {
+            this.Receive<GetWorkflowStatus>(m => this.Sender.Tell(new Status.Failure(new InvalidOperationException("not found"))));
+            this.Receive<ParkedRunCancelled>(told.Add);
+        }
     }
 
     [Fact]

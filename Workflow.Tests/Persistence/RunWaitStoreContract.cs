@@ -135,6 +135,24 @@ public abstract class RunWaitStoreContract
     }
 
     [Fact]
+    public async Task ARunThatWasWokenInVain_CanBePutBack_ByWhoHasIt()
+    {
+        var run = await this.RunAsync();
+        (await this.Waits.TryReturnAsync(run, A)).Should().BeFalse("it was never parked, so there is nothing to go on from");
+        await this.ParkAsync(run, Now);
+        (await this.Waits.TryReturnAsync(run, A)).Should().BeFalse("nobody has it");
+        await this.Waits.TryWakeAsync(run, B);
+        (await this.Waits.TryReturnAsync(run, A)).Should().BeFalse("somebody else has it");
+
+        (await this.Waits.TryReturnAsync(run, B)).Should().BeTrue();
+
+        (await this.History.GetExecutionAsync(run))!.State.Should().Be(ExecutionState.Waiting);
+        (await this.Waits.FindDueAsync(Now, 1000)).Should().Contain(run);
+        (await this.Waits.TryWakeAsync(run, A)).Should().BeTrue();
+        (await this.Ownership.GetAsync(run))!.Checkpoint.Should().Equal(9, 9);
+    }
+
+    [Fact]
     public async Task AWaitEndsInOneWay_ByItsAnswerOrItsDeadline()
     {
         for (var round = 0; round < 30; round++)
@@ -263,6 +281,24 @@ public abstract class RunWaitStoreContract
 
         (await this.Ownership.GetAsync(run)).Should().BeNull();
         (await this.CountWaitsAsync(run)).Should().Be(0);
+    }
+
+    [Fact]
+    public async Task AnAnswerWhileTheWorkflowIsPurged_IsNotLeftBehind_AndNeitherBlocksTheOther()
+    {
+        for (var round = 0; round < 40; round++)
+        {
+            var run = await this.RunAsync();
+            await this.ParkAsync(run, null);
+            var workflow = (await this.History.GetExecutionAsync(run))!.WorkflowId;
+
+            await Task.WhenAll(
+                Task.Run(() => this.Provider.Workflows.PurgeAsync(workflow, null)),
+                Task.Run(() => this.Waits.SignalAsync(run, Node, Yes, Now)),
+                Task.Run(() => this.Waits.TryWakeAsync(run, B))).WaitAsync(TimeSpan.FromSeconds(30));
+
+            (await this.CountWaitsAsync(run)).Should().Be(0);
+        }
     }
 
     [Fact]

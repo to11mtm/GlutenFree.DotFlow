@@ -8,6 +8,7 @@ using Akka.Actor;
 using Akka.Serialization;
 using FluentAssertions;
 using LanguageExt;
+using Workflow.Engine.Cluster;
 using Workflow.Engine.Messages;
 using Workflow.Engine.Serialization;
 using Xunit;
@@ -62,6 +63,20 @@ public sealed class ExecutionPlacementMessageTests : IDisposable
 
         this.RoundTrip(original).Should().Be(original);
         this.system.Serialization.FindSerializerFor(original).Should().BeOfType<WorkflowMessagePackSerializer>();
+    }
+
+    [Fact]
+    public void MessagesAboutWaits_RoundTrip_AndReachTheEntityOfTheirRun()
+    {
+        var id = Guid.NewGuid();
+        var extractor = new ExecutionMessageExtractor();
+        foreach (var original in new object[] { new WakeExecution(id), new WaitAnswered(id, "approval") })
+        {
+            this.RoundTrip(original).Should().Be(original);
+            this.system.Serialization.FindSerializerFor(original).Should().BeOfType<WorkflowMessagePackSerializer>();
+            extractor.EntityId(original).Should().Be(ExecutionShards.EntityId(id));
+            extractor.ShardId(original).Should().Be(ExecutionShards.ShardId(id));
+        }
     }
 
     [Fact]

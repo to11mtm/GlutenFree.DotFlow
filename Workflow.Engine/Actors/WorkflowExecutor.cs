@@ -365,6 +365,8 @@ public partial class WorkflowExecutor : ReceiveActor
         Receive<WaitAnswered>(m => AskWait(m.NodeId));
         Receive<WaitTick>(m => AskWait(m.NodeId));
         Receive<WaitAsked>(HandleWaitAsked);
+        Receive<ParkAnswered>(HandleParkAnswered);
+        Receive<StopParked>(_ => StopSelf("the run is parked until its wait is over"));
         Receive<NodeExecutionFailed>(HandleNodeExecutionFailed);
         Receive<GetWorkflowStatus>(HandleGetWorkflowStatus);
         Receive<GetProgress>(HandleGetProgress);

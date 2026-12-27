@@ -68,9 +68,48 @@ public static class RecoveryPlanner
             return Fail(", and this workflow is not set to resume after a node failure");
         }
 
+        return Read(executionId, row, protector, codec, Fail) switch
+        {
+            RecoveryPlan.Resume { Checkpoint: var checkpoint } when released => new RecoveryPlan.Resume(checkpoint with { ResumesWithoutProgress = 0 }),
+            RecoveryPlan.Resume { Checkpoint.ResumesWithoutProgress: >= MaxResumesWithoutProgress and var times }
+                => Fail($", and it was resumed {times} times in a row without completing a node, so it is not resumed again"),
+            var plan => plan,
+        };
+    }
+
+    /// <summary>
+    /// Decides what to do with a parked run that was just taken. No step was in flight, so it goes on whether or not the
+    /// workflow resumes after a node failure, and that isn't counted as a resume.
+    /// </summary>
+    /// <param name="executionId">The execution.</param>
+    /// <param name="row">The ownership row after it was taken, or <c>null</c>.</param>
+    /// <param name="history">The history record, or <c>null</c> when there is none.</param>
+    /// <param name="protector">Decrypts the checkpoint.</param>
+    /// <param name="codec">Reads the checkpoint.</param>
+    /// <returns>The plan.</returns>
+    public static RecoveryPlan DecideWake(
+        Guid executionId,
+        ExecutionOwnership? row,
+        ExecutionRecord? history,
+        IExecutionCheckpointProtector protector,
+        ExecutionCheckpointCodec codec)
+    {
+        if (row is null || history is { State: ExecutionState.Completed or ExecutionState.Failed or ExecutionState.Cancelled })
+        {
+            return new RecoveryPlan.RemoveRow();
+        }
+
+        var plan = Read(executionId, row, protector, codec, why => new RecoveryPlan.Fail($"The execution could not go on after its wait{why}."));
+        return plan is RecoveryPlan.Resume resume ? new RecoveryPlan.Resume(resume.Checkpoint with { ResumesWithoutProgress = 0 }) : plan;
+    }
+
+    // The checkpoint as a plan to go on from it, or why that isn't possible.
+    private static RecoveryPlan Read(
+        Guid executionId, ExecutionOwnership row, IExecutionCheckpointProtector protector, ExecutionCheckpointCodec codec, Func<string, RecoveryPlan> fail)
+    {
         if (row.Checkpoint is not { Length: > 0 } stored)
         {
-            return Fail(" before a checkpoint was saved, so it could not be resumed");
+            return fail(" before a checkpoint was saved, so it could not be resumed");
         }
 
         ExecutionCheckpoint checkpoint;
@@ -80,43 +119,33 @@ public static class RecoveryPlanner
         }
         catch (ExecutionCheckpointFormatException ex) when (ex.IsOtherVersion)
         {
-            return AnotherVersion(ex.FoundVersion!.Value);
+            return AnotherVersion(ex.FoundVersion!.Value, fail);
         }
         catch (Exception ex)
         {
-            return Fail($", and its checkpoint could not be read ({ex.GetType().Name}), so it could not be resumed");
+            return fail($", and its checkpoint could not be read ({ex.GetType().Name}), so it could not be resumed");
         }
 
         if (checkpoint.Version != ExecutionCheckpoint.CurrentVersion)
         {
-            return AnotherVersion(checkpoint.Version);
+            return AnotherVersion(checkpoint.Version, fail);
         }
 
         if (checkpoint.ExecutionId != executionId)
         {
-            return Fail(", and its checkpoint belongs to another execution, so it could not be resumed");
+            return fail(", and its checkpoint belongs to another execution, so it could not be resumed");
         }
 
         if (checkpoint.NotResumableReason is { Length: > 0 } why)
         {
-            return Fail($", and it could not be resumed: {why}");
-        }
-
-        if (released)
-        {
-            checkpoint = checkpoint with { ResumesWithoutProgress = 0 };
-        }
-
-        if (checkpoint.ResumesWithoutProgress >= MaxResumesWithoutProgress)
-        {
-            return Fail($", and it was resumed {checkpoint.ResumesWithoutProgress} times in a row without completing a node, so it is not resumed again");
+            return fail($", and it could not be resumed: {why}");
         }
 
         return new RecoveryPlan.Resume(checkpoint);
     }
 
-    private static RecoveryPlan AnotherVersion(int format)
-        => Fail($", and its checkpoint was written by another version of DotFlow (format {format}), so it could not be resumed");
+    private static RecoveryPlan AnotherVersion(int format, Func<string, RecoveryPlan> fail)
+        => fail($", and its checkpoint was written by another version of DotFlow (format {format}), so it could not be resumed");
 
     private static RecoveryPlan Fail(string why) => new RecoveryPlan.Fail($"{ReasonPrefix}{why}.");
 }

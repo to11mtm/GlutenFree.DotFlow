@@ -177,6 +177,28 @@ public sealed class PostgresRunWaitStore : IRunWaitStore
     }
 
     /// <inheritdoc/>
+    public async Task<bool> TryReturnAsync(Guid executionId, string owner, CancellationToken ct = default)
+    {
+        var id = executionId;
+        await using var db = _factory.Create();
+        await using var tx = await db.BeginTransactionAsync(ct).ConfigureAwait(false);
+        if (await LockRunAsync(db, id, ct).ConfigureAwait(false) != Running
+            || await db.ExecutionOwners
+                .Where(o => o.ExecutionId == id && o.Owner == owner && o.Checkpoint != null)
+                .Set(o => o.Owner, IRunWaitStore.ParkedOwner)
+                .Set(o => o.UpdatedAt, () => Sql.CurrentTimestamp)
+                .UpdateAsync(token: ct)
+                .ConfigureAwait(false) == 0)
+        {
+            return false;
+        }
+
+        await SetStateAsync(db, id, Waiting, ct).ConfigureAwait(false);
+        await tx.CommitAsync(ct).ConfigureAwait(false);
+        return true;
+    }
+
+    /// <inheritdoc/>
     public async Task<IReadOnlyList<Guid>> FindDueAsync(DateTimeOffset now, int limit, CancellationToken ct = default)
     {
         var time = now.ToUniversalTime();
