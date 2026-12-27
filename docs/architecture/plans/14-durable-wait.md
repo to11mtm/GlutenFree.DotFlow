@@ -1,6 +1,6 @@
 ﻿# Plan 14: a run that waits
 
-**Status:** accepted 2026-12-26. W1 to W5 are built; W6 is not. This is step 2 of [plan 11](11-business-process-options.md#order). It builds on
+**Status:** accepted 2026-12-26. W1 to W6 are built. This is step 2 of [plan 11](11-business-process-options.md#order). It builds on
 [plan 10](10-clustering.md) (checkpoints, ownership) and [plan 13](13-run-groundwork.md) (run record). Code facts are from
 `feature/g6-completion-notices` @ `d42e0c5`, by reading the code.
 
@@ -137,6 +137,18 @@ A run can wait for weeks, so its checkpoint can be older than the server that re
 | W4 | Park and continue in a cluster; state `Waiting`; cancel | Waits in a cluster, with a deadline only |
 | W5 | The same without a cluster | Waits everywhere, with a deadline only |
 | W6 | Signal address and endpoint, designer and monitor, docs | **Done** |
+
+## W6: the address
+
+**Built 2026-12-27.** Decisions made on the way:
+
+- **Addresses are hidden by their form**, in every workflow that has a node making them. So nothing has to be remembered, and it works
+  the same after a run was continued elsewhere.
+- **The server must be told its own address** (`Signals:PublicUrl`). Guessing it from a request would let a caller choose where answers go.
+- **An answer that a run couldn't use is refused** at the endpoint, where the sender still hears of it.
+- **A gap:** the HTTP Request node can send the address in its URL only. Its body doesn't fill in `{{…}}`; a script can send it in a body.
+
+How it works: [W6](../changes/w6-signal-address.md).
 
 ## W5: without a cluster
 

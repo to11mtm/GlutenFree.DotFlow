@@ -78,7 +78,19 @@ public interface IRunWaitStore
     /// <param name="ct">Cancellation token.</param>
     /// <returns>The runs, the longest overdue first.</returns>
     Task<IReadOnlyList<Guid>> FindDueAsync(DateTimeOffset now, int limit, CancellationToken ct = default);
+
+    /// <summary>Lists what a parked run waits for.</summary>
+    /// <param name="executionId">The run.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns>Its waits that aren't over, the next deadline first; none when the run isn't parked.</returns>
+    Task<IReadOnlyList<RunWait>> ListOpenAsync(Guid executionId, CancellationToken ct = default);
 }
+
+/// <summary>A wait of a parked run.</summary>
+/// <param name="NodeId">The waiting node.</param>
+/// <param name="Since">Since when the run is parked at it.</param>
+/// <param name="Deadline">When it ends without an answer; <c>null</c>: never.</param>
+public sealed record RunWait(string NodeId, DateTimeOffset Since, DateTimeOffset? Deadline);
 
 /// <summary>A run to park.</summary>
 /// <param name="ExecutionId">The run.</param>

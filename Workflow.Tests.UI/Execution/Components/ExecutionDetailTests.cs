@@ -84,6 +84,30 @@ public sealed class ExecutionDetailTests : TestContext
     }
 
     [Fact]
+    public void AWaitingRun_ShowsWhatItWaitsFor_AndCanBeCancelled()
+    {
+        var id = Guid.NewGuid();
+        var detail = $$"""
+            { "executionId": "{{id}}", "workflowId": "{{Guid.NewGuid()}}", "state": "Waiting", "startedAt": "2026-07-20T16:31:02Z",
+              "waits": [ { "nodeId": "approval", "since": "2026-07-20T16:31:03Z", "deadline": "2026-07-22T16:31:03Z" }, { "nodeId": "payment", "since": "2026-07-20T16:31:03Z", "deadline": null } ] }
+            """;
+        this.Services.AddSingleton(new ExecutionsClient(new FakeHttpMessageHandler(req => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(req.RequestUri!.AbsolutePath.EndsWith("/nodes") ? NodesJson : detail),
+        }).CreateClient()));
+
+        var cut = this.RenderComponent<ExecutionDetail>(p => p.Add(x => x.ExecutionId, id.ToString()));
+
+        cut.WaitForAssertion(() =>
+        {
+            cut.Find("[data-testid=wait-approval]").TextContent.Should().Contain("at the latest");
+            cut.Find("[data-testid=wait-payment]").TextContent.Should().Contain("no deadline");
+            cut.Find("[data-testid=node-approval]").TextContent.Should().Contain("⏳");
+            cut.Find("[data-testid=detail-cancel]").Should().NotBeNull();
+        });
+    }
+
+    [Fact]
     public void NodeInspector_Select_ShowsInputsOutputsError()
     {
         var id = Guid.NewGuid();

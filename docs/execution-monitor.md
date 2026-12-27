@@ -33,8 +33,8 @@ already persists.
 └──────────────────────────────────────────────────────────────────────────────┘
 ```
 
-The **LIVE** section shows in-flight executions; the **RECENT** section shows finished ones. Each
-row's **open →** opens the [execution detail](#execution-detail); running rows offer **cancel**.
+The **LIVE** section shows in-flight executions, waiting ones included; the **RECENT** section shows finished ones. Each
+row's **open →** opens the [execution detail](#execution-detail); running and waiting rows offer **cancel**.
 
 ## Live vs polling
 
@@ -62,7 +62,7 @@ and error. A body node's row shows **where** it ran: the whole path through its 
 loop inside a loop the rows read `#1 › #2`, `#2 › #1`… and the detail says *in outer#2 › inner#1*
 (also `par[1]` for a parallel branch, `tc:catch` for a try/catch branch). For a
 **running** execution it seeds from the live snapshot and updates as node events arrive; on
-completion it fetches the final records to fill in I/O.
+completion it fetches the final records to fill in I/O. A **waiting** run lists what it waits for, since when, and until when.
 
 ## The log viewer
 

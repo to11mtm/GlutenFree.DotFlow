@@ -50,6 +50,21 @@ public interface IWorkflowHubClient
     /// <returns>A task.</returns>
     Task NodeFailed(NodeFailedEvent e);
 
+    /// <summary>Pushed when a node begins to wait for an answer or a deadline.</summary>
+    /// <param name="e">The event payload.</param>
+    /// <returns>A task.</returns>
+    Task NodeWaiting(NodeWaitingEvent e);
+
+    /// <summary>Pushed when an execution has only waits left.</summary>
+    /// <param name="e">The event payload.</param>
+    /// <returns>A task.</returns>
+    Task ExecutionWaiting(ExecutionWaitingEvent e);
+
+    /// <summary>Pushed when an execution goes on after a wait.</summary>
+    /// <param name="e">The event payload.</param>
+    /// <returns>A task.</returns>
+    Task ExecutionContinued(ExecutionContinuedEvent e);
+
     /// <summary>Pushed on execution progress updates~ 💫.</summary>
     /// <param name="e">The event payload.</param>
     /// <returns>A task.</returns>

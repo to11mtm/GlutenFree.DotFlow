@@ -299,6 +299,7 @@ public partial class WorkflowSupervisor : ReceiveActor
             var unknownModuleErrors = this.UnknownModuleErrors(resolution.Definition);
             unknownModuleErrors.AddRange(this.ModuleConfigurationErrors(resolution.Definition));
             unknownModuleErrors.AddRange(Workflow.Modules.Validation.WaitPlacementChecker.Check(resolution.Definition).Select(e => e.Message));
+            unknownModuleErrors.AddRange(Workflow.Modules.Validation.SignalAddressChecker.Check(resolution.Definition).Select(e => e.Message));
 
             if (!validationResult.IsValid || unknownModuleErrors.Count > 0)
             {

@@ -10,7 +10,7 @@
         <span class="df-execrow__progress">
             <span class="df-execrow__bar" style="width:@(Row.Progress)%;"></span>
         </span>
-        <span class="df-execrow__node">@(Row.CurrentNode ?? "…")</span>
+        <span class="df-execrow__node">@(Row.State == "Waiting" ? "waiting" : Row.CurrentNode ?? "…")</span>
     }
     else
     {
@@ -59,6 +59,7 @@
         "Failed" => "❌",
         "Cancelled" => "🛑",
         "Running" => "⏱",
+        "Waiting" => "⏳",
         _ => "⬜",
     };
 }

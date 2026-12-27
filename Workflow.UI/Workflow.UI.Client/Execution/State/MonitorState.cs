@@ -18,7 +18,7 @@ public sealed class MonitorRow
     /// <summary>Gets or sets the owning workflow id.</summary>
     public Guid? WorkflowId { get; set; }
 
-    /// <summary>Gets or sets the state (Running/Completed/Failed/Cancelled/Pending).</summary>
+    /// <summary>Gets or sets the state (Running/Waiting/Completed/Failed/Cancelled/Pending).</summary>
     public string State { get; set; } = "Running";
 
     /// <summary>Gets or sets the start time.</summary>
@@ -39,8 +39,8 @@ public sealed class MonitorRow
     /// <summary>Gets or sets the error message (if failed).</summary>
     public string? Error { get; set; }
 
-    /// <summary>Gets a value indicating whether this row is still in-flight.</summary>
-    public bool IsRunning => this.State is "Running" or "Pending";
+    /// <summary>Gets a value indicating whether this row is still in-flight. A waiting run is: it can go on, and be cancelled.</summary>
+    public bool IsRunning => this.State is "Running" or "Pending" or "Waiting";
 }
 
 /// <summary>
@@ -119,6 +119,14 @@ public sealed class MonitorState
         this.Raise();
     }
 
+    /// <summary>Merges an <c>ExecutionWaiting</c> event.</summary>
+    /// <param name="e">The event.</param>
+    public void ApplyWaiting(ExecutionWaitingEvent e) => this.Change(e.ExecutionId, e.WorkflowId, "Waiting");
+
+    /// <summary>Merges an <c>ExecutionContinued</c> event. The run keeps its start time.</summary>
+    /// <param name="e">The event.</param>
+    public void ApplyContinued(ExecutionContinuedEvent e) => this.Change(e.ExecutionId, e.WorkflowId, "Running");
+
     /// <summary>Merges an <c>ExecutionProgress</c> event~ 💫.</summary>
     /// <param name="e">The event.</param>
     public void ApplyProgress(ExecutionProgressEvent e)
@@ -183,6 +191,15 @@ public sealed class MonitorState
         row.State = "Cancelled";
         row.CompletedAt = e.Timestamp;
         row.DurationMs = e.DurationMs;
+        row.CurrentNode = null;
+        this.Raise();
+    }
+
+    private void Change(Guid executionId, Guid? workflowId, string state)
+    {
+        var row = this.Upsert(executionId);
+        row.WorkflowId = workflowId ?? row.WorkflowId;
+        row.State = state;
         row.CurrentNode = null;
         this.Raise();
     }

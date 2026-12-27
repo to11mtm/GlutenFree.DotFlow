@@ -53,6 +53,15 @@ public sealed class RealTimeClient : IAsyncDisposable
     /// <summary>Raised when a node fails~ ⚠️.</summary>
     public event Action<NodeFailedEvent>? NodeFailed;
 
+    /// <summary>Raised when a node begins to wait for an answer or a deadline.</summary>
+    public event Action<NodeWaitingEvent>? NodeWaiting;
+
+    /// <summary>Raised when only waits are left of an execution.</summary>
+    public event Action<ExecutionWaitingEvent>? ExecutionWaiting;
+
+    /// <summary>Raised when an execution goes on after a wait.</summary>
+    public event Action<ExecutionContinuedEvent>? ExecutionContinued;
+
     /// <summary>Raised on progress updates~ 💫.</summary>
     public event Action<ExecutionProgressEvent>? ExecutionProgress;
 
@@ -190,6 +199,9 @@ public sealed class RealTimeClient : IAsyncDisposable
         conn.On<NodeStartedEvent>("NodeStarted", e => this.NodeStarted?.Invoke(e));
         conn.On<NodeCompletedEvent>("NodeCompleted", e => this.NodeCompleted?.Invoke(e));
         conn.On<NodeFailedEvent>("NodeFailed", e => this.NodeFailed?.Invoke(e));
+        conn.On<NodeWaitingEvent>("NodeWaiting", e => this.NodeWaiting?.Invoke(e));
+        conn.On<ExecutionWaitingEvent>("ExecutionWaiting", e => this.ExecutionWaiting?.Invoke(e));
+        conn.On<ExecutionContinuedEvent>("ExecutionContinued", e => this.ExecutionContinued?.Invoke(e));
         conn.On<ExecutionProgressEvent>("ExecutionProgress", e => this.ExecutionProgress?.Invoke(e));
         conn.On<StreamProgressEvent>("StreamProgress", e => this.StreamProgress?.Invoke(e));
         conn.On<ExecutionSnapshotEvent>("ExecutionSnapshot", e => this.ExecutionSnapshot?.Invoke(e));

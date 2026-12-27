@@ -217,6 +217,24 @@ public sealed class SqliteRunWaitStore : IRunWaitStore
         return due.Select(Guid.Parse).ToList();
     }
 
+    /// <inheritdoc/>
+    public async Task<IReadOnlyList<RunWait>> ListOpenAsync(Guid executionId, CancellationToken ct = default)
+    {
+        var id = executionId.ToString();
+        await using var db = _factory.Create();
+        var waits = await db.RunWaits
+            .Join(db.ExecutionOwners, w => w.ExecutionId, o => o.ExecutionId, (w, o) => new { Wait = w, o.Owner })
+            .Where(x => x.Wait.ExecutionId == id && x.Owner == IRunWaitStore.ParkedOwner && x.Wait.Open == 1 && x.Wait.AnsweredAt == null && x.Wait.TimedOutAt == null)
+            .Select(x => x.Wait)
+            .ToListAsync(token: ct)
+            .ConfigureAwait(false);
+        return waits
+            .Select(w => new RunWait(w.NodeId, Time(w.Since!), w.Deadline is { } end ? Time(end) : null))
+            .OrderBy(w => w.Deadline ?? DateTimeOffset.MaxValue)
+            .ThenBy(w => w.NodeId, StringComparer.Ordinal)
+            .ToList();
+    }
+
     // The state of the run; null when there is none.
     // The lock is the transaction's: BeginTransactionAsync sends BEGIN IMMEDIATE, so nobody else writes from there on.
     private static Task<string?> LockRunAsync(WorkflowDataConnection db, string id, CancellationToken ct)

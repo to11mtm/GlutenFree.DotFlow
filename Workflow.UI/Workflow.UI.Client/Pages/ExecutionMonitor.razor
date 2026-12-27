@@ -19,7 +19,7 @@
     <MonitorFilters Filter="filter" OnApply="ApplyFilters" />
 
     <div class="df-monitor__section">
-        <div class="df-monitor__heading">● LIVE <span class="df-monitor__count">@Monitor.Running.Count running</span></div>
+        <div class="df-monitor__heading">● LIVE <span class="df-monitor__count">@Monitor.Running.Count(r => r.State != "Waiting") running · @Monitor.Running.Count(r => r.State == "Waiting") waiting</span></div>
         @if (Monitor.Running.Count == 0)
         {
             <div class="df-empty" data-testid="live-empty">No running executions right now.</div>
@@ -82,6 +82,8 @@
 
         this.RealTime.ExecutionStarted += this.OnStarted;
         this.RealTime.ExecutionProgress += this.OnProgress;
+        this.RealTime.ExecutionWaiting += this.Monitor.ApplyWaiting;
+        this.RealTime.ExecutionContinued += this.Monitor.ApplyContinued;
         this.RealTime.ExecutionCompleted += this.OnCompleted;
         this.RealTime.ExecutionFailed += this.OnFailed;
         this.RealTime.ExecutionCancelled += this.OnCancelled;
@@ -165,6 +167,8 @@
         this.Monitor.Changed -= this.OnMonitorChanged;
         this.RealTime.ExecutionStarted -= this.OnStarted;
         this.RealTime.ExecutionProgress -= this.OnProgress;
+        this.RealTime.ExecutionWaiting -= this.Monitor.ApplyWaiting;
+        this.RealTime.ExecutionContinued -= this.Monitor.ApplyContinued;
         this.RealTime.ExecutionCompleted -= this.OnCompleted;
         this.RealTime.ExecutionFailed -= this.OnFailed;
         this.RealTime.ExecutionCancelled -= this.OnCancelled;

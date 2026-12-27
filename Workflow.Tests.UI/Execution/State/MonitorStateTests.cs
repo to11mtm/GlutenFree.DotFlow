@@ -40,6 +40,22 @@ public sealed class MonitorStateTests
     }
 
     [Fact]
+    public void AWaitingRun_StaysInTheLiveList_AndKeepsItsStart()
+    {
+        var state = new MonitorState();
+        var id = Guid.NewGuid();
+        state.ApplyStarted(new ExecutionStartedEvent(id, Guid.NewGuid(), T0));
+
+        state.ApplyWaiting(new ExecutionWaitingEvent(id, null, T0.AddSeconds(1)));
+
+        var row = state.Running.Single();
+        (row.State, row.StartedAt).Should().Be(("Waiting", T0));
+        state.Recent().Should().BeEmpty();
+        state.ApplyContinued(new ExecutionContinuedEvent(id, null, T0.AddDays(2)));
+        (row.State, row.StartedAt).Should().Be(("Running", T0));
+    }
+
+    [Fact]
     public void Merge_Completed_MovesToRecent()
     {
         var state = new MonitorState();

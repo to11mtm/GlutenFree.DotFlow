@@ -12,7 +12,10 @@ using System.Collections.Immutable;
 using System.Linq;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using Workflow.Core.Models;
+using Workflow.Modules.Abstractions;
+using Workflow.Modules.Builtin.Flow;
 
 /// <summary>
 /// 🔒 §10.6 — hides the values of variables declared <c>IsSecret</c> before anything leaves the
@@ -30,9 +33,13 @@ using Workflow.Core.Models;
 /// Not covered by design (pivot options in plan 03 Finding D): the workflow/global variable store
 /// ("Save for future runs") and state snapshots — storage at rest, which resume needs verbatim.
 /// </para>
+/// <para>
+/// In a workflow that makes addresses for answers (<see cref="SignalAddressModule"/>), their tokens are hidden too, by their
+/// form. So nobody has to remember which ones a run made, and it works the same after the run was continued elsewhere.
+/// </para>
 /// <para>Immutable: <see cref="With"/> returns a new instance, so it can be shared across actors.</para>
 /// </remarks>
-public sealed class SecretRedactor
+public sealed partial class SecretRedactor
 {
     /// <summary>What a hidden value is replaced with.</summary>
     public const string Mask = "••••••";
@@ -41,15 +48,17 @@ public sealed class SecretRedactor
     public const int MinValueLength = 4;
 
     /// <summary>A redactor that changes nothing (no secrets declared).</summary>
-    public static readonly SecretRedactor None = new(ImmutableHashSet<string>.Empty.WithComparer(StringComparer.OrdinalIgnoreCase), ImmutableDictionary<string, string>.Empty.WithComparers(StringComparer.Ordinal));
+    public static readonly SecretRedactor None = new(ImmutableHashSet<string>.Empty.WithComparer(StringComparer.OrdinalIgnoreCase), ImmutableDictionary<string, string>.Empty.WithComparers(StringComparer.Ordinal), false);
 
     private readonly ImmutableHashSet<string> names;
     private readonly ImmutableDictionary<string, string> values;
     private readonly string[] searchValues;
+    private readonly bool hidesAddresses;
 
-    private SecretRedactor(ImmutableHashSet<string> names, ImmutableDictionary<string, string> values)
+    private SecretRedactor(ImmutableHashSet<string> names, ImmutableDictionary<string, string> values, bool hidesAddresses)
     {
         this.names = names;
+        this.hidesAddresses = hidesAddresses;
         this.values = values;
 
         // Longest first, so a secret that contains another is replaced whole~
@@ -61,7 +70,7 @@ public sealed class SecretRedactor
     }
 
     /// <summary>Gets a value indicating whether there is nothing to hide.</summary>
-    public bool IsEmpty => this.names.IsEmpty;
+    public bool IsEmpty => this.names.IsEmpty && !this.hidesAddresses;
 
     /// <summary>Builds the redactor for a run: the declared secret names and their current values.</summary>
     /// <param name="definition">The workflow (declares which variables are secret).</param>
@@ -83,12 +92,13 @@ public sealed class SecretRedactor
             .Select(v => v.Name)
             .Concat(storedSecretNames ?? Enumerable.Empty<string>())
             .ToImmutableHashSet(StringComparer.OrdinalIgnoreCase);
-        if (secretNames.IsEmpty)
+        var hidesAddresses = definition.Nodes.Exists(n => n.ModuleId == SignalAddressModule.Id);
+        if (secretNames.IsEmpty && !hidesAddresses)
         {
             return None;
         }
 
-        var redactor = new SecretRedactor(secretNames, ImmutableDictionary<string, string>.Empty.WithComparers(StringComparer.Ordinal));
+        var redactor = new SecretRedactor(secretNames, ImmutableDictionary<string, string>.Empty.WithComparers(StringComparer.Ordinal), hidesAddresses);
         foreach (var (name, value) in variables ?? Enumerable.Empty<KeyValuePair<string, object?>>())
         {
             redactor = redactor.With(name, value);
@@ -112,7 +122,7 @@ public sealed class SecretRedactor
         var key = $"{name}\u0000{text}";
         return this.values.ContainsKey(key)
             ? this
-            : new SecretRedactor(this.names, this.values.SetItem(key, text));
+            : new SecretRedactor(this.names, this.values.SetItem(key, text), this.hidesAddresses);
     }
 
     /// <summary>Whether a key names a secret variable.</summary>
@@ -125,7 +135,7 @@ public sealed class SecretRedactor
     /// <returns>The text with every secret value replaced by <see cref="Mask"/>.</returns>
     public string? Text(string? text)
     {
-        if (string.IsNullOrEmpty(text) || this.searchValues.Length == 0)
+        if (string.IsNullOrEmpty(text) || (this.searchValues.Length == 0 && !this.hidesAddresses))
         {
             return text;
         }
@@ -138,7 +148,9 @@ public sealed class SecretRedactor
             }
         }
 
-        return text;
+        return this.hidesAddresses && text.Contains(ISignalAddresses.TokenPrefix, StringComparison.Ordinal)
+            ? AddressToken().Replace(text, Mask)
+            : text;
     }
 
     /// <summary>Hides secrets in a key/value map: secret-named keys are masked, values are searched.</summary>
@@ -201,6 +213,9 @@ public sealed class SecretRedactor
                 return value;
         }
     }
+
+    [GeneratedRegex(ISignalAddresses.TokenPrefix + "[A-Za-z0-9_-]*", RegexOptions.CultureInvariant)]
+    private static partial Regex AddressToken();
 
     private static string? TextOf(object? value) => value switch
     {

@@ -208,9 +208,19 @@ public static class ExecutionEndpoints
         }
 
         var record = await history.GetExecutionAsync(executionId, ct).ConfigureAwait(false);
-        return record is null
-            ? ApiResults.NotFoundProblem($"Execution '{executionId}' was not found.")
-            : Results.Ok(ExecutionDetailDto.From(record));
+        if (record is null)
+        {
+            return ApiResults.NotFoundProblem($"Execution '{executionId}' was not found.");
+        }
+
+        var detail = ExecutionDetailDto.From(record);
+        if (record.State == ExecutionState.Waiting && http.RequestServices.GetService<IPersistenceProvider>()?.RunWaits is { } store)
+        {
+            var waits = await store.ListOpenAsync(executionId, ct).ConfigureAwait(false);
+            detail = detail with { Waits = waits.Select(w => new RunWaitDto(w.NodeId, w.Since, w.Deadline)).ToList() };
+        }
+
+        return Results.Ok(detail);
     }
 
     private static async Task<IResult> NodesHandler(HttpContext http, Guid executionId, CancellationToken ct)

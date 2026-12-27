@@ -179,9 +179,10 @@ public partial class WorkflowExecutor
                 using var json = JsonDocument.Parse(outcome.Payload!);
                 answer = NodeExecutor.ConvertJsonElement(json.RootElement);
             }
-            catch (JsonException ex)
+            catch (Exception ex) when (ex is JsonException or InvalidOperationException or ArgumentException)
             {
-                HandleNodeFailure(nodeId, new InvalidOperationException($"The answer to '{nodeId}' is not JSON.", ex));
+                // The endpoint refuses these: not JSON, text that isn't Unicode, or an object with the same name twice.
+                HandleNodeFailure(nodeId, new InvalidOperationException($"The answer to '{nodeId}' is not JSON that a run can use.", ex));
                 return;
             }
 

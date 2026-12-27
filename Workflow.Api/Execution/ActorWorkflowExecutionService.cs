@@ -39,6 +39,7 @@ public sealed class ActorWorkflowExecutionService : IWorkflowExecutionService
     private readonly IWorkflowRepository workflows;
     private readonly IExecutionHistoryRepository history;
     private readonly IAuditLog? audit;
+    private readonly IRunWaitStore? waits;
     private readonly RunStarter starter;
     private readonly ILogger<ActorWorkflowExecutionService> logger;
 
@@ -50,6 +51,7 @@ public sealed class ActorWorkflowExecutionService : IWorkflowExecutionService
     /// <param name="logger">The logger.</param>
     /// <param name="cluster">The cluster options; with clustering enabled the executing node counts the run, not this one.</param>
     /// <param name="audit">The audit log, if the store keeps one.</param>
+    /// <param name="stores">The stores, for what a waiting run waits for.</param>
     public ActorWorkflowExecutionService(
         WorkflowSupervisorActorRef supervisor,
         IWorkflowRepository workflows,
@@ -57,7 +59,8 @@ public sealed class ActorWorkflowExecutionService : IWorkflowExecutionService
         IWorkflowMetrics metrics,
         ILogger<ActorWorkflowExecutionService> logger,
         Workflow.Engine.Cluster.ClusterOptions? cluster = null,
-        IAuditLog? audit = null)
+        IAuditLog? audit = null,
+        IPersistenceProvider? stores = null)
     {
         this.supervisor = supervisor;
         this.workflows = workflows;
@@ -65,6 +68,7 @@ public sealed class ActorWorkflowExecutionService : IWorkflowExecutionService
         this.starter = new RunStarter(supervisor, history, metrics, cluster is { Enabled: true }, logger);
         this.logger = logger;
         this.audit = audit;
+        this.waits = stores?.RunWaits;
     }
 
     /// <inheritdoc/>
@@ -224,7 +228,20 @@ public sealed class ActorWorkflowExecutionService : IWorkflowExecutionService
         // §12.2: finished executors stop, so history is the normal source for done runs — include
         // per-node states (latest record per node; loop bodies record one per iteration)~
         var nodes = await this.history.GetNodeExecutionsAsync(executionId, ct).ConfigureAwait(false);
-        return (FromHistory(record, nodes), false);
+        var recorded = FromHistory(record, nodes);
+        if (record.State != ExecutionState.Waiting || this.waits is null)
+        {
+            return (recorded, false);
+        }
+
+        // A waiting node has no record before its wait is over.
+        var states = new Dictionary<string, string>(recorded.NodeStates, StringComparer.Ordinal);
+        foreach (var wait in await this.waits.ListOpenAsync(executionId, ct).ConfigureAwait(false))
+        {
+            states[wait.NodeId] = nameof(NodeExecutionState.Waiting);
+        }
+
+        return (recorded with { NodeStates = states }, false);
     }
 
     /// <inheritdoc/>

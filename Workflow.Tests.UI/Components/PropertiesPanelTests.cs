@@ -494,6 +494,24 @@ public sealed class PropertiesPanelTests : TestContext
     }
 
     [Fact]
+    public void AnAddressForAnAnswer_OffersTheWaitsOfTheWorkflow_ByName()
+    {
+        var (doc, sel, cmd) = Setup(new ModuleSchemaDto(new(), new(), new List<ModulePropertyDefinitionDto> { Prop("for", "Text", required: true) }));
+        var address = new DesignerNode { Id = "address", ModuleId = SignalAddresses.ModuleId, Name = "Address", Schema = doc.Nodes[0].Schema };
+        address.Properties["for"] = El("\"gone\"");
+        doc.Nodes.Add(address);
+        doc.Nodes.Add(new DesignerNode { Id = "w1", ModuleId = "builtin.wait", Name = "Approval" });
+        doc.Nodes.Add(new DesignerNode { Id = "w2", ModuleId = "builtin.wait", Name = "Payment" });
+        doc.Nodes.Add(new DesignerNode { Id = "w3", ModuleId = "builtin.wait", Name = "Payment" });
+        sel.SelectNode("address");
+
+        var cut = this.Render(doc, sel, cmd);
+
+        cut.FindAll("[data-testid=editor-for] option").Select(o => (o.GetAttribute("value"), o.TextContent)).Should().Equal(
+            (string.Empty, "— choose —"), ("w1", "Approval"), ("w2", "Payment (w2)"), ("w3", "Payment (w3)"), ("gone", "⚠ gone (not there)"));
+    }
+
+    [Fact]
     public void Required_EmptyShowsError()
     {
         var schema = new ModuleSchemaDto(new(), new(), new List<ModulePropertyDefinitionDto> { Prop("url", "Text", required: true) });

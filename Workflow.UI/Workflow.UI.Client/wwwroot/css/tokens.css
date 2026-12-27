@@ -149,6 +149,7 @@ a.df-link:hover { text-decoration: underline; }
 
 .df-node--selected { border-color: var(--df-accent); }
 .df-node--running { border-color: var(--df-state-running); animation: df-pulse 1.2s ease-in-out infinite; }
+.df-node--waiting { border-color: var(--df-state-running); border-style: dotted; }
 .df-node--completed { border-color: var(--df-state-completed); }
 .df-node--failed { border-color: var(--df-state-failed); }
 .df-node--skipped { border-color: var(--df-state-skipped); border-style: dashed; }
@@ -380,6 +381,7 @@ a.df-link:hover { text-decoration: underline; }
 .df-run__header { display: flex; justify-content: space-between; align-items: center; margin-bottom: var(--df-space-2); }
 .df-run__state { font-weight: 600; }
 .df-run__state--running { color: var(--df-state-running); }
+.df-run__state--waiting { color: var(--df-state-running); }
 .df-run__state--completed { color: var(--df-state-completed); }
 .df-run__state--failed { color: var(--df-state-failed); }
 .df-run__state--cancelled { color: var(--df-text-dim); }
@@ -509,6 +511,7 @@ a.df-link:hover { text-decoration: underline; }
 .df-execdetail__state--completed { color: var(--df-state-completed); }
 .df-execdetail__state--failed { color: var(--df-state-failed); }
 .df-execdetail__state--running { color: var(--df-state-running); }
+.df-execdetail__state--waiting { color: var(--df-state-running); }
 .df-execdetail__state--cancelled { color: var(--df-text-dim); }
 .df-execdetail__dur { color: var(--df-text-dim); }
 .df-nodeinspect { display: flex; gap: var(--df-space-4); }

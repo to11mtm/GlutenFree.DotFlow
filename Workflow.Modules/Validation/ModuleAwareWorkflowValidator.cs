@@ -168,6 +168,9 @@ public sealed class ModuleAwareWorkflowValidator
         // Check 4: a wait only at the top level
         errors.AddRange(WaitPlacementChecker.Check(workflow));
 
+        // Check 5: an address for an answer names a wait
+        errors.AddRange(SignalAddressChecker.Check(workflow));
+
         return ValidationResult.WithErrorsAndWarnings(errors, warnings);
     }
 
