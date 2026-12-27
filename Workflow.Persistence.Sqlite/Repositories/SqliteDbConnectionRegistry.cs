@@ -73,21 +73,29 @@ public sealed class SqliteDbConnectionRegistry : IDbConnectionRegistry
         ArgumentNullException.ThrowIfNull(descriptor);
         ArgumentException.ThrowIfNullOrWhiteSpace(descriptor.Id);
 
-        await using var db = this.factory.Create();
+        // One statement, so that two writes of one id at the same time don't both insert.
         var entity = this.ToEntity(descriptor);
-
-        var exists = await db.DbConnections
-            .AnyAsync(c => c.ConnectionId == descriptor.Id, token: ct)
+        await using var db = this.factory.Create();
+        await db.DbConnections
+            .InsertOrUpdateAsync(
+                () => new DbConnectionEntity
+                {
+                    ConnectionId = entity.ConnectionId,
+                    ProviderKey = entity.ProviderKey,
+                    ConnectionStringEncrypted = entity.ConnectionStringEncrypted,
+                    DisplayName = entity.DisplayName,
+                    Enabled = entity.Enabled,
+                },
+                _ => new DbConnectionEntity
+                {
+                    ConnectionId = entity.ConnectionId, // the key too: its casing may have changed
+                    ProviderKey = entity.ProviderKey,
+                    ConnectionStringEncrypted = entity.ConnectionStringEncrypted,
+                    DisplayName = entity.DisplayName,
+                    Enabled = entity.Enabled,
+                },
+                ct)
             .ConfigureAwait(false);
-
-        if (exists)
-        {
-            await db.UpdateAsync(entity, token: ct).ConfigureAwait(false);
-        }
-        else
-        {
-            await db.InsertAsync(entity, token: ct).ConfigureAwait(false);
-        }
     }
 
     /// <inheritdoc/>

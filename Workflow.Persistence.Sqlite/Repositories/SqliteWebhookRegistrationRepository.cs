@@ -50,21 +50,28 @@ public sealed class SqliteWebhookRegistrationRepository : IWebhookRegistrationRe
         WebhookRegistration registration,
         CancellationToken ct = default)
     {
+        // One statement, so of two registrations of one id at the same time, one is a conflict and none an error.
+        var entity = ToEntity(registration);
         await using var db = _factory.Create();
-
-        //  Check for existing registration (COLLATE NOCASE handles case-insensitivity in DB)~
-        var exists = await db.WebhookRegistrations
-            .AnyAsync(w => w.WebhookId == registration.WebhookId, token: ct)
+        var inserted = await db.WebhookRegistrations
+            .InsertOrUpdateAsync(
+                () => new WebhookRegistrationEntity
+                {
+                    WebhookId = entity.WebhookId,
+                    WorkflowDefId = entity.WorkflowDefId,
+                    AllowedMethods = entity.AllowedMethods,
+                    SecretKey = entity.SecretKey,
+                    SignatureScheme = entity.SignatureScheme,
+                    CreatedAt = entity.CreatedAt,
+                    Enabled = entity.Enabled,
+                },
+                null,
+                ct)
             .ConfigureAwait(false);
 
-        if (exists)
-        {
-            return WebhookRegistrationResult.Conflict(registration.WebhookId);
-        }
-
-        var entity = ToEntity(registration);
-        await db.InsertAsync(entity, token: ct).ConfigureAwait(false);
-        return WebhookRegistrationResult.Ok(registration);
+        return inserted == 1
+            ? WebhookRegistrationResult.Ok(registration)
+            : WebhookRegistrationResult.Conflict(registration.WebhookId);
     }
 
     /// <inheritdoc />
@@ -72,20 +79,23 @@ public sealed class SqliteWebhookRegistrationRepository : IWebhookRegistrationRe
         WebhookRegistration registration,
         CancellationToken ct = default)
     {
+        var entity = ToEntity(registration);
         await using var db = _factory.Create();
-
-        var existing = await db.WebhookRegistrations
-            .FirstOrDefaultAsync(w => w.WebhookId == registration.WebhookId, token: ct)
+        var updated = await db.WebhookRegistrations
+            .Where(w => w.WebhookId == entity.WebhookId)
+            .Set(w => w.WebhookId, entity.WebhookId) // the key too: its casing may have changed
+            .Set(w => w.WorkflowDefId, entity.WorkflowDefId)
+            .Set(w => w.AllowedMethods, entity.AllowedMethods)
+            .Set(w => w.SecretKey, entity.SecretKey)
+            .Set(w => w.SignatureScheme, entity.SignatureScheme)
+            .Set(w => w.CreatedAt, entity.CreatedAt)
+            .Set(w => w.Enabled, entity.Enabled)
+            .UpdateAsync(token: ct)
             .ConfigureAwait(false);
 
-        if (existing is null)
-        {
-            return WebhookRegistrationResult.NotFound(registration.WebhookId);
-        }
-
-        var entity = ToEntity(registration);
-        await db.UpdateAsync(entity, token: ct).ConfigureAwait(false);
-        return WebhookRegistrationResult.Ok(registration);
+        return updated == 1
+            ? WebhookRegistrationResult.Ok(registration)
+            : WebhookRegistrationResult.NotFound(registration.WebhookId);
     }
 
     /// <inheritdoc />
