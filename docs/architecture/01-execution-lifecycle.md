@@ -386,8 +386,9 @@ There is no REST endpoint for pause or resume yet. The messages exist on the act
 
 ## 10. Persistence writes
 
-All writes are queued from the actor through `Task.Run(...).PipeTo(Self)`. The begin and the end of a run are repeated until they
-are written; the executor stays alive for that. Every other failure is logged and tolerated.
+All writes are queued from the actor through `Task.Run(...).PipeTo(Self)`. The begin is repeated for up to a minute, the end until it
+is written; the executor stays alive for that. Other failures are logged and tolerated, but a lost record of a node in a body isn't
+even logged. All stores, and the calls of waits and checkpoints: [Persistence and the stores](05-persistence.md).
 
 | When | Method | Store call |
 | --- | --- | --- |

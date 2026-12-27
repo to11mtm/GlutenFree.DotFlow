@@ -28,8 +28,9 @@ DotFlow lets you build **workflows** — directed graphs of **nodes** (each back
 - **📡 Real-time hub** — a SignalR hub streaming execution & node lifecycle events to clients.
 - **🖥️ Web UI** (Blazor WebAssembly) — a **visual designer**, a **Script Studio**, an **execution
   monitor**, and a **module manager**.
-- **💾 Pluggable persistence** — SQLite, PostgreSQL, NATS, and S3 providers, individually or
-  **composed** (e.g. workflows in Postgres, variables in NATS).
+- **💾 Pluggable persistence** — SQLite, PostgreSQL and NATS providers, individually or
+  **composed** (e.g. workflows in Postgres, variables in NATS). An S3 blob provider exists, but the API can't select it yet.
+  See [how the stores work](architecture/05-persistence.md).
 
 > **Status:** the engine, REST API, real-time hub, scripting, and the four web-UI areas are
 > implemented and tested. **Client SDKs (C#/TS/Python)** are planned — see
@@ -124,7 +125,7 @@ Configured via `Workflow.Api/appsettings*.json` (and environment variables). The
 |---------|---------|
 | `Persistence:Provider` | `sqlite` (default), `postgres`, `nats`, or `composite` |
 | `Persistence:ConnectionString` | provider connection string (default `:memory:`) |
-| `Persistence:Composite` | per-concern providers (Workflows / ExecutionHistory / Variables) |
+| `Persistence:Composite` | per-concern providers (Workflows / ExecutionHistory / Variables / Blobs) |
 | `Api:Auth:Require` | `false` in dev (anonymous); set `true` to enforce policies |
 | `Api:Auth:ApiKeys` | hashed API keys for the `X-API-Key` header |
 | `Api:Auth:Jwt` | JWT bearer validation settings |
