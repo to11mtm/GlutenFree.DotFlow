@@ -37,6 +37,7 @@
 
     <ItemGroup>
         <AdditionalFiles Include="..\stylecop.json" Link="stylecop.json" />
+        <InternalsVisibleTo Include="Workflow.Tests" />
     </ItemGroup>
 
 </Project>

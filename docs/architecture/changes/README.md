@@ -19,4 +19,5 @@ when things fail.
 | JSON | The JSON node emits what the designer's JSON editor stores, with `{{…}}` filled in | [json-node-values.md](json-node-values.md) |
 | Stores | The SQL stores use linq2db like their neighbours; what stayed SQL, and why | [linq2db-stores.md](linq2db-stores.md) |
 | Stores | Ids in SQLite ignore case, and writes at the same time no longer fail | [sql-store-ids-and-races.md](sql-store-ids-and-races.md) |
+| Engine | Throughput stays level under steady load | [steady-load.md](steady-load.md) |
 | Fixes | Loops may use their whole limit, and pass-through stops repeating history | [loop-limit-and-passthrough.md](loop-limit-and-passthrough.md) |

@@ -5,7 +5,6 @@
 namespace Workflow.Api.RealTime;
 
 using System;
-using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Text.Json;
 using System.Threading;
@@ -39,16 +38,13 @@ public sealed class ExecutionEventBridge : IHostedService
     /// <summary>The name of the actor that receives events from other nodes (it must be a child of <c>/user</c>).</summary>
     internal const string ReceiverName = "realtime-event-receiver";
 
-    private static readonly TimeSpan IdleTtl = TimeSpan.FromHours(1);
-    private static readonly TimeSpan FinishedGrace = TimeSpan.FromSeconds(30);
-
     private readonly IServiceProvider services;
     private readonly IHubContext<WorkflowHub, IWorkflowHubClient> hub;
     private readonly ILogger<ExecutionEventBridge> logger;
     private readonly ClusterOptions? cluster;
     private readonly TimeProvider time;
     private readonly Channel<object> channel;
-    private readonly ConcurrentDictionary<Guid, WorkflowIdEntry> executionToWorkflow = new();
+    private readonly WorkflowIdCache workflowIds = new();
     private readonly CancellationTokenSource cts = new();
 
     private ActorSystem? system;
@@ -85,7 +81,7 @@ public sealed class ExecutionEventBridge : IHostedService
     internal long PublishedCount => Interlocked.Read(ref this.published);
 
     /// <summary>Gets how many executions currently have a cached workflow id.</summary>
-    internal int CachedExecutionCount => this.executionToWorkflow.Count;
+    internal int CachedExecutionCount => this.workflowIds.Count;
 
     /// <inheritdoc/>
     public Task StartAsync(CancellationToken cancellationToken)
@@ -224,7 +220,7 @@ public sealed class ExecutionEventBridge : IHostedService
 
         if (evt.IsTerminal)
         {
-            this.Finish(evt.ExecutionId);
+            this.workflowIds.Finish(evt.ExecutionId, this.time.GetUtcNow());
         }
     }
 
@@ -284,14 +280,9 @@ public sealed class ExecutionEventBridge : IHostedService
     private async Task<Guid?> ResolveWorkflowIdAsync(Guid executionId, CancellationToken ct)
     {
         var now = this.time.GetUtcNow();
-        if (this.executionToWorkflow.TryGetValue(executionId, out var cached))
+        if (this.workflowIds.TryGet(executionId, now, out var cached))
         {
-            if (!cached.Finished)
-            {
-                cached.ExpiresAt = now + IdleTtl;
-            }
-
-            return cached.WorkflowId;
+            return cached;
         }
 
         var history = this.services.GetService(typeof(IExecutionHistoryRepository)) as IExecutionHistoryRepository;
@@ -305,7 +296,7 @@ public sealed class ExecutionEventBridge : IHostedService
             var record = await history.GetExecutionAsync(executionId, ct).ConfigureAwait(false);
             if (record is not null)
             {
-                this.executionToWorkflow[executionId] = new WorkflowIdEntry(record.WorkflowId, now + IdleTtl);
+                this.workflowIds.Add(executionId, record.WorkflowId, now);
                 return record.WorkflowId;
             }
         }
@@ -315,43 +306,6 @@ public sealed class ExecutionEventBridge : IHostedService
         }
 
         return null;
-    }
-
-    /// <summary>
-    /// A run's workflow id stays cached for a short grace after its terminal event (a straggler
-    /// event still finds it), then goes; entries of runs that never end go after an idle hour.
-    /// </summary>
-    private void Finish(Guid executionId)
-    {
-        var now = this.time.GetUtcNow();
-        if (this.executionToWorkflow.TryGetValue(executionId, out var entry))
-        {
-            entry.Finished = true;
-            entry.ExpiresAt = now + FinishedGrace;
-        }
-
-        foreach (var pair in this.executionToWorkflow)
-        {
-            if (pair.Value.ExpiresAt <= now)
-            {
-                this.executionToWorkflow.TryRemove(pair.Key, out _);
-            }
-        }
-    }
-
-    private sealed class WorkflowIdEntry
-    {
-        public WorkflowIdEntry(Guid workflowId, DateTimeOffset expiresAt)
-        {
-            this.WorkflowId = workflowId;
-            this.ExpiresAt = expiresAt;
-        }
-
-        public Guid WorkflowId { get; }
-
-        public DateTimeOffset ExpiresAt { get; set; }
-
-        public bool Finished { get; set; }
     }
 
     /// <summary>
