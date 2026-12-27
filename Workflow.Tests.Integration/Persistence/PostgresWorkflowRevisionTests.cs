@@ -12,6 +12,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 using Testcontainers.PostgreSql;
 using Workflow.Persistence.Abstractions;
+using Workflow.Persistence.Models;
 using Workflow.Persistence.Postgres;
 using Workflow.Persistence.Postgres.Migrations;
 using Workflow.Tests.Persistence;
@@ -75,7 +76,7 @@ public sealed class PostgresWorkflowRevisionTests : WorkflowRevisionContract, IA
         IWorkflowRepository workflows = upgraded.Workflows;
         var current = await workflows.GetByIdAsync(id);
         current!.Revision.Should().Be(1);
-        (await workflows.UpdateAsync(id, current with { Name = "new" }, "ann")).Revision.Should().Be(2);
+        (await workflows.UpdateAsync(id, current with { Name = "new" }, new ChangeContext("ann", true))).Revision.Should().Be(2);
         (await workflows.GetRevisionAsync(id, 1))!.Name.Should().Be("old");
     }
 

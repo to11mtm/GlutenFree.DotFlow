@@ -42,6 +42,7 @@ public sealed class ExecutionEntity : ReceiveActor, IWithUnboundedStash
     private Guid executionId;
     private bool ownsRow;
     private bool terminal;
+    private string? cancellation;
     private EndState endState;
     private bool counted;
 
@@ -357,7 +358,11 @@ public sealed class ExecutionEntity : ReceiveActor, IWithUnboundedStash
     private void Running()
     {
         this.Receive<GetWorkflowStatus>(m => this.executor!.Forward(m));
-        this.Receive<CancelExecution>(m => this.executor!.Forward(m));
+        this.Receive<CancelExecution>(m =>
+        {
+            this.cancellation ??= m.Description; // the executor acts on the first one
+            this.executor!.Forward(m);
+        });
         this.Receive<ExecutionStateChanged>(m =>
         {
             if (m.NewState is ExecutionState.Completed or ExecutionState.Failed or ExecutionState.Cancelled)
@@ -369,7 +374,7 @@ public sealed class ExecutionEntity : ReceiveActor, IWithUnboundedStash
         this.Receive<WorkflowFailed>(m => this.MarkTerminal(
             m.Cancelled ? ExecutionState.Cancelled : ExecutionState.Failed,
             DateTimeOffset.UtcNow,
-            m.Cancelled ? "Cancelled by user" : ExecutionSecrets.For(this.executionId).Text(m.Error.Message)));
+            m.Cancelled ? this.cancellation ?? "Cancelled" : ExecutionSecrets.For(this.executionId).Text(m.Error.Message)));
 
         // Only now may a draining node stop waiting for this run: the terminal event comes before the history write.
         this.Receive<ExecutionEndRecorded>(_ => this.SettleThenLeave());

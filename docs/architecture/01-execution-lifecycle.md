@@ -3,7 +3,8 @@
 > What happens between "Run" and "Completed": every entry point, the actor messages, the state
 > machines, error handling, persistence writes and real-time events. Source of truth:
 > `Workflow.Engine/Actors/*`, `Workflow.Engine/Messages/*`, `Workflow.Api/Execution/*`,
-> `Workflow.Api/Webhooks/*`, `Workflow.Api/RealTime/*` at commit `7b8011e`.
+> `Workflow.Api/Webhooks/*`, `Workflow.Api/RealTime/*` at commit `7b8011e`; start, cancel and
+> persistence updated on 2026-12-25 for revisions and the audit log.
 >
 > Up: [Architecture overview](00-overview.md) · Related user docs:
 > [`../advanced-flow-control.md`](../advanced-flow-control.md), [`../realtime.md`](../realtime.md),
@@ -71,11 +72,11 @@ sequenceDiagram
     participant P as Persistence
     participant B as ExecutionEventBridge → Hub
 
-    C->>E: POST /api/v1/workflows/{id}/execute
-    E->>S: StartAsync(id, inputs, options)
-    S->>P: IWorkflowRepository.GetByIdAsync
+    C->>E: POST /api/v1/workflows/{id}/execute (?revision=n)
+    E->>S: StartAsync(id, inputs, options, revision)
+    S->>P: GetByIdAsync (and GetRevisionAsync if one is asked for)
     S->>Sup: Ask CreateWorkflowInstance
-    Sup->>P: GetByIdAsync (prefers stored definition)
+    Sup->>P: load the current definition, or exactly revision n
     Sup->>Sup: WorkflowValidator.Validate
     Sup->>X: spawn "executor-{id:N}", Watch
     Sup-->>S: WorkflowInstanceCreated(executionId)
@@ -85,7 +86,7 @@ sequenceDiagram
     X->>X: Pending → Running (publish ExecutionStateChanged)
     X-->>B: ExecutionStateChanged → "ExecutionStarted"
     X->>P: hydrate Global + Workflow variables
-    X->>P: CreateExecution record
+    X->>P: CreateExecution record (with the revision that runs)
     loop every ready node
         X->>N: spawn "node-{id}", Execute(inputs, variables)
         X-->>B: NodeStateChanged(Running) → "NodeStarted"
@@ -103,7 +104,8 @@ sequenceDiagram
 Two details matter here:
 
 - The supervisor loads the definition from the repository **again**, and prefers the stored copy
-  over the one in the message. The executor always runs the persisted version.
+  over the one in the message. It falls back to the message's copy if the store can't be read, except when a revision was
+  asked for: then it runs that one or nothing.
 - The executor is told to start right after the reply is sent. The caller gets its `executionId`
   before any node has run.
 
@@ -350,11 +352,12 @@ graph.
 
 **Cancel** (`POST /api/v1/executions/{id}/cancel`):
 
-1. `CancelAsync` checks the execution exists.
-2. It sends a fire-and-forget `CancelExecution` through the supervisor.
-3. The executor stops every actor in `_nodeActors`, marks those nodes `Cancelled`, and moves to
+1. `CancelAsync` checks the execution exists. If it has already ended, nothing more happens.
+2. It writes the `run.cancel` row to the audit log. If that fails, the run isn't cancelled.
+3. It sends a fire-and-forget `CancelExecution`, with the caller's name, through the supervisor.
+4. The executor stops every actor in `_nodeActors`, marks those nodes `Cancelled`, and moves to
    `Cancelled`.
-4. It writes status and a snapshot, and tells the parent `WorkflowFailed(OperationCanceledException)`.
+5. It writes status ("Cancelled by {caller}") and a snapshot, and tells the parent `WorkflowFailed(OperationCanceledException)`.
 
 **Pause** sets `_isPaused` and moves to `Paused`. Nodes that are already running finish. New
 dispatches are deferred. A snapshot is saved.

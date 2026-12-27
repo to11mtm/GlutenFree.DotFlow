@@ -197,7 +197,7 @@ public static class ExecutionEndpoints
             return ApiResults.ServiceUnavailableProblem("No persistence provider is configured.");
         }
 
-        var cancelled = await service.CancelAsync(executionId, ct).ConfigureAwait(false);
+        var cancelled = await service.CancelAsync(executionId, http.ResolveChange(), ct).ConfigureAwait(false);
         return cancelled
             ? Results.Ok(new { executionId, cancelled = true })
             : ApiResults.NotFoundProblem($"Execution '{executionId}' was not found.");

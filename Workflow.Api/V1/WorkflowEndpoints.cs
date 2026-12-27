@@ -24,7 +24,7 @@ using Workflow.Persistence.Models;
 /// </summary>
 public static class WorkflowEndpoints
 {
-    private const string NoRevisions = "This server's store keeps no workflow revisions (SQLite and Postgres do).";
+    private const string NoRevisions = "This server's store keeps no workflow revisions (SQLite, Postgres and NATS do).";
 
     /// <summary>Registers the <c>/api/v1/workflows</c> endpoints~ 📋.</summary>
     /// <param name="app">The endpoint route builder.</param>
@@ -169,7 +169,7 @@ public static class WorkflowEndpoints
             return ApiResults.ValidationProblem422(validation);
         }
 
-        var id = await repo.CreateAsync(toCreate, http.ResolveCallerId(), ct).ConfigureAwait(false);
+        var id = await repo.CreateAsync(toCreate, http.ResolveChange(), ct).ConfigureAwait(false);
         var stored = await repo.GetByIdAsync(id, ct).ConfigureAwait(false);
         await SecretVariablesAfterSaveAsync(http, stored, ct).ConfigureAwait(false);
         return Results.Created($"/api/v1/workflows/{id}", stored);
@@ -226,7 +226,7 @@ public static class WorkflowEndpoints
         WorkflowDefinition updated;
         try
         {
-            updated = await repo.UpdateAsync(id, toUpdate, http.ResolveCallerId(), ct).ConfigureAwait(false);
+            updated = await repo.UpdateAsync(id, toUpdate, http.ResolveChange(), ct).ConfigureAwait(false);
         }
         catch (WorkflowRevisionConflictException ex)
         {
@@ -254,11 +254,11 @@ public static class WorkflowEndpoints
                 return ApiResults.ConflictProblem($"Workflow '{id}' has active executions and cannot be purged.");
             }
 
-            var purged = await repo.PurgeAsync(id, ct).ConfigureAwait(false);
+            var purged = await repo.PurgeAsync(id, http.ResolveChange(), ct).ConfigureAwait(false);
             return purged ? Results.NoContent() : ApiResults.NotFoundProblem($"Workflow '{id}' was not found.");
         }
 
-        var deleted = await repo.DeleteAsync(id, ct).ConfigureAwait(false);
+        var deleted = await repo.DeleteAsync(id, http.ResolveChange(), ct).ConfigureAwait(false);
         return deleted ? Results.NoContent() : ApiResults.NotFoundProblem($"Workflow '{id}' was not found.");
     }
 
@@ -270,7 +270,7 @@ public static class WorkflowEndpoints
             return ApiResults.ServiceUnavailableProblem("No persistence provider is configured.");
         }
 
-        var restored = await repo.RestoreAsync(id, ct).ConfigureAwait(false);
+        var restored = await repo.RestoreAsync(id, http.ResolveChange(), ct).ConfigureAwait(false);
         return restored ? Results.NoContent() : ApiResults.NotFoundProblem($"Workflow '{id}' was not found or not deleted.");
     }
 

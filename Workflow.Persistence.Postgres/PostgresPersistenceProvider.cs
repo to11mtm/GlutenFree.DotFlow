@@ -36,6 +36,7 @@ public sealed class PostgresPersistenceProvider : IPersistenceProvider
         _factory = new WorkflowDataConnectionFactory(connectionString);
 
         Workflows = new PostgresWorkflowRepository(_factory);
+        Audit = new PostgresAuditLog(_factory);
         ExecutionHistory = new PostgresExecutionHistoryRepository(_factory);
         Variables = new PostgresVariableStore(_factory);
         Blobs = new PostgresBlobStore(_factory);
@@ -67,6 +68,9 @@ public sealed class PostgresPersistenceProvider : IPersistenceProvider
 
     /// <inheritdoc/>
     public IDistributedLock? Locks { get; }
+
+    /// <inheritdoc/>
+    public IAuditLog? Audit { get; }
 
     /// <inheritdoc />
     public IExecutionOwnershipStore? ExecutionOwnership { get; }

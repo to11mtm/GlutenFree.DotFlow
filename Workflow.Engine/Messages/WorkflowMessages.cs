@@ -172,8 +172,14 @@ public record StartExecution(Guid ExecutionId) : IWorkflowMessage;
 /// The workflow will attempt to gracefully stop all running nodes~ 🛑.
 /// </summary>
 /// <param name="ExecutionId">The execution ID to cancel.</param>
+/// <param name="By">Who cancels it, for the run record. Null when nobody did, as when the server stops.</param>
 [MessagePackObject(keyAsPropertyName: true)]
-public record CancelExecution(Guid ExecutionId) : IWorkflowMessage;
+public record CancelExecution(Guid ExecutionId, string? By = null) : IWorkflowMessage
+{
+    /// <summary>Gets the text for the run record.</summary>
+    [IgnoreMember]
+    public string Description => this.By is null ? "Cancelled" : $"Cancelled by {this.By}";
+}
 
 /// <summary>
 /// Message to pause a running workflow execution.

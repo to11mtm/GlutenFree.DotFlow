@@ -4,12 +4,13 @@ Internal architecture reference for GlutenFree.DotFlow: how the system is put to
 These pages sit next to the user guides in [`../`](../README.md). They describe the machinery
 behind those guides, not how to use the product.
 
-Everything here was written from the source at commit `7b8011e` (branch `feature/FSL`). Each page
+Everything here was written from the source at commit `7b8011e` (branch `feature/FSL`). The overview (00) has been
+updated since, and its header says for what. Each page
 names its source files at the top. When code and docs disagree, trust the code, then fix the page.
 
 | # | Page | Read it when you want to know… |
 | --- | --- | --- |
-| 00 | [Architecture overview](00-overview.md) · [visual version](overview.html) | what the processes, subsystems and projects are, and how they fit together |
+| 00 | [Architecture overview](00-overview.md) · [visual version](overview.html) | what the processes, subsystems and projects are, what is stored, how a workflow gets from save to history, and how several nodes work together |
 | 01 | [Execution lifecycle](01-execution-lifecycle.md) | what happens between "Run" and "Completed": actors, states, retries, cancel, events |
 | 02 | [Data binding & variables](02-data-binding-and-variables.md) | how a value gets from one node into the next module, and where variables come from |
 | 03 | [Streaming & spill](03-streaming-and-spill.md) | how streaming regions run with backpressure, and how spill-to-disk works |

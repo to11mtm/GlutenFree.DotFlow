@@ -194,15 +194,17 @@ public sealed class NatsProviderTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Workflow_Revisions_AreRefused_NotIgnored()
+    public async Task Workflow_Revisions_AreChecked_NotIgnored()
     {
-        var id = await _provider.Workflows.CreateAsync(MakeWorkflow("NoRevisions") with { Revision = 5 });
+        // The rest is in NatsWorkflowRevisionTests.
+        var id = await _provider.Workflows.CreateAsync(MakeWorkflow("Revisions") with { Revision = 5 });
 
-        _provider.Workflows.SupportsRevisions.Should().BeFalse();
-        (await _provider.Workflows.GetByIdAsync(id))!.Revision.Should().BeNull();
-        var save = () => _provider.Workflows.UpdateAsync(id, MakeWorkflow("Changed") with { Revision = 1 });
-        await save.Should().ThrowAsync<NotSupportedException>();
-        (await _provider.Workflows.GetByIdAsync(id))!.Name.Should().Be("NoRevisions");
+        _provider.Workflows.SupportsRevisions.Should().BeTrue();
+        ((Workflow.Persistence.Abstractions.IPersistenceProvider)_provider).Audit.Should().BeNull("changes there can't be recorded in one transaction");
+        (await _provider.Workflows.GetByIdAsync(id))!.Revision.Should().Be(1);
+        var save = () => _provider.Workflows.UpdateAsync(id, MakeWorkflow("Changed") with { Revision = 5 });
+        await save.Should().ThrowAsync<Workflow.Persistence.Abstractions.WorkflowRevisionConflictException>();
+        (await _provider.Workflows.GetByIdAsync(id))!.Name.Should().Be("Revisions");
     }
 
     [Fact]
@@ -293,7 +295,7 @@ public sealed class NatsProviderTests : IAsyncLifetime
     [Fact]
     public async Task Workflow_OptimisticConcurrency_UpdateWithStaleDocument_ShouldSucceed()
     {
-        // CopilotNote: NATS KV is last-write-wins, not optimistic concurrency by default.
+        // Without a revision there is no check, so the last save wins.
         // This test validates that two sequential updates don't corrupt data~ ??
         var id = await _provider.Workflows.CreateAsync(MakeWorkflow("Concurrency"));
         await _provider.Workflows.UpdateAsync(id, MakeWorkflow("Updated-1") with { Id = id });

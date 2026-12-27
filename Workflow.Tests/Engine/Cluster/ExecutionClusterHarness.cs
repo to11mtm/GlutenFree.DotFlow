@@ -606,6 +606,11 @@ public sealed class FakeExecutor : ReceiveActor
         {
             Context.Parent.Tell(new WorkflowFailed(id, new InvalidOperationException(error), TimeSpan.Zero, Option<HashMap<string, object?>>.None));
         }
+        else if (terminal == ExecutionState.Cancelled)
+        {
+            // Like the real executor.
+            Context.Parent.Tell(new WorkflowFailed(id, new OperationCanceledException(), TimeSpan.Zero, Option<HashMap<string, object?>>.None) { Cancelled = true });
+        }
 
         Task.Run(async () =>
         {

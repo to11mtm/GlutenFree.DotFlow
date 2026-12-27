@@ -42,6 +42,7 @@
         <!-- shared ownership-store contract, run here against Postgres -->
         <Compile Include="..\Workflow.Tests\Persistence\ExecutionOwnershipStoreContract.cs" Link="Persistence\ExecutionOwnershipStoreContract.cs" />
         <Compile Include="..\Workflow.Tests\Persistence\WorkflowRevisionContract.cs" Link="Persistence\WorkflowRevisionContract.cs" />
+        <Compile Include="..\Workflow.Tests\Persistence\AuditLogContract.cs" Link="Persistence\AuditLogContract.cs" />
     </ItemGroup>
 
     <ItemGroup>

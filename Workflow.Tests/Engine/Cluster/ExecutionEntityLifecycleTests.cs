@@ -192,6 +192,21 @@ public sealed class ExecutionEntityLifecycleTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task TheEntityWritesWhoCancelled_WhenTheExecutorCouldNotWriteIt()
+    {
+        var n1 = await this.harness.AddNodeAsync("n1");
+        var id = (await this.harness.StartRunAsync(n1)).ExecutionId;
+        await ClusterHarness.Eventually(async () => (await this.harness.History.GetExecutionAsync(id)) is not null);
+        n1.History.FailUpdates = 1;
+
+        n1.Region.Tell(new CancelExecution(id, "ann"));
+
+        await ClusterHarness.Eventually(async () => await this.harness.Ownership.GetAsync(id) is null, 30);
+        var record = (await this.harness.History.GetExecutionAsync(id))!;
+        (record.State, record.Error).Should().Be((ExecutionState.Cancelled, "Cancelled by ann"));
+    }
+
+    [Fact]
     public async Task AStatusThatIsAlreadyTerminal_IsNeverOverwritten()
     {
         var n1 = await this.harness.AddNodeAsync("n1");
