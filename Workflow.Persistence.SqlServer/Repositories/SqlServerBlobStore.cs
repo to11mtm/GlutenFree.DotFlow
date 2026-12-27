@@ -17,7 +17,7 @@ using Workflow.Persistence.SqlServer.Data.Entities;
 /// </summary>
 /// <remarks>
 /// Stores bytes in a <c>VARBINARY(MAX)</c> column. Meant for megabytes, such as compiled assemblies and streaming spill segments; the limit is 2 GB.
-/// A key has up to 850 characters and doesn't end with a space, see <see cref="KeyText"/>.
+/// A key has up to 450 characters and doesn't end with a space, see <see cref="KeyText"/>.
 /// </remarks>
 public sealed class SqlServerBlobStore : IBlobStore
 {
@@ -53,9 +53,8 @@ public sealed class SqlServerBlobStore : IBlobStore
         await _factory.RunAsync(
             async db =>
             {
-                // Locked against others with the same key. linq2db's InsertOrUpdateAsync isn't: two first writes of a key would both insert.
                 await db.Blobs
-                    .Merge("HOLDLOCK")
+                    .Merge(MergeHint.OneAtATime)
                     .Using(db.SelectQuery(() => new BlobEntity { Key = key, Data = bytes, ContentType = contentType, ETag = etag, ByteSize = size, CreatedAt = now, UpdatedAt = now }))
                     .OnTargetKey()
                     .InsertWhenNotMatched()

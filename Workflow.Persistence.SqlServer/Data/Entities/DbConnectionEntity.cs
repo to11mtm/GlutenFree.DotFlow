@@ -13,12 +13,12 @@ public class DbConnectionEntity
 {
     /// <summary>Gets or sets the id in lower case, which is how it is found.</summary>
     [PrimaryKey]
-    [Column("connection_key", DataType = DataType.NVarChar, Length = 400)]
+    [Column("connection_key", DataType = DataType.NVarChar, Length = 225)]
     [NotNull]
     public string ConnectionKey { get; set; } = string.Empty;
 
     /// <summary>Gets or sets the id, case-insensitive.</summary>
-    [Column("connection_id", DataType = DataType.NVarChar, Length = 400)]
+    [Column("connection_id", DataType = DataType.NVarChar, Length = 225)]
     [NotNull]
     public string ConnectionId { get; set; } = string.Empty;
 

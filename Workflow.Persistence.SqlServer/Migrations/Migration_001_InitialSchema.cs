@@ -12,8 +12,8 @@ using FluentMigrator;
 /// <remarks>
 /// <para>Every text column names its collation, so that nothing depends on the server's. That is usually one that ignores case, and takes any
 /// emoji for any other.</para>
-/// <para>A key can have 900 bytes in the order of the table and 1,700 in another index, so texts in keys have a length, and some keys are
-/// <c>NONCLUSTERED</c>. A text that is too long is refused.</para>
+/// <para>A clustered key can have 900 bytes and another index 1,700, so texts in them have a length. A text that is too long is refused. Keys
+/// that a <c>MERGE</c> uses have to be clustered, see <c>MergeHint</c>.</para>
 /// <para>Most JSON is text, on every server. The server's own <c>json</c> type changes what it stores: <c>1.5e-12</c> becomes 0, numbers above 1e38
 /// are refused, and so is a value that isn't an object or an array. It is only used for lists of names that this program makes itself.</para>
 /// </remarks>
@@ -94,7 +94,7 @@ public sealed class Migration_001_InitialSchema : Migration
             CREATE TABLE execution_nodes (
                 id BIGINT IDENTITY NOT NULL CONSTRAINT pk_execution_nodes PRIMARY KEY,
                 execution_id UNIQUEIDENTIFIER NOT NULL,
-                node_id NVARCHAR(500) {Exact} NOT NULL,
+                node_id NVARCHAR(440) {Exact} NOT NULL,
                 state NVARCHAR(50) {Exact} NOT NULL,
                 started_at DATETIMEOFFSET(7) NOT NULL,
                 completed_at DATETIMEOFFSET(7) NULL,
@@ -125,14 +125,14 @@ public sealed class Migration_001_InitialSchema : Migration
             $"""
             CREATE TABLE run_waits (
                 execution_id UNIQUEIDENTIFIER NOT NULL,
-                node_id NVARCHAR(500) {Exact} NOT NULL,
+                node_id NVARCHAR(440) {Exact} NOT NULL,
                 [open] BIT NOT NULL,
                 since DATETIMEOFFSET(7) NULL,
                 deadline DATETIMEOFFSET(7) NULL,
                 answered_at DATETIMEOFFSET(7) NULL,
                 payload VARBINARY(MAX) NULL,
                 timed_out_at DATETIMEOFFSET(7) NULL,
-                CONSTRAINT pk_run_waits PRIMARY KEY NONCLUSTERED (execution_id, node_id),
+                CONSTRAINT pk_run_waits PRIMARY KEY (execution_id, node_id),
                 INDEX ix_run_waits_deadline (deadline) WHERE [open] = 1,
                 INDEX ix_run_waits_answered (answered_at) WHERE [open] = 1 AND answered_at IS NOT NULL
             );
@@ -191,7 +191,7 @@ public sealed class Migration_001_InitialSchema : Migration
         Execute.Sql(
             $"""
             CREATE TABLE blobs (
-                [key] NVARCHAR(850) {Exact} NOT NULL CONSTRAINT pk_blobs PRIMARY KEY NONCLUSTERED,
+                [key] NVARCHAR(450) {Exact} NOT NULL CONSTRAINT pk_blobs PRIMARY KEY,
                 data VARBINARY(MAX) NOT NULL,
                 content_type NVARCHAR(500) {Exact} NULL,
                 etag NVARCHAR(100) {Exact} NOT NULL,
@@ -225,8 +225,8 @@ public sealed class Migration_001_InitialSchema : Migration
         Execute.Sql(
             $"""
             CREATE TABLE db_connections (
-                connection_key NVARCHAR(400) {Exact} NOT NULL CONSTRAINT pk_db_connections PRIMARY KEY,
-                connection_id NVARCHAR(400) {Exact} NOT NULL,
+                connection_key NVARCHAR(225) {Exact} NOT NULL CONSTRAINT pk_db_connections PRIMARY KEY,
+                connection_id NVARCHAR(225) {Exact} NOT NULL,
                 provider_key NVARCHAR(100) {Exact} NOT NULL,
                 connection_string_encrypted NVARCHAR(MAX) {Exact} NOT NULL,
                 display_name NVARCHAR(MAX) {Exact} NULL,
@@ -236,15 +236,15 @@ public sealed class Migration_001_InitialSchema : Migration
         Execute.Sql(
             $"""
             CREATE TABLE table_catalog (
-                connection_key NVARCHAR(400) {Exact} NOT NULL,
-                table_key NVARCHAR(400) {Exact} NOT NULL,
-                connection_id NVARCHAR(400) {Exact} NOT NULL,
-                table_name NVARCHAR(400) {Exact} NOT NULL,
+                connection_key NVARCHAR(225) {Exact} NOT NULL,
+                table_key NVARCHAR(225) {Exact} NOT NULL,
+                connection_id NVARCHAR(225) {Exact} NOT NULL,
+                table_name NVARCHAR(225) {Exact} NOT NULL,
                 schema_name NVARCHAR(MAX) {Exact} NULL,
                 columns {json} NULL,
                 clr_type_name NVARCHAR(MAX) {Exact} NULL,
                 assembly_name NVARCHAR(MAX) {Exact} NULL,
-                CONSTRAINT pk_table_catalog PRIMARY KEY NONCLUSTERED (connection_key, table_key)
+                CONSTRAINT pk_table_catalog PRIMARY KEY (connection_key, table_key)
             );
             """);
     }

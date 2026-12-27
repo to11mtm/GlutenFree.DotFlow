@@ -25,7 +25,7 @@ public class ExecutionNodeEntity
     public Guid ExecutionId { get; set; }
 
     /// <summary>Gets or sets the node identifier within the workflow definition~ 🧩.</summary>
-    [Column("node_id", DataType = DataType.NVarChar, Length = 500)]
+    [Column("node_id", DataType = DataType.NVarChar, Length = 440)]
     [NotNull]
     public string NodeId { get; set; } = string.Empty;
 

@@ -46,7 +46,7 @@ public sealed class SqlServerDistributedLock : IDistributedLock
             {
                 // One statement decides who gets the lock: it adds the row, or takes over one that has expired.
                 var acquired = await db.DistributedLocks
-                    .Merge("HOLDLOCK")
+                    .Merge(MergeHint.OneAtATime)
                     .Using(db.SelectQuery(() => new { Name = name }))
                     .On(l => l.Name, wanted => wanted.Name)
                     .InsertWhenNotMatched(wanted => new DistributedLockEntity

@@ -72,7 +72,7 @@ public sealed class SqlServerWorkflowTableCatalog : IWorkflowTableCatalog
         var columns = table.Columns is null ? null : JsonSerializer.Serialize(table.Columns);
         await _factory.RunAsync(
             db => db.TableCatalog
-                .Merge("HOLDLOCK")
+                .Merge(MergeHint.OneAtATime)
                 .Using(db.SelectQuery(() => new TableCatalogEntity
                 {
                     ConnectionKey = connectionKey,

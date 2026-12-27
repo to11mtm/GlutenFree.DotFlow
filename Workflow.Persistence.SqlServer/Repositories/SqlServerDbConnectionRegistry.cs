@@ -83,7 +83,7 @@ public sealed class SqlServerDbConnectionRegistry : IDbConnectionRegistry
         var encrypted = _protector.Protect(descriptor.ConnectionString ?? string.Empty);
         await _factory.RunAsync(
             db => db.DbConnections
-                .Merge("HOLDLOCK")
+                .Merge(MergeHint.OneAtATime)
                 .Using(db.SelectQuery(() => new DbConnectionEntity
                 {
                     ConnectionKey = key,

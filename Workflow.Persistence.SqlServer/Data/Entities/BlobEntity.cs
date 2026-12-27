@@ -20,7 +20,7 @@ public class BlobEntity
 {
     /// <summary>Gets or sets the object key (primary key)~ 🔑.</summary>
     [PrimaryKey]
-    [Column("key", DataType = DataType.NVarChar, Length = 850)]
+    [Column("key", DataType = DataType.NVarChar, Length = 450)]
     [NotNull]
     public string Key { get; set; } = string.Empty;
 

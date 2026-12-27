@@ -13,23 +13,23 @@ public class TableCatalogEntity
 {
     /// <summary>Gets or sets the connection id in lower case, which is how it is found.</summary>
     [PrimaryKey(0)]
-    [Column("connection_key", DataType = DataType.NVarChar, Length = 400)]
+    [Column("connection_key", DataType = DataType.NVarChar, Length = 225)]
     [NotNull]
     public string ConnectionKey { get; set; } = string.Empty;
 
     /// <summary>Gets or sets the table name in lower case, which is how it is found.</summary>
     [PrimaryKey(1)]
-    [Column("table_key", DataType = DataType.NVarChar, Length = 400)]
+    [Column("table_key", DataType = DataType.NVarChar, Length = 225)]
     [NotNull]
     public string TableKey { get; set; } = string.Empty;
 
     /// <summary>Gets or sets the connection id, case-insensitive.</summary>
-    [Column("connection_id", DataType = DataType.NVarChar, Length = 400)]
+    [Column("connection_id", DataType = DataType.NVarChar, Length = 225)]
     [NotNull]
     public string ConnectionId { get; set; } = string.Empty;
 
     /// <summary>Gets or sets the table name, case-insensitive.</summary>
-    [Column("table_name", DataType = DataType.NVarChar, Length = 400)]
+    [Column("table_name", DataType = DataType.NVarChar, Length = 225)]
     [NotNull]
     public string TableName { get; set; } = string.Empty;
 

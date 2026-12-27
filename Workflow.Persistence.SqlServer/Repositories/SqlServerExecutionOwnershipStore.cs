@@ -33,7 +33,7 @@ public sealed class SqlServerExecutionOwnershipStore : IExecutionOwnershipStore
             {
                 // The columns left out get their defaults.
                 return await db.ExecutionOwners
-                    .Merge("HOLDLOCK")
+                    .Merge(MergeHint.OneAtATime)
                     .Using(db.SelectQuery(() => new { Id = executionId }))
                     .On(o => o.ExecutionId, wanted => wanted.Id)
                     .InsertWhenNotMatched(wanted => new ExecutionOwnerEntity { ExecutionId = wanted.Id, WorkflowId = workflowId, Owner = owner, Resumable = resumable })

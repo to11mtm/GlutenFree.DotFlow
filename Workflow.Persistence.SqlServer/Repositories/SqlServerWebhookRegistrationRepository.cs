@@ -41,7 +41,7 @@ public sealed class SqlServerWebhookRegistrationRepository : IWebhookRegistratio
         var row = ToEntity(registration);
         var inserted = await _factory.RunAsync(
             db => db.WebhookRegistrations // one statement, so two servers registering the same id can't both succeed
-                .Merge("HOLDLOCK")
+                .Merge(MergeHint.OneAtATime)
                 .Using(db.SelectQuery(() => new WebhookRegistrationEntity
                 {
                     WebhookKey = row.WebhookKey,

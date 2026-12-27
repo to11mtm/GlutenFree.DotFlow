@@ -121,13 +121,43 @@ public abstract class SqlServerSpecificTests<T>(T database) : IClassFixture<T>
         var longest = new string('n', 500);
         await this.Provider.Variables.SetVariableAsync(scope, longest, 1);
         (await this.Provider.Variables.GetVariableAsync(scope, longest)).Should().NotBeNull();
-        await this.Provider.Blobs!.PutAsync(new string('k', 850), new MemoryStream());
+        await this.Provider.Blobs!.PutAsync(new string('k', 450), new MemoryStream());
 
         var name = () => this.Provider.Variables.SetVariableAsync(scope, longest + "n", 1);
-        var key = () => this.Provider.Blobs!.PutAsync(new string('k', 851), new MemoryStream());
+        var key = () => this.Provider.Blobs!.PutAsync(new string('k', 451), new MemoryStream());
 
         await name.Should().ThrowAsync<SqlException>();
         await key.Should().ThrowAsync<SqlException>();
+    }
+
+    [Fact]
+    public async Task First_writes_of_one_blob_at_the_same_time_all_succeed_and_one_is_kept()
+    {
+        for (var round = 0; round < 20; round++)
+        {
+            var key = $"race-{round}";
+            await Task.WhenAll(Enumerable.Range(0, 16).Select(i => Task.Run(() => this.Provider.Blobs!.PutAsync(key, new MemoryStream(Encoding.UTF8.GetBytes($"content {i}"))))));
+
+            using var reader = new StreamReader((await this.Provider.Blobs!.GetAsync(key))!);
+            (await reader.ReadToEndAsync()).Should().StartWith("content ");
+        }
+    }
+
+    [Fact]
+    public async Task Every_key_is_the_order_of_its_table()
+        => (await database.ScalarAsync("SELECT STRING_AGG(name, ' ') FROM sys.key_constraints WHERE type = 'PK' AND unique_index_id <> 1"))
+            .Should().Be(DBNull.Value, "MERGE would lock whole tables, see MergeHint");
+
+    [Fact]
+    public async Task Writing_over_a_blob_keeps_when_it_was_created()
+    {
+        const string Row = "SELECT CONCAT(content_type, '|', byte_size, '|', etag, '|', created_at) FROM blobs WHERE [key] = 'over'";
+        await this.Provider.Blobs!.PutAsync("over", new MemoryStream(new byte[] { 1 }), "text/plain");
+        var before = ((string)(await database.ScalarAsync(Row))!).Split('|');
+
+        var etag = await this.Provider.Blobs.PutAsync("over", new MemoryStream(new byte[] { 1, 2, 3 }));
+
+        ((string)(await database.ScalarAsync(Row))!).Split('|').Should().Equal(string.Empty, "3", etag, before[3]);
     }
 
     [Fact]

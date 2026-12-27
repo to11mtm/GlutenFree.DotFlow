@@ -288,7 +288,7 @@ public sealed class SqlServerRunWaitStore : IRunWaitStore
             w.ExecutionId == wait.ExecutionId && w.NodeId == wait.NodeId && w.AnsweredAt == null && w.TimedOutAt == null);
         return await change(notOver).UpdateAsync(token: ct).ConfigureAwait(false) == 1
             || await db.RunWaits
-                .Merge("HOLDLOCK")
+                .Merge(MergeHint.OneAtATime)
                 .Using(db.SelectQuery(() => new RunWaitEntity
                 {
                     ExecutionId = wait.ExecutionId,
