@@ -213,7 +213,10 @@ public sealed class SqliteWorkflowRepository : IWorkflowRepository
         {
             await db.RunWaits.Where(w => w.ExecutionId == execId).DeleteAsync(token: ct).ConfigureAwait(false);
             await db.ExecutionOwners.Where(o => o.ExecutionId == execId && o.Owner == IRunWaitStore.ParkedOwner).DeleteAsync(token: ct).ConfigureAwait(false);
+            await db.Variables.Where(v => v.ScopeKind == nameof(VariableScopeKind.Execution) && v.ScopeId == execId).DeleteAsync(token: ct).ConfigureAwait(false);
         }
+
+        await db.Variables.Where(v => v.ScopeKind == nameof(VariableScopeKind.Workflow) && v.ScopeId == idStr).DeleteAsync(token: ct).ConfigureAwait(false);
 
         var affected = await db.Workflows
             .Where(w => w.Id == idStr)

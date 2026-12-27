@@ -287,8 +287,8 @@ references 12 projects; only the highest-level ones are drawn.
 | Modules.Transform.Script | | | | ● | | ● | |
 | Scripting.Roslyn | | ● | ● | | | | Microsoft.CodeAnalysis.CSharp, Basic.Reference.Assemblies |
 | Scripting.Lua | | ● | | | | | MoonSharp |
-| Persistence.Sqlite | | | ● | | ● | | linq2db, FluentMigrator (11 migrations) |
-| Persistence.Postgres | | | ● | | ● | | linq2db, Npgsql, FluentMigrator (10 migrations) |
+| Persistence.Sqlite | | | ● | | ● | | linq2db, FluentMigrator (16 migrations) |
+| Persistence.Postgres | | | ● | | ● | | linq2db, Npgsql, FluentMigrator (15 migrations) |
 | Persistence.Nats | | | ● | | | | NATS.Net (KV + Object Store) |
 | Persistence.S3 | | | ● | | | | AWSSDK.S3 |
 | UI.Client | | | | | | | Blazor WebAssembly, SignalR client, Monaco via JS interop |
@@ -303,8 +303,11 @@ Tests aren't drawn:
 
 ## 5. Persistence
 
+This is the short version. [Persistence and the stores](05-persistence.md) has the details: what a run writes and when, what is
+guaranteed, the whole schema, and how to add a store.
+
 `Persistence:Provider` selects `sqlite`, `postgres`, `nats` or `composite`. A composite provider
-assigns a backend to each of Workflows, ExecutionHistory, Variables and Blobs separately. When the
+assigns a backend to each of Workflows, ExecutionHistory, Variables and Blobs separately; without a `Blobs` part, blobs are in memory. When the
 chosen provider has no webhook repository or connection registry, the API uses in-memory versions
 instead. The Linq Studio table catalog is stored by SQLite and PostgreSQL (also as
 part of a composite, for PostgreSQL), and is in memory otherwise.
@@ -324,7 +327,7 @@ The blob store does a lot of quiet work. It holds:
 - module state when `Modules:StateStore=repository`
 - one of the spill-store options
 
-**What is stored about workflows and runs** (SQLite and PostgreSQL). The lines are references by id, not database
+**What is stored about workflows and runs** (SQLite and PostgreSQL; waits, notices and variables are in the [full diagram](05-persistence.md#6-the-schema-and-changing-it)). The lines are references by id, not database
 constraints: audit rows, for example, outlive the workflow they name. NATS has no audit log and no run ownership, and keeps the rest as JSON
 documents: a workflow's key holds its current revision, and each earlier one has its own key
 ([plan 13](plans/13-run-groundwork.md#revisions-in-nats)).
@@ -335,7 +338,7 @@ erDiagram
     workflows ||--o{ executions : "is run as"
     workflow_revisions |o--o{ executions : "is what ran"
     executions ||--o{ execution_nodes : "one per step run"
-    executions ||--o| execution_ownership : "while unfinished, in a cluster"
+    executions ||--o| execution_ownership : "while unfinished, in a cluster or with a wait"
     workflows ||--o{ audit_log : "who changed it"
     executions ||--o{ audit_log : "who cancelled it"
 
@@ -368,8 +371,8 @@ erDiagram
     }
     execution_ownership {
         id execution_id PK
-        text owner "the node that runs it"
-        bytes checkpoint "encrypted, only if resumable"
+        text owner "the node that runs it, or waiting"
+        bytes checkpoint "encrypted, if resumable or waiting"
     }
     audit_log {
         int id PK
@@ -510,5 +513,5 @@ section, which lists concrete code-level issues found while writing it. The
 - **Some scaffolding is left over.**
   - `Workflow.Persistence.Sql.Base` contains only `Class1.cs`.
   - Template `Class1.cs` files remain in Engine, Modules, Nats and Postgres.
-  - `Program.cs` still maps `/weatherforecast`.
+  - `Program.cs` still maps `/weatherforecast` (needs `WorkflowRead`).
   - About 20 phase and test-fix status markdown files sit at the repo root.

@@ -1,0 +1,157 @@
+﻿// <copyright file="VariableStoreContract.cs" company="GlutenFree">
+// Copyright (c) GlutenFree. All rights reserved.
+// </copyright>
+
+namespace Workflow.Tests.Persistence;
+
+using System;
+using System.Linq;
+using System.Threading.Tasks;
+using FluentAssertions;
+using LanguageExt;
+using Workflow.Core.Models;
+using Workflow.Persistence.Abstractions;
+using Workflow.Persistence.Models;
+using Xunit;
+
+/// <summary>What every variable store has to do. Run against SQLite here, and Postgres and NATS in the integration tests.</summary>
+public abstract class VariableStoreContract
+{
+    protected abstract IPersistenceProvider Provider { get; }
+
+    /// <summary>Gets a value indicating whether purging a workflow removes variables.</summary>
+    protected virtual bool PurgesVariables => true;
+
+    private IVariableStore Variables => this.Provider.Variables;
+
+    [Theory]
+    [InlineData(VariableScopeKind.Global)]
+    [InlineData(VariableScopeKind.Workflow)]
+    [InlineData(VariableScopeKind.Execution)]
+    public async Task Of_writes_at_the_same_time_none_is_lost_and_each_has_its_own_version(VariableScopeKind kind)
+    {
+        const int Writers = 12;
+        var scope = Scope(kind);
+        for (var round = 0; round < 3; round++)
+        {
+            var name = NewName();
+
+            await Task.WhenAll(Enumerable.Range(0, Writers).Select(i => Task.Run(() => this.Variables.SetVariableAsync(scope, name, i))));
+
+            var history = await this.Variables.GetVariableHistoryAsync(scope, name);
+            history.Select(v => v.Version).Should().Equal(Enumerable.Range(1, Writers));
+            history.Select(v => v.Value!.ToString()).Should().BeEquivalentTo(Enumerable.Range(0, Writers).Select(i => i.ToString()));
+            (await this.Variables.GetVariableAsync(scope, name))!.Value!.ToString().Should().Be(history[^1].Value!.ToString());
+        }
+    }
+
+    [Fact]
+    public async Task Versions_go_on_counting_when_there_are_many()
+    {
+        var scope = Scope(VariableScopeKind.Workflow);
+        for (var i = 1; i <= 70; i++)
+        {
+            await this.Variables.SetVariableAsync(scope, "counter", i);
+        }
+
+        var latest = (await this.Variables.GetVariableAsync(scope, "counter"))!;
+        (latest.Version, latest.Value!.ToString()).Should().Be((70, "70"));
+
+        // A store may keep only the last ones, but these with their own numbers.
+        var history = await this.Variables.GetVariableHistoryAsync(scope, "counter");
+        history.Count.Should().BeGreaterThanOrEqualTo(64);
+        history.Select(v => v.Version).Should().Equal(Enumerable.Range(70 - history.Count + 1, history.Count));
+        history.Should().OnlyContain(v => v.Value!.ToString() == v.Version.ToString());
+        (await this.Variables.GetVariableAsync(scope, "counter", 69))!.Value!.ToString().Should().Be("69");
+    }
+
+    [Fact]
+    public async Task A_deleted_variable_starts_again()
+    {
+        var scope = Scope(VariableScopeKind.Workflow);
+        await this.Variables.SetVariableAsync(scope, "x", "old");
+        await this.Variables.SetVariableAsync(scope, "x", "older");
+        (await this.Variables.DeleteVariableAsync(scope, "x")).Should().BeTrue();
+
+        await this.Variables.SetVariableAsync(scope, "x", "new");
+
+        var only = (await this.Variables.GetVariableHistoryAsync(scope, "x")).Should().ContainSingle().Subject;
+        (only.Version, only.Value!.ToString()).Should().Be((1, "new"));
+    }
+
+    [Theory]
+    [InlineData("plain_name-1")]
+    [InlineData("with a space")]
+    [InlineData("größe")]
+    [InlineData("変数 🌸")]
+    [InlineData("a.b")]
+    [InlineData(".a..b.")]
+    [InlineData("a=b")]
+    [InlineData("a=3Db=FF")]
+    [InlineData("50% *>/\\\"")]
+    public async Task A_name_can_have_any_characters(string name)
+    {
+        foreach (var kind in Enum.GetValues<VariableScopeKind>())
+        {
+            var scope = Scope(kind);
+
+            await this.Variables.SetVariableAsync(scope, name, "yes");
+
+            (await this.Variables.GetVariableAsync(scope, name))!.Value!.ToString().Should().Be("yes");
+            (await this.Variables.GetVariableHistoryAsync(scope, name)).Should().ContainSingle().Which.Name.Should().Be(name);
+            (await this.Variables.GetAllVariablesAsync(scope)).Should().ContainKey(name);
+            (await this.Variables.DeleteVariableAsync(scope, name)).Should().BeTrue();
+            (await this.Variables.GetAllVariablesAsync(scope)).Should().NotContainKey(name);
+        }
+    }
+
+    [Fact]
+    public async Task Purging_a_workflow_removes_its_variables_and_those_of_its_runs_and_no_others()
+    {
+        var name = NewName();
+        var (purged, purgedRun) = await this.WorkflowWithRunAsync();
+        var (kept, keptRun) = await this.WorkflowWithRunAsync();
+        var gone = new[] { VariableScope.ForWorkflow(purged), VariableScope.ForExecution(purgedRun) };
+        var stay = new[] { VariableScope.Global, VariableScope.ForWorkflow(kept), VariableScope.ForExecution(keptRun) };
+        foreach (var scope in gone.Concat(stay))
+        {
+            await this.Variables.SetVariableAsync(scope, name, "x");
+        }
+
+        (await this.Provider.Workflows.PurgeAsync(purged, null)).Should().BeTrue();
+
+        foreach (var scope in gone)
+        {
+            (await this.Variables.GetVariableAsync(scope, name) is null).Should().Be(this.PurgesVariables, "of the {0} scope", scope.Kind);
+        }
+
+        foreach (var scope in stay)
+        {
+            (await this.Variables.GetVariableAsync(scope, name)).Should().NotBeNull();
+        }
+    }
+
+    private static string NewName() => $"v{Guid.NewGuid():N}";
+
+    private static VariableScope Scope(VariableScopeKind kind) => kind switch
+    {
+        VariableScopeKind.Global => VariableScope.Global,
+        VariableScopeKind.Workflow => VariableScope.ForWorkflow(Guid.NewGuid()),
+        _ => VariableScope.ForExecution(Guid.NewGuid()),
+    };
+
+    private async Task<(Guid Workflow, Guid Run)> WorkflowWithRunAsync()
+    {
+        var workflow = await this.Provider.Workflows.CreateAsync(new WorkflowDefinition(
+            Guid.Empty,
+            "variables",
+            null,
+            new Version(1, 0, 0),
+            Arr<NodeDefinition>.Empty,
+            Arr<ConnectionDefinition>.Empty,
+            HashMap<string, VariableDefinition>.Empty));
+        var run = await this.Provider.ExecutionHistory.CreateExecutionAsync(
+            new ExecutionRecord(Guid.NewGuid(), workflow, ExecutionState.Completed, DateTimeOffset.UtcNow));
+        return (workflow, run);
+    }
+}

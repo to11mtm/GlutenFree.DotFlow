@@ -260,17 +260,12 @@ It's hidden **by name and by value**:
 - values shorter than 4 characters are only hidden by name.
 
 **Not covered yet:**
-- values saved with **Save for future runs** (the workflow/global variable store);
-- the engine's internal resume snapshots;
+- the engine's internal snapshots, which are only in memory;
 - anything a module logs by itself.
 
-These are stored as-is; see below.
-
-> 🔒 **Globals are not for credentials yet.** Global values are stored and returned in **plaintext**,
-> and anyone who can read workflows can read them. Encryption at rest, redaction from execution
-> history, and audited reveal are tracked separately — see the secrets plan in
-> `use-testing-feedback/Designer-Workflow-Variables-Secrets-Plan.md`. This warning will be removed
-> when that work lands.
+**Stored variables:** a global or workflow variable whose mode is **Secret** is stored encrypted and never shown again. That goes
+automatically for a variable the workflow declares secret and saves with **Save for future runs**. Any other stored
+variable is readable for everyone who can read workflows. See [secrets](secrets.md#secret-variables-at-rest).
 
 ## See also
 

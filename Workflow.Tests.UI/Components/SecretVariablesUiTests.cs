@@ -34,6 +34,7 @@ public sealed class SecretVariablesUiTests : TestContext
         this.JSInterop.Mode = JSRuntimeMode.Loose;
         this.Services.AddSingleton(new ToastService());
         this.Services.AddSingleton(new AuthState());
+        this.Services.AddSingleton(sp => TestSession.For(sp.GetRequiredService<AuthState>()));
         this.Services.AddSingleton(new ApiClientOptions { BaseUrl = "http://localhost" });
     }
 
@@ -124,6 +125,43 @@ public sealed class SecretVariablesUiTests : TestContext
         cut.Find("[data-testid=settings-keys-warning]").TextContent.Should().Contain("dangerous");
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Settings_ShowsWhereTheKeysLive_WhenTheServerOnlyTellsSignedInCallers(bool remembered)
+    {
+        var auth = new AuthState();
+        var storage = new MemoryStorage();
+        var session = new SessionClient(new FakeSignInServer { Keys = { "key-abc" } }.CreateClient(), auth, storage);
+        this.Services.AddSingleton(auth);
+        this.Services.AddSingleton(session);
+        var api = new FakeHttpMessageHandler(req => Ok(req.Headers.Authorization is not null
+            ? """{ "version": "1", "dataProtection": { "keyStorage": "Folder", "location": "/keys", "warning": null } }"""
+            : """{ "version": "1" }"""));
+        var client = new HttpClient(new AuthMessageHandler(session) { InnerHandler = api })
+        {
+            BaseAddress = new Uri("http://localhost/"),
+        };
+        if (remembered)
+        {
+            _ = storage.SetAsync("dotflow.apikey", "key-abc");
+        }
+
+        this.Services.AddSingleton(new SystemClient(client));
+        this.Services.AddSingleton<ILocalStorage>(storage);
+        this.Services.AddSingleton(new VariablesClient(client));
+
+        var cut = this.RenderComponent<Settings>();
+        if (!remembered)
+        {
+            cut.FindAll("[data-testid=settings-keys]").Should().BeEmpty();
+            cut.Find("#apikey").Change("key-abc");
+            cut.FindAll("button").Single(b => b.TextContent == "Save credential").Click();
+        }
+
+        cut.WaitForAssertion(() => cut.Find("[data-testid=settings-keys]").TextContent.Should().Contain("Folder"));
+    }
+
     [Fact]
     public void TheDesigner_AsksBeforeASaveTurnsStoredVariablesSecret()
     {
@@ -158,7 +196,7 @@ public sealed class SecretVariablesUiTests : TestContext
         this.Services.AddSingleton(new Workflow.UI.Client.Linq.State.LinqStudioHandoff());
         this.Services.AddSingleton(new Workflow.UI.Client.Designer.State.WorkflowImportHandoff());
         this.Services.AddSingleton<Workflow.UI.Client.Services.IFileDownloader>(new NoopFileDownloader());
-        this.Services.AddSingleton(sp => new RealTimeClient(sp.GetRequiredService<ApiClientOptions>(), sp.GetRequiredService<AuthState>()));
+        this.Services.AddSingleton(sp => new RealTimeClient(sp.GetRequiredService<ApiClientOptions>(), TestSession.For(sp.GetRequiredService<AuthState>())));
 
         var cut = this.RenderComponent<Designer>(p => p.Add(x => x.Id, id.ToString()));
         cut.WaitForAssertion(() => cut.FindAll("[data-testid=save]").Should().ContainSingle());

@@ -23,7 +23,7 @@ public sealed class NatsBlobStore : IBlobStore
     /// <summary>The Object Store bucket name used for workflow blobs~ 🪣.</summary>
     public const string BucketName = "WF_BLOBS";
 
-    private readonly INatsObjStore _store;
+    private readonly Func<INatsObjStore> _store;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="NatsBlobStore"/> class~ 🔌.
@@ -31,8 +31,15 @@ public sealed class NatsBlobStore : IBlobStore
     /// <param name="store">The object store bucket handle.</param>
     public NatsBlobStore(INatsObjStore store)
     {
-        _store = store ?? throw new ArgumentNullException(nameof(store));
+        ArgumentNullException.ThrowIfNull(store);
+        _store = () => store;
     }
+
+    /// <summary>
+    /// Initializes a new instance of the <see cref="NatsBlobStore"/> class whose bucket is opened later.
+    /// </summary>
+    /// <param name="store">Gets the bucket at each call; throws while it isn't open.</param>
+    internal NatsBlobStore(Func<INatsObjStore> store) => _store = store;
 
     /// <inheritdoc/>
     public async Task<string> PutAsync(
@@ -45,7 +52,7 @@ public sealed class NatsBlobStore : IBlobStore
         ArgumentNullException.ThrowIfNull(data);
 
         // CopilotNote: leaveOpen: true — the caller owns the stream they handed us~
-        var meta = await _store
+        var meta = await _store()
             .PutAsync(key, data, leaveOpen: true, cancellationToken: ct)
             .ConfigureAwait(false);
 
@@ -60,7 +67,7 @@ public sealed class NatsBlobStore : IBlobStore
 
         try
         {
-            var bytes = await _store.GetBytesAsync(key, ct).ConfigureAwait(false);
+            var bytes = await _store().GetBytesAsync(key, ct).ConfigureAwait(false);
             return new MemoryStream(bytes, writable: false);
         }
         catch (NatsObjNotFoundException)
@@ -76,7 +83,7 @@ public sealed class NatsBlobStore : IBlobStore
 
         try
         {
-            await _store.DeleteAsync(key, ct).ConfigureAwait(false);
+            await _store().DeleteAsync(key, ct).ConfigureAwait(false);
             return true;
         }
         catch (NatsObjNotFoundException)
@@ -92,7 +99,7 @@ public sealed class NatsBlobStore : IBlobStore
 
         try
         {
-            await _store.GetInfoAsync(key, cancellationToken: ct).ConfigureAwait(false);
+            await _store().GetInfoAsync(key, cancellationToken: ct).ConfigureAwait(false);
             return true;
         }
         catch (NatsObjNotFoundException)
@@ -113,7 +120,7 @@ public sealed class NatsBlobStore : IBlobStore
     {
         ArgumentNullException.ThrowIfNull(prefix);
 
-        await foreach (var meta in _store.ListAsync(cancellationToken: ct).ConfigureAwait(false))
+        await foreach (var meta in _store().ListAsync(cancellationToken: ct).ConfigureAwait(false))
         {
             if (meta.Deleted || meta.Name is null)
             {

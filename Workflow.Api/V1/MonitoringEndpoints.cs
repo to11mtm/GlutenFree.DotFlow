@@ -10,12 +10,15 @@ using System.Linq;
 using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Authorization.Policy;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Options;
+using Workflow.Api.Auth;
 using Workflow.Api.Observability;
 using Workflow.Modules.Abstractions;
 using Workflow.Persistence.Abstractions;
@@ -41,11 +44,11 @@ public static class MonitoringEndpoints
     {
         var group = app.MapV1Group().WithTags("Monitoring");
 
-        group.MapGet("/health", HealthHandler).WithName("Health");
-        group.MapGet("/health/ready", ReadyHandler).WithName("HealthReady");
-        group.MapGet("/health/live", LiveHandler).WithName("HealthLive");
-        group.MapGet("/status", StatusHandler).WithName("Status");
-        group.MapGet("/metrics", MetricsHandler).WithName("Metrics");
+        group.MapGet("/health", HealthHandler).WithName("Health").AllowAnonymous();
+        group.MapGet("/health/ready", ReadyHandler).WithName("HealthReady").AllowAnonymous();
+        group.MapGet("/health/live", LiveHandler).WithName("HealthLive").AllowAnonymous();
+        group.MapGet("/status", StatusHandler).WithName("Status").AllowAnonymous();
+        group.MapGet("/metrics", MetricsHandler).WithName("Metrics").AllowAnonymous();
 
         return app;
     }
@@ -120,26 +123,32 @@ public static class MonitoringEndpoints
             ["activeExecutions"] = snapshot?.Active ?? 0,
             ["activeConnections"] = tracker?.ConnectionCount ?? 0,
             ["activeSubscriptions"] = tracker?.SubscriptionCount ?? 0,
+        };
 
+        // The route is open for monitoring tools, so how the server is secured is only for callers who can read
+        // workflows. That is everybody while auth is off.
+        var canRead = await CanReadWorkflowsAsync(http).ConfigureAwait(false);
+        if (canRead)
+        {
             // 💾 Phase 5.1.6 (Q-D) — the designer can't see host settings, so spill availability and
             // whether spill is encrypted ride along here. Without this the designer would have to
             // stay silent about an unencrypted spill, and "quietly unencrypted" is exactly the
             // outcome the decision rules out~
-            ["spill"] = new
+            payload["spill"] = new
             {
                 configured = spill is not null && spill.Store != Workflow.Api.Streaming.SpillStoreKind.None,
                 store = spill?.Store.ToString() ?? "None",
                 encrypted = spill?.Encrypt ?? true,
-            },
+            };
 
             // 🌐 Stage 7.3 — so the designer can warn when outbound HTTP hasn't been set up~
-            ["outboundHttp"] = OutboundHttpStatus(http.RequestServices.GetService<Workflow.Core.Http.IOutboundHttpPolicyProvider>()),
+            payload["outboundHttp"] = OutboundHttpStatus(http.RequestServices.GetService<Workflow.Core.Http.IOutboundHttpPolicyProvider>());
 
             // 🔑 Plan 08 — where the keys that decrypt stored secrets live, and whether that's safe~
-            ["dataProtection"] = http.RequestServices.GetService<Workflow.Api.Security.DataProtectionKeyStatus>() is { } keys
+            payload["dataProtection"] = http.RequestServices.GetService<Workflow.Api.Security.DataProtectionKeyStatus>() is { } keys
                 ? new { keyStorage = keys.Storage.ToString(), location = keys.Location, warning = keys.Warning }
-                : null,
-        };
+                : null;
+        }
 
         if (providerHealthy && provider!.CompletionNotices is { } notices)
         {
@@ -153,12 +162,11 @@ public static class MonitoringEndpoints
             };
         }
 
-        // Phase 4.4.7 — cluster membership names internal nodes, and this endpoint is anonymous when
-        // auth is off or for anonymous callers when it is on, so only a caller who can read
-        // workflows gets it. Absent entirely when clustering is off.
+        // Phase 4.4.7 — cluster membership names internal nodes, so the same callers get it. Absent
+        // entirely when clustering is off.
         if (http.RequestServices.GetService<Workflow.Engine.Cluster.ClusterOptions>() is { Enabled: true }
             && http.RequestServices.GetService<Akka.Actor.ActorSystem>() is { } system
-            && await CanSeeClusterAsync(http).ConfigureAwait(false))
+            && canRead)
         {
             payload["cluster"] = ClusterPayload(Workflow.Engine.Cluster.ClusterStatus.Capture(Akka.Cluster.Cluster.Get(system)));
         }
@@ -166,16 +174,19 @@ public static class MonitoringEndpoints
         return Results.Ok(payload);
     }
 
-    private static async Task<bool> CanSeeClusterAsync(HttpContext http)
+    private static async Task<bool> CanReadWorkflowsAsync(HttpContext http)
     {
-        var authorization = http.RequestServices.GetService<Microsoft.AspNetCore.Authorization.IAuthorizationService>();
-        if (authorization is null)
+        var policies = http.RequestServices.GetService<IAuthorizationPolicyProvider>();
+        var evaluator = http.RequestServices.GetService<IPolicyEvaluator>();
+        if (evaluator is null || policies is null
+            || await policies.GetPolicyAsync(AuthConstants.WorkflowReadPolicy).ConfigureAwait(false) is not { } policy)
         {
             return false;
         }
 
-        var result = await authorization.AuthorizeAsync(http.User, null, Workflow.Api.Auth.AuthConstants.WorkflowReadPolicy).ConfigureAwait(false);
-        return result.Succeeded;
+        // The route has no policy, so only the default scheme (API key) has run. This tries the JWT as well.
+        var signedIn = await evaluator.AuthenticateAsync(policy, http).ConfigureAwait(false);
+        return (await evaluator.AuthorizeAsync(policy, signedIn, http, null).ConfigureAwait(false)).Succeeded;
     }
 
     private static object ClusterPayload(Workflow.Engine.Cluster.ClusterStatus status) => new

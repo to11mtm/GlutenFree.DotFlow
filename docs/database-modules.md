@@ -127,9 +127,12 @@ Named connections come from two places:
   | Method | Route | Notes |
   |--------|-------|-------|
   | `GET` | `/api/database/connections` | Lists connections; strings **masked** (`***`) |
-  | `GET` | `/api/database/connections/{id}` | Masked by default; `?reveal=true` returns plaintext |
+  | `GET` | `/api/database/connections/{id}` | Masked by default; `?reveal=true` returns plaintext and needs the `Admin` role |
   | `POST` | `/api/database/connections` | Upsert (`403` when `DisableRuntimeCrud`) |
   | `DELETE` | `/api/database/connections/{id}` | Delete (`204`/`404`) |
+
+  With `Api:Auth:Require=true`, reading needs `WorkflowRead` and changes need `WorkflowWrite`. While it is off, everybody who
+  reaches the API can also read the connection strings.
 
 ### Credentials at rest 🔒
 
@@ -272,7 +275,7 @@ Unsupported types throw `SqlParameterBindingException(paramName, reason)`. This 
 2. **Always parameterise** — pass values via `parameters`/`parameterSets`, never interpolate into `query`/`command`.
 3. **Enable persistence** so credentials are encrypted at rest via Data Protection.
 4. **Set `DisableRuntimeCrud: true`** in locked-down environments to make the connection registry read-only at runtime.
-5. **Mask by default** — the API masks connection strings unless `?reveal=true` (gate this behind admin auth once the API-security pass lands).
+5. **Mask by default** — the API masks connection strings unless `?reveal=true`, which needs the `Admin` role when `Api:Auth:Require` is on.
 
 ---
 

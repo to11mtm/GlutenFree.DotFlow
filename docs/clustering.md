@@ -100,8 +100,8 @@ A run can't be resumed, and is marked Failed instead, when one of its values can
 The server logs a warning that names the step and the output when this happens. The run itself continues normally
 as long as its node is up.
 
-A loop, parallel block or transaction that was in progress starts again from its beginning. A paused run continues as
-running.
+A run also can't be resumed while a loop, parallel block, try/catch, transaction, error handler path or streaming region is in progress:
+it is marked Failed. A paused run continues as running.
 
 A run that is resumed three times without finishing a step is marked Failed, so a run that crashes its node can't take
 down one node after another.

@@ -13,7 +13,7 @@ using Workflow.Persistence.Nats.Internal;
 /// 💾 NATS KV-backed implementation of <see cref="IVariableStore"/>~ ✨💖
 /// </summary>
 /// <remarks>
-/// CopilotNote: Uses bucket <c>WF_VARIABLES</c> with <c>History = 100</c> to retain versions.
+/// CopilotNote: Uses bucket <c>WF_VARIABLES</c> with <c>History = 64</c>, the most NATS allows, to retain versions.
 /// Key format:
 /// <list type="bullet">
 ///   <item>Global scope:    <c>global::{name}</c></item>
@@ -49,20 +49,38 @@ public sealed class NatsVariableStore : IVariableStore
     {
         var key = BuildKey(scope, name);
 
-        // CopilotNote: Get current version to compute next version number~ 🧠
-        var history = await GetAllHistoryDocsAsync(key, ct).ConfigureAwait(false);
-        var nextVersion = history.Count + 1;
+        while (true)
+        {
+            var found = await _store.TryGetEntryAsync<string>(key, cancellationToken: ct).ConfigureAwait(false);
+            if (!found.Success && !IsNotFoundOrDeleted(found.Error))
+            {
+                throw found.Error;
+            }
 
-        var now = DateTimeOffset.UtcNow.ToString("O");
-        var doc = new NatsVariableDocument(
-            Value: value,
-            ValueTypeName: value is null ? "null" : value.GetType().FullName ?? "unknown",
-            Version: nextVersion,
-            CreatedAt: history.Count == 0 ? now : history[0].CreatedAt,
-            UpdatedAt: now);
+            // From the last version, not from how many there are: the bucket keeps only the last 64.
+            var last = found.Success && found.Value.Value is { } json ? NatsJsonHelper.Deserialize<NatsVariableDocument>(json) : null;
+            var now = DateTimeOffset.UtcNow.ToString("O");
+            var doc = NatsJsonHelper.Serialize(new NatsVariableDocument(
+                Value: value,
+                ValueTypeName: value is null ? "null" : value.GetType().FullName ?? "unknown",
+                Version: (last?.Version ?? 0) + 1,
+                CreatedAt: last?.CreatedAt ?? now,
+                UpdatedAt: now));
 
-        await _store.PutAsync(key, NatsJsonHelper.Serialize(doc), cancellationToken: ct)
-            .ConfigureAwait(false);
+            // Only if nobody wrote since: otherwise two writes would get the same version.
+            var written = found.Success
+                ? await _store.TryUpdateAsync(key, doc, found.Value.Revision, cancellationToken: ct).ConfigureAwait(false)
+                : await _store.TryCreateAsync(key, doc, cancellationToken: ct).ConfigureAwait(false);
+            if (written.Success)
+            {
+                return;
+            }
+
+            if (written.Error is not (NatsKVCreateException or NatsKVWrongLastRevisionException))
+            {
+                throw written.Error;
+            }
+        }
     }
 
     /// <inheritdoc/>
@@ -151,9 +169,9 @@ public sealed class NatsVariableStore : IVariableStore
     {
         return scope.Kind switch
         {
-            VariableScopeKind.Global => $"global.{name}",
-            VariableScopeKind.Workflow => $"workflow.{scope.WorkflowId}.{name}",
-            VariableScopeKind.Execution => $"execution.{scope.ExecutionId}.{name}",
+            VariableScopeKind.Global => $"global.{NatsKeyText.Encode(name)}",
+            VariableScopeKind.Workflow => $"workflow.{scope.WorkflowId}.{NatsKeyText.Encode(name)}",
+            VariableScopeKind.Execution => $"execution.{scope.ExecutionId}.{NatsKeyText.Encode(name)}",
             _ => throw new ArgumentOutOfRangeException(nameof(scope), $"Unknown scope kind: {scope.Kind}"),
         };
     }
@@ -163,7 +181,7 @@ public sealed class NatsVariableStore : IVariableStore
     {
         return scope.Kind switch
         {
-            VariableScopeKind.Global => "global..",
+            VariableScopeKind.Global => "global.",
             VariableScopeKind.Workflow => $"workflow.{scope.WorkflowId}.",
             VariableScopeKind.Execution => $"execution.{scope.ExecutionId}.",
             _ => throw new ArgumentOutOfRangeException(nameof(scope), $"Unknown scope kind: {scope.Kind}"),
@@ -172,7 +190,7 @@ public sealed class NatsVariableStore : IVariableStore
 
     /// <summary>Extracts the variable name from a full KV key given the scope prefix~ 🔑.</summary>
     private static string ExtractNameFromKey(string key, string prefix)
-        => key.Length > prefix.Length ? key[prefix.Length..] : key;
+        => NatsKeyText.Decode(key[prefix.Length..]);
 
     // ── Data Helpers ──────────────────────────────────────────────────────────
 

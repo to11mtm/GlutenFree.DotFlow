@@ -145,7 +145,7 @@ For custom persistence providers: implement `SupportsRequestKeys`, `FindByReques
 | The server died after Accept | The repeated request starts that run, as the revision it was accepted with |
 | `503`: the run could not be recorded | Nothing was stored; repeating with the key starts it |
 | `503`: the node was draining | The run is `Pending`; repeating with the key continues it |
-| `503`: the engine did not answer within 15 seconds | The run is recorded as `Failed` unless it had begun. Repeating with the key returns that run and starts nothing; use a new key |
+| `503`: the engine did not answer within 15 seconds | The run stays `Pending` (since [G6](g6-completion-notices.md)); repeating with the key continues it |
 | Nobody repeats | The `Pending` run becomes `Failed` as never started ([G3](g3-run-record.md)) |
 | Many equal requests at once | One run |
 

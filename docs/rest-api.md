@@ -34,6 +34,31 @@ Send your key in the `X-API-Key` header. Keys are configured **hashed at rest** 
 
 Generate a hash with the built-in helper (`Workflow.Api.Auth.ApiKeyHasher.Hash("my-raw-key")`).
 
+### Sign-in with an API key (browsers)
+
+A browser can't send headers when it opens a WebSocket, and shouldn't keep a key that never expires. It
+exchanges the key for tokens instead:
+
+| Request | Body | Answer |
+| --- | --- | --- |
+| `POST /api/v1/auth/token` | `{ "apiKey": "…" }` | `200` with the tokens, `401` when the key is unknown |
+| `POST /api/v1/auth/refresh` | `{ "refreshToken": "…" }` | `200` with a new pair, `401` when the session has ended: sign in again |
+
+```json
+{ "accessToken": "dfs_…", "expiresIn": 900, "refreshToken": "dfs_…", "refreshExpiresIn": 1209600, "tokenType": "Bearer" }
+```
+
+Send the access token as `Authorization: Bearer <accessToken>`; it has the caller id and the roles of the key.
+For `/hubs/*` it may also be the `access_token` query value. An API key is never accepted in an address.
+
+- `Api:Auth:Session:AccessTokenMinutes` (default 15) and `Api:Auth:Session:RefreshTokenDays` (default 14) set the
+  lifetimes. Every refresh starts the days again.
+- Removing a key from `Api:Auth:ApiKeys` ends its sessions, and a change of its roles applies to them at once. A hub
+  connection that is already open stays open.
+- Tokens are not stored, so a single one can't be taken back: signing out in the UI only forgets it there.
+- They are encrypted with the Data Protection keys. All servers behind one address must share those
+  (`DataProtection:KeyStorage`), and losing them signs everyone out.
+
 ### JWT bearer
 
 Send `Authorization: Bearer <token>`. Configure validation under `Api:Auth:Jwt`:
@@ -51,11 +76,25 @@ Send `Authorization: Bearer <token>`. Configure validation under `Api:Auth:Jwt`:
 
 | Policy             | Roles allowed                     | Applied to                                   |
 | ------------------ | --------------------------------- | -------------------------------------------- |
-| `WorkflowRead`     | Admin, Developer, Viewer          | GET workflows/executions/modules/variables   |
-| `WorkflowWrite`    | Admin, Developer                  | POST/PUT workflows, PUT/DELETE variables (workflow/execution scope) |
+| `WorkflowRead`     | Admin, Developer, Viewer          | GET workflows/executions/modules/variables, webhooks, database connections (masked) and table catalogs |
+| `WorkflowWrite`    | Admin, Developer                  | POST/PUT workflows, PUT/DELETE variables (workflow/execution scope), changing webhooks, database connections and table catalogs, all LINQ and transform script tooling |
 | `WorkflowExecute`  | Admin, Developer                  | execute / cancel                             |
-| `Admin`            | Admin                             | DELETE workflow, PUT/DELETE **global** variables |
+| `Admin`            | Admin                             | DELETE workflow, PUT/DELETE **global** variables, `?reveal=true` on a database connection |
 | `Delegate`         | Delegate                          | `onBehalfOf` when starting a run, in addition to `WorkflowExecute` |
+
+**Open on purpose**, also with `Require=true`:
+
+| Route | Why |
+| --- | --- |
+| `GET /api/v1/health`, `/health/ready`, `/health/live` | Load balancers have no credential |
+| `GET /api/v1/metrics`, `/status` | Monitoring tools. `/status` leaves out details for callers who aren't signed in, see [Monitoring](#monitoring--apiv1health-status-metrics) |
+| `POST /api/v1/auth/token`, `/auth/refresh` | How a browser signs in; the key or token in the body is the credential |
+| `POST /api/v1/signals/{token}` | The token is the permission |
+| `ANY /webhooks/{webhookId}` | Other systems call it; protect it with a signature |
+| `/swagger/v1/swagger.json` | API documentation, no data |
+
+Every other route needs a role. A test fails when a new route has neither a policy nor a place in that list
+(`EndpointAuthorizationTests`).
 
 When auth is disabled every policy is a no-op. The authenticated caller id flows into execution
 audit (`TriggeredBy`); an unauthenticated request may still set `X-Caller-Id` for dev.
@@ -378,7 +417,7 @@ A SignalR hub streams execution/node lifecycle events to subscribed clients in r
 | `GET /health`            | Component health report (`200` healthy / `503` unhealthy) |
 | `GET /health/ready`      | Readiness (persistence)                               |
 | `GET /health/live`       | Liveness (actor system)                               |
-| `GET /status`            | Provider + health, module count, active executions, uptime, version, completion notices that wait or were given up |
+| `GET /status`            | Provider + health, module count, active executions, uptime, version, completion notices that wait or were given up. With `Require=true`, only callers with `WorkflowRead` also get `spill`, `outboundHttp`, `dataProtection` and `cluster` |
 | `GET /metrics`           | Execution counters (Prometheus exporter → Phase 2.7.P2) |
 
 ---
@@ -387,7 +426,8 @@ A SignalR hub streams execution/node lifecycle events to subscribed clients in r
 
 Webhook **management** intentionally lives at `/api/webhooks` (not `/api/v1/...`): it is feature
 tooling for external triggers rather than a versioned resource. The trigger route is
-`ANY /webhooks/{webhookId}`; management is `POST/GET/GET{id}/PUT/DELETE /api/webhooks`. Signature
+`ANY /webhooks/{webhookId}`; management is `POST/GET/GET{id}/PUT/DELETE /api/webhooks`, with
+`WorkflowRead` for reading and `WorkflowWrite` for changes. The trigger route needs no sign-in. Signature
 validation happens inside the webhook trigger dispatcher. A `/api/v1/webhooks` alias may be added
 later (2.7.P5) if a consumer needs it.
 

@@ -12,6 +12,7 @@ using System.Threading.Tasks;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
+using Workflow.Api.Auth;
 using Workflow.Modules.Transform.Script.Abstractions;
 using Workflow.Modules.Builtin.Transform.Internal;
 using Workflow.Scripting.Roslyn.Abstractions;
@@ -37,14 +38,17 @@ public static class TransformScriptEndpoints
 
         group.MapPost("/validate", ValidateHandler)
             .WithName("ValidateTransformScript")
+            .RequireAuthorization(AuthConstants.WorkflowWritePolicy)
             .WithSummary("Compile a transform body without persisting; returns diagnostics");
 
         group.MapPost("/preview", PreviewHandler)
             .WithName("PreviewTransformScript")
+            .RequireAuthorization(AuthConstants.WorkflowWritePolicy)
             .WithSummary("Compile + run a transform body against caller-supplied sample rows");
 
         group.MapPost("/compile", CompileHandler)
             .WithName("CompileTransformScript")
+            .RequireAuthorization(AuthConstants.WorkflowWritePolicy)
             .WithSummary("Compile + cache a transform body (trusted-author gated); returns the blob key");
 
         return app;

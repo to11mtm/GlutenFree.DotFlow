@@ -6,10 +6,13 @@ namespace Workflow.Api.Database;
 
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.Options;
+using Workflow.Api.Auth;
+using Workflow.Api.V1;
 using Workflow.Modules.Database.Abstractions;
 using Workflow.Modules.Database.Configuration;
 
@@ -21,16 +24,15 @@ using Workflow.Modules.Database.Configuration;
 /// Routes (all under <c>/api/database/connections</c>):
 /// <list type="bullet">
 ///   <item><description><c>GET /</c> — list (connection strings masked)</description></item>
-///   <item><description><c>GET /{id}</c> — get one (masked; <c>?reveal=true</c> returns plaintext)</description></item>
+///   <item><description><c>GET /{id}</c> — get one (masked; <c>?reveal=true</c> returns plaintext, Admin only)</description></item>
 ///   <item><description><c>POST /</c> — upsert (403 when <c>DisableRuntimeCrud</c>)</description></item>
 ///   <item><description><c>DELETE /{id}</c> — delete (403 when <c>DisableRuntimeCrud</c>)</description></item>
 /// </list>
 /// </para>
 /// <para>
-/// CopilotNote: Connection strings are ALWAYS masked in responses unless <c>?reveal=true</c>.
-/// An admin authorization policy for reveal is a TODO — no auth infrastructure exists in the API
-/// yet (webhooks are also unauthenticated in V1), so reveal is currently ungated. Tracked for the
-/// API-security pass~ 🔐.
+/// Connection strings are masked in responses unless <c>?reveal=true</c>, which needs
+/// <see cref="AuthConstants.AdminPolicy"/>. Like every policy, that one allows everybody while
+/// <c>Api:Auth:Require</c> is off.
 /// </para>
 /// </remarks>
 public static class DatabaseConnectionEndpoints
@@ -46,17 +48,21 @@ public static class DatabaseConnectionEndpoints
 
         group.MapGet("/", ListConnectionsHandler)
             .WithName("ListDatabaseConnections")
+            .RequireAuthorization(AuthConstants.WorkflowReadPolicy)
             .WithSummary("List named database connections (connection strings masked)")
             .Produces<DbConnectionResponse[]>(StatusCodes.Status200OK);
 
         group.MapGet("/{id}", GetConnectionHandler)
             .WithName("GetDatabaseConnection")
-            .WithSummary("Get a named database connection (masked unless ?reveal=true)")
+            .RequireAuthorization(AuthConstants.WorkflowReadPolicy)
+            .WithSummary("Get a named database connection (masked unless ?reveal=true, which needs the Admin role)")
             .Produces<DbConnectionResponse>(StatusCodes.Status200OK)
+            .ProducesProblem(StatusCodes.Status403Forbidden)
             .Produces(StatusCodes.Status404NotFound);
 
         group.MapPost("/", UpsertConnectionHandler)
             .WithName("UpsertDatabaseConnection")
+            .RequireAuthorization(AuthConstants.WorkflowWritePolicy)
             .WithSummary("Create or update a named database connection")
             .Produces<DbConnectionResponse>(StatusCodes.Status200OK)
             .Produces(StatusCodes.Status400BadRequest)
@@ -64,6 +70,7 @@ public static class DatabaseConnectionEndpoints
 
         group.MapDelete("/{id}", DeleteConnectionHandler)
             .WithName("DeleteDatabaseConnection")
+            .RequireAuthorization(AuthConstants.WorkflowWritePolicy)
             .WithSummary("Delete a named database connection and its catalogued tables")
             .Produces(StatusCodes.Status204NoContent)
             .Produces(StatusCodes.Status403Forbidden)
@@ -84,9 +91,18 @@ public static class DatabaseConnectionEndpoints
     private static async Task<IResult> GetConnectionHandler(
         string id,
         bool? reveal,
+        HttpContext http,
         IDbConnectionRegistry registry,
+        IAuthorizationService authorization,
         CancellationToken ct)
     {
+        // Checked here because it depends on the query. The route's own policy has signed the caller in.
+        if (reveal == true
+            && !(await authorization.AuthorizeAsync(http.User, AuthConstants.AdminPolicy).ConfigureAwait(false)).Succeeded)
+        {
+            return ApiResults.ForbiddenProblem("Showing a connection string requires the Admin role.");
+        }
+
         var found = await registry.GetAsync(id, ct).ConfigureAwait(false);
         return found.Match(
             Some: d => Results.Ok(ToResponse(d, reveal ?? false)),
