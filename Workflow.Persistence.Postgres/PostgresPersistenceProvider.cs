@@ -20,7 +20,7 @@ using Workflow.Persistence.Postgres.Repositories;
 /// Run <see cref="InitializeAsync"/> once at startup — it applies FluentMigrator migrations.
 /// For tests use <c>Testcontainers.PostgreSql</c> to spin up a real Postgres instance~
 /// </remarks>
-public sealed class PostgresPersistenceProvider : IPersistenceProvider
+public sealed class PostgresPersistenceProvider : IPersistenceProvider, ISharedDatabaseRegistries
 {
     private readonly WorkflowDataConnectionFactory _factory;
     private bool _initialized;
