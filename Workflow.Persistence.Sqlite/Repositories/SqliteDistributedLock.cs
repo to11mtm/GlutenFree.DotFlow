@@ -4,9 +4,11 @@
 
 namespace Workflow.Persistence.Sqlite.Repositories;
 
-using System.Globalization;
-using Microsoft.Data.Sqlite;
+using LinqToDB;
+using LinqToDB.Async;
+using LinqToDB.Data;
 using Workflow.Persistence.Abstractions;
+using Workflow.Persistence.Sqlite.Data;
 
 /// <summary>
 /// <see cref="IDistributedLock"/> over the <c>distributed_locks</c> table. "Now" is SQLite's own
@@ -14,17 +16,20 @@ using Workflow.Persistence.Abstractions;
 /// </summary>
 public sealed class SqliteDistributedLock : IDistributedLock
 {
-    // Unix ms from SQLite's clock.
-    private const string Now = "CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)";
-
-    private readonly string _connectionString;
+    private readonly WorkflowDataConnectionFactory _factory;
 
     /// <summary>Initializes a new instance of the <see cref="SqliteDistributedLock"/> class.</summary>
-    /// <param name="connectionString">The SQLite connection string.</param>
-    public SqliteDistributedLock(string connectionString)
+    /// <param name="factory">The data connection factory.</param>
+    public SqliteDistributedLock(WorkflowDataConnectionFactory factory)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(connectionString);
-        _connectionString = connectionString;
+        _factory = factory ?? throw new ArgumentNullException(nameof(factory));
+    }
+
+    /// <summary>Initializes a new instance of the <see cref="SqliteDistributedLock"/> class.</summary>
+    /// <param name="connectionString">The connection string.</param>
+    public SqliteDistributedLock(string connectionString)
+        : this(new WorkflowDataConnectionFactory(connectionString))
+    {
     }
 
     /// <inheritdoc/>
@@ -32,50 +37,37 @@ public sealed class SqliteDistributedLock : IDistributedLock
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
         var owner = Guid.NewGuid().ToString("N");
+        var length = Milliseconds(ttl);
 
-        var token = await ScalarAsync(
+        await using var db = _factory.Create();
+
+        // Take the write lock up front and commit explicitly. On its own, a RETURNING statement commits
+        // when its reader is disposed, which the driver doesn't retry: contention would throw "locked".
+        await using var tx = await db.BeginTransactionAsync(ct).ConfigureAwait(false);
+
+        // SQL, because linq2db has no upsert with a condition, and one statement must decide who gets the lock.
+        var acquired = await db.ExecuteAsync<long?>(
             $"""
             INSERT INTO distributed_locks (name, owner_id, fencing_token, expires_at)
-            VALUES ($n, $o, 1, {Now} + $ttl)
+            VALUES (@name, @owner, 1, {SqliteFunctions.UnixMillisecondsSql} + @length)
             ON CONFLICT (name) DO UPDATE SET
                 owner_id = excluded.owner_id,
                 fencing_token = distributed_locks.fencing_token + 1,
                 expires_at = excluded.expires_at
-            WHERE distributed_locks.expires_at <= {Now}
+            WHERE distributed_locks.expires_at <= {SqliteFunctions.UnixMillisecondsSql}
             RETURNING fencing_token;
             """,
-            name,
-            owner,
-            null,
-            Ms(ttl),
-            ct).ConfigureAwait(false);
-
-        if (token is null)
-        {
-            return null;
-        }
-
-        var t = token.Value;
-        return new DistributedLockLease(
-            name,
-            t,
-            async (ttl2, c) => await ExecAsync(
-                $"UPDATE distributed_locks SET expires_at = {Now} + $ttl WHERE name = $n AND owner_id = $o AND fencing_token = $t AND expires_at > {Now}",
-                name,
-                owner,
-                t,
-                Ms(ttl2),
-                c).ConfigureAwait(false),
-            async c => await ExecAsync(
-                $"UPDATE distributed_locks SET expires_at = {Now} WHERE name = $n AND owner_id = $o AND fencing_token = $t AND expires_at > {Now}",
-                name,
-                owner,
-                t,
-                0,
-                c).ConfigureAwait(false));
+            ct,
+            new DataParameter("name", name),
+            new DataParameter("owner", owner),
+            new DataParameter("length", length)).ConfigureAwait(false);
+        await tx.CommitAsync(ct).ConfigureAwait(false);
+        return acquired is { } token
+            ? new DistributedLockLease(name, token, (more, c) => RenewAsync(name, owner, token, more, c), c => ReleaseAsync(name, owner, token, c))
+            : null;
     }
 
-    private static long Ms(TimeSpan ttl)
+    private static long Milliseconds(TimeSpan ttl)
     {
         if (ttl <= TimeSpan.Zero)
         {
@@ -85,41 +77,24 @@ public sealed class SqliteDistributedLock : IDistributedLock
         return (long)Math.Ceiling(ttl.TotalMilliseconds);
     }
 
-    private static void Bind(SqliteCommand cmd, string name, string owner, long? token, long ttlMs)
+    private async Task<bool> RenewAsync(string name, string owner, long token, TimeSpan ttl, CancellationToken ct)
     {
-        cmd.Parameters.AddWithValue("$n", name);
-        cmd.Parameters.AddWithValue("$o", owner);
-        cmd.Parameters.AddWithValue("$ttl", ttlMs);
-        if (token is not null)
-        {
-            cmd.Parameters.AddWithValue("$t", token.Value);
-        }
+        var length = Milliseconds(ttl);
+        await using var db = _factory.Create();
+        return await db.DistributedLocks
+            .Where(l => l.Name == name && l.OwnerId == owner && l.FencingToken == token && l.ExpiresAt > SqliteFunctions.UnixMilliseconds())
+            .Set(l => l.ExpiresAt, () => SqliteFunctions.UnixMilliseconds() + length)
+            .UpdateAsync(token: ct)
+            .ConfigureAwait(false) == 1;
     }
 
-    private async Task<long?> ScalarAsync(string sql, string name, string owner, long? token, long ttlMs, CancellationToken ct)
+    private async Task<bool> ReleaseAsync(string name, string owner, long token, CancellationToken ct)
     {
-        await using var conn = new SqliteConnection(_connectionString);
-        await conn.OpenAsync(ct).ConfigureAwait(false);
-
-        // Take the write lock up front and commit explicitly. On its own, a RETURNING statement commits
-        // when its reader is disposed, which the driver doesn't retry: contention would throw "locked".
-        await using var tx = conn.BeginTransaction(deferred: false);
-        await using var cmd = conn.CreateCommand();
-        cmd.Transaction = tx;
-        cmd.CommandText = sql;
-        Bind(cmd, name, owner, token, ttlMs);
-        var result = await cmd.ExecuteScalarAsync(ct).ConfigureAwait(false);
-        await tx.CommitAsync(ct).ConfigureAwait(false);
-        return result is null or DBNull ? null : Convert.ToInt64(result, CultureInfo.InvariantCulture);
-    }
-
-    private async Task<bool> ExecAsync(string sql, string name, string owner, long token, long ttlMs, CancellationToken ct)
-    {
-        await using var conn = new SqliteConnection(_connectionString);
-        await conn.OpenAsync(ct).ConfigureAwait(false);
-        await using var cmd = conn.CreateCommand();
-        cmd.CommandText = sql;
-        Bind(cmd, name, owner, token, ttlMs);
-        return await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false) == 1;
+        await using var db = _factory.Create();
+        return await db.DistributedLocks
+            .Where(l => l.Name == name && l.OwnerId == owner && l.FencingToken == token && l.ExpiresAt > SqliteFunctions.UnixMilliseconds())
+            .Set(l => l.ExpiresAt, () => SqliteFunctions.UnixMilliseconds())
+            .UpdateAsync(token: ct)
+            .ConfigureAwait(false) == 1;
     }
 }
