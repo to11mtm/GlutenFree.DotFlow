@@ -308,9 +308,9 @@ read all keys of a bucket. Keys only take some ASCII characters, so `NatsKeyText
 | Answer to a wait | Must succeed | The caller gets `503` and sends it again |
 | Notice about the end | Same transaction as the end | Then the run hasn't ended either, and it is tried again |
 | Delivery of a notice | At least once, tried for 7 days | An administrator can retry it |
-| Node record | **Best effort**, once | A warning in the log; the run goes on, and its history has a gap |
+| Node record. The SQL stores save those that arrive at the same time together; one that is refused takes no other along | **Best effort**, once | A warning in the log; the run goes on, and its history has a gap |
 | Record of a node in a loop, branch or other body | **Best effort**, once | **Not even logged.** The end of the run doesn't wait for it either |
-| Variables that a run sets | **Best effort**, once | A warning; the run goes on with the value in memory |
+| Variables that a node sets. The SQL stores save all of them or none, for each scope | **Best effort**, once | A warning; the run goes on with the value in memory |
 | Reading stored variables at the start | Once | A warning; the run goes on with declared values and inputs |
 
 So the run record says for certain that a run happened and how it ended. The node records are a description, not proof.
@@ -515,6 +515,8 @@ A contract is an abstract test class. Each provider has a subclass that supplies
 | `ExecutionOwnershipStoreContract` | SQLite, Postgres, in memory |
 | `Locks/DistributedLockContract` | SQLite, Postgres, in process |
 | `VariableStoreContract` | SQLite, Postgres, NATS |
+
+`PostgresRoundTripTests` counts the commands that some calls send, so that a loop around a query doesn't come back.
 
 Blobs and webhooks have no contract. Their tests are written per provider (`SqliteProviderTests`, `PostgresProviderTests`, `NatsProviderTests`,
 the `*BlobStoreTests`). The subclasses for Postgres and NATS are in `Workflow.Tests.Integration/Persistence` and need Docker.

@@ -48,5 +48,8 @@ The migration runners and the health checks (`SELECT 1`) keep their SQL; they ar
 | Postgres row lock | `.AsPostgreSQL().ForUpdateHint()` before `FirstOrDefaultAsync` gives `LIMIT 1 FOR UPDATE` |
 | Text times in SQLite | `string.Compare(column, value, StringComparison.Ordinal) <= 0` also matches rows where a nullable column is `NULL`. Add `column != null` |
 | Case-insensitive ids in Postgres | `ToLower()` and `Sql.Lower` on a value are computed in .NET, which disagrees with Postgres about some letters. Use `PostgresFunctions.EqualIgnoringCase` |
+| `UPDATE … RETURNING` | `UpdateWithOutputAsync((_, row) => row)` on the `.Set(…)`s. The rows come in no particular order. In SQLite, in a transaction |
+| Take rows that nobody else is taking (Postgres) | `.AsPostgreSQL().ForUpdateSkipLockedHint()` with a limit goes into `.AsCte()`: Postgres may run a plain subquery more than once, and take more than the limit |
+| `BulkCopy` with parameters | **Cuts off texts after 255 characters in SQLite, without an error,** if the mapping doesn't say that they are longer. `WorkflowDataConnectionFactory` says it for all texts. A new factory or a connection without it needs `DataType.Text` |
 | The database's clock | `SqliteFunctions` and `PostgresFunctions`; mark new ones `ServerSideOnly` |
 | `RETURNING` in SQLite | Only in a transaction with an explicit commit, or contention fails with "database is locked" |

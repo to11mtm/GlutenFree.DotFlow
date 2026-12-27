@@ -23,6 +23,7 @@ when things fail.
 | Stores | With NATS, encryption keys and settings survive a restart | [nats-blobs.md](nats-blobs.md) |
 | Stores | With NATS, runs see global variables | [nats-global-variables.md](nats-global-variables.md) |
 | Stores | Variables: no lost writes, no wrong versions, any name, and nothing left after a purge | [variable-stores.md](variable-stores.md) |
+| Stores | Fewer round trips to the database; tags are searched right; node records are saved together | [sql-round-trips.md](sql-round-trips.md) |
 | Engine | Throughput stays level under steady load | [steady-load.md](steady-load.md) |
 | T0 | With sign-in required, every route needs a role unless it is open on purpose | [t0-endpoint-policies.md](t0-endpoint-policies.md) |
 | Fixes | Loops may use their whole limit, and pass-through stops repeating history | [loop-limit-and-passthrough.md](loop-limit-and-passthrough.md) |
