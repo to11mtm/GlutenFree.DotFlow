@@ -23,9 +23,14 @@ using Workflow.Modules.Abstractions;
 /// </summary>
 /// <remarks>
 /// <para>
-/// CopilotNote: The <c>json</c> property is template-enabled, so <c>{{Variable.x}}</c> and
+/// The <c>json</c> property takes two forms. The designer's JSON editor stores the JSON itself (an object,
+/// list, number or boolean), which is emitted as it is. Text is parsed as JSON.
+/// </para>
+/// <para>
+/// CopilotNote: The property is template-enabled. In text, <c>{{Variable.x}}</c> and
 /// <c>{{input.path}}</c> resolve before parsing — a "static" body can still splice in live values.
-/// Save-time validation parses the JSON <b>unless</b> it contains a template (unjudgeable until
+/// Inside an object or list every text is filled in on its own, and a value keeps its type.
+/// Save-time validation parses text <b>unless</b> it contains a template (unjudgeable until
 /// bound), mirroring <see cref="StartModule"/>'s approach~ 🔗
 /// </para>
 /// <para>
@@ -74,8 +79,8 @@ public sealed class JsonValueModule : IWorkflowModule
             new ModulePropertyDefinition(
                 Name: "json",
                 DisplayName: "JSON",
-                DataType: typeof(string),
-                Description: "The JSON body to emit. Supports {{Variable.x}} / {{input.path}} templates, resolved before parsing~ 🧾",
+                DataType: typeof(object), // not string: that would leave references inside objects as they are
+                Description: "The JSON body to emit. Supports {{Variable.x}} / {{input.path}} templates, also inside objects and lists~ 🧾",
                 IsRequired: true,
                 DefaultValue: null,
                 EditorType: PropertyEditorType.Json,
@@ -91,7 +96,12 @@ public sealed class JsonValueModule : IWorkflowModule
     {
         ArgumentNullException.ThrowIfNull(configuration);
 
-        var json = ReadString(configuration, "json");
+        var value = configuration.TryGetValue("json", out var v) ? v : null;
+        if (!IsText(value, out var json))
+        {
+            return ValidationResult.Success(); // already JSON
+        }
+
         if (string.IsNullOrWhiteSpace(json))
         {
             return ValidationResult.Failure(
@@ -130,13 +140,11 @@ public sealed class JsonValueModule : IWorkflowModule
         // Properties arrive already template-resolved (PropertyBinder)~ 🔗
         var raw = context.Properties.TryGetValue("json", out var v) ? v : null;
 
-        // The Json editor may deliver a pre-parsed element rather than text~ 🎁
-        if (raw is JsonElement el && el.ValueKind != JsonValueKind.String)
+        if (!IsText(raw, out var json))
         {
-            return Emit(context, el.Clone());
+            return EmitParsed(context, raw!);
         }
 
-        var json = raw is JsonElement { ValueKind: JsonValueKind.String } strEl ? strEl.GetString() : raw as string;
         if (string.IsNullOrWhiteSpace(json))
         {
             return Task.FromResult(ModuleResult.Fail(
@@ -167,14 +175,25 @@ public sealed class JsonValueModule : IWorkflowModule
         return Task.FromResult(ModuleResult.Ok(outputs));
     }
 
-    private static string? ReadString(IReadOnlyDictionary<string, object?> source, string key)
-        => source.TryGetValue(key, out var v)
-            ? v switch
-            {
-                string s => s,
-                JsonElement { ValueKind: JsonValueKind.String } el => el.GetString(),
-                JsonElement el => el.GetRawText(),
-                _ => v?.ToString(),
-            }
-            : null;
+    /// <summary>Emits a value that is JSON already: the engine hands it over as dictionaries, lists and scalars.</summary>
+    private static Task<ModuleResult> EmitParsed(ModuleExecutionContext context, object value)
+    {
+        try
+        {
+            return Emit(context, value is JsonElement element ? element.Clone() : JsonSerializer.SerializeToElement(value));
+        }
+        catch (Exception ex) when (ex is JsonException or NotSupportedException or ArgumentException)
+        {
+            // Only a reference can bring in something that JSON can't hold, such as NaN~
+            return Task.FromResult(ModuleResult.Fail(
+                $"JsonValueModule: the value can't be written as JSON after template resolution: {ex.Message}~ 🧾❌", ex));
+        }
+    }
+
+    /// <summary>Whether the property holds text that still has to be parsed (or nothing), and not JSON itself.</summary>
+    private static bool IsText(object? value, out string? text)
+    {
+        text = value is JsonElement { ValueKind: JsonValueKind.String } json ? json.GetString() : value as string;
+        return value is null or string or JsonElement { ValueKind: JsonValueKind.String or JsonValueKind.Undefined };
+    }
 }
