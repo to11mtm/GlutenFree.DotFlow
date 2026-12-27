@@ -14,3 +14,4 @@ when things fail.
 | W3 | A node that waits for an answer or a deadline | [w3-wait-node.md](w3-wait-node.md) |
 | W4 | Waiting runs leave memory and are continued by one server (cluster) | [w4-park-and-wake.md](w4-park-and-wake.md) |
 | Stores | The SQL stores use linq2db like their neighbours; what stayed SQL, and why | [linq2db-stores.md](linq2db-stores.md) |
+| Stores | Ids in SQLite ignore case, and writes at the same time no longer fail | [sql-store-ids-and-races.md](sql-store-ids-and-races.md) |
