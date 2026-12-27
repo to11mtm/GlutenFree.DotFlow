@@ -17,7 +17,7 @@
 - A run is on record before it runs. Its begin and its end are single conditional writes, so of several callers one wins.
 - Steps are recorded as they finish, but a lost step record doesn't stop a run.
 - A waiting run is only rows in the database. No process has it in memory.
-- SQLite and Postgres have everything. NATS has the basics, S3 only blobs.
+- SQLite, Postgres and SQL Server have everything. NATS has the basics, S3 only blobs.
 
 ---
 
@@ -89,8 +89,9 @@ flowchart LR
 | --- | --- | --- |
 | `sqlite` (default) | `SqlitePersistenceProvider` | `Persistence:ConnectionString`. `appsettings.json` has `:memory:`, which is lost when the process ends |
 | `postgres` | `PostgresPersistenceProvider` | `Persistence:ConnectionString` |
+| `sqlserver` | `SqlServerPersistenceProvider` | `Persistence:ConnectionString` of an existing database, and optionally `Persistence:ServerVersion`: [SQL Server](changes/sql-server.md) |
 | `nats` | `NatsPersistenceProvider` | `Persistence:ConnectionString`, a NATS URL with JetStream |
-| `composite` | `CompositePersistenceProvider` | `Persistence:Composite:Workflows`, and optionally `ExecutionHistory`, `Variables`, `Blobs`, each with `Provider` and `ConnectionString` |
+| `composite` | `CompositePersistenceProvider` | `Persistence:Composite:Workflows`, and optionally `ExecutionHistory`, `Variables`, `Blobs`, each with `Provider` and `ConnectionString` (and `ServerVersion`) |
 | anything else | none | The server doesn't start |
 
 S3 can't be chosen here, also not for `Composite:Blobs`. `S3PersistenceProvider` exists for hosts that wire it up themselves.
@@ -116,7 +117,7 @@ flowchart LR
   because they are written in one transaction.
 - `ExecutionHistory` and `Variables` use the `Workflows` settings if they aren't given. **`Blobs` doesn't:** without it, blobs
   are in memory, and the Data Protection keys with them. Set it, or keep the keys in a folder ([secrets](../secrets.md)).
-- Connections and the table catalog come from the first Postgres part. A SQLite part isn't used for them.
+- Connections and the table catalog come from the first Postgres or SQL Server part. A SQLite part isn't used for them.
 - There is no transaction across parts. Purging a workflow only removes what is in the workflows part's own database.
 
 ### What the host adds around the stores
@@ -139,11 +140,11 @@ These kinds of write make the important decisions. All are safe with several ser
 | --- | --- | --- |
 | **Conditional write**: one statement that only matches the expected state | Begin, end, claim, checkpoint, saving a workflow revision, taking a notice | The number of rows it changed |
 | **Unique key** | Run id at accept, idempotency key, one notice per run, one ownership row per run | The insert goes through once |
-| **Turn-taking**: writers of one variable wait for each other | Setting a variable: the write lock in SQLite, an advisory lock in Postgres, a compare-and-set in NATS | Each write gets its own version |
+| **Turn-taking**: writers of one variable wait for each other | Setting a variable: the write lock in SQLite, an advisory lock in Postgres, an application lock in SQL Server, a compare-and-set in NATS | Each write gets its own version |
 | **Transaction that locks the run's record first** | Park, answer, settle, wake, put back; the end locks it with its update | What it reads under the lock can't change |
 
 The order of locks is always the same: the run's row in `executions` first, then its waits, ownership row and notice. Another order can
-deadlock on Postgres. On SQLite, `BeginTransactionAsync` takes the write lock of the whole database at once.
+deadlock on Postgres and SQL Server. On SQLite, `BeginTransactionAsync` takes the write lock of the whole database at once.
 
 An answer such as "no, somebody else has it" is a return value. An exception means that nobody knows whether the write went through,
 so these calls can be repeated.
@@ -263,22 +264,22 @@ Each of these writes names the state it expects (`onlyFrom`) or checks the owner
 
 ## 4. What each provider supports
 
-| | SQLite | Postgres | NATS | S3 | Composite | Without the store |
-| --- | :-: | :-: | :-: | :-: | --- | --- |
-| Workflows | ● | ● | ● | throws | workflows part | – |
-| Revisions | ● | ● | ● | | workflows part | Starting a given revision is refused |
-| Audit log | ● | ● | | | workflows part | Changes happen unrecorded; `/api/v1/audit` answers `400` |
-| Run and node records | ● | ● | ● | throws | history part | – |
-| Idempotency keys | ● | ● | | | history part | A start with a key is refused (`400`) |
-| Completion notices | ● | ● | | | history part | A start with a callback is refused (`400`); a warning at startup if endpoints are configured |
-| Ownership and checkpoints | ● one machine | ● | | | history part | With `Cluster:Enabled` the server doesn't start |
-| Run waits | ● | ● | | | history part | The workflow starts, and the wait node fails and says why. So does the node that makes signal addresses |
-| Variables | ● | ● | ● up to 64 versions | throws | variables part | – |
-| Blobs | ● | ● | ● | ● | blobs part | In memory; the server warns that the keys will be lost, and spill to `Blob` is refused |
-| Presigned blob URLs | | | | ● | blobs part | Throws `NotSupportedException` |
-| Webhooks | ● | ● | | | first part that has them | In memory |
-| Locks | ● | ● | | | first part that has them | Held in this process only: a second server on the same store would fail the first one's runs |
-| Connections, table catalog | ● | ● | | | the Postgres part | In memory. Connections can be kept in a file with `Workflow:Database:ConnectionStore` |
+| | SQLite | Postgres | SQL Server | NATS | S3 | Composite | Without the store |
+| --- | :-: | :-: | :-: | :-: | :-: | --- | --- |
+| Workflows | ● | ● | ● | ● | throws | workflows part | – |
+| Revisions | ● | ● | ● | ● | | workflows part | Starting a given revision is refused |
+| Audit log | ● | ● | ● | | | workflows part | Changes happen unrecorded; `/api/v1/audit` answers `400` |
+| Run and node records | ● | ● | ● | ● | throws | history part | – |
+| Idempotency keys | ● | ● | ● | | | history part | A start with a key is refused (`400`) |
+| Completion notices | ● | ● | ● | | | history part | A start with a callback is refused (`400`); a warning at startup if endpoints are configured |
+| Ownership and checkpoints | ● one machine | ● | ● | | | history part | With `Cluster:Enabled` the server doesn't start |
+| Run waits | ● | ● | ● | | | history part | The workflow starts, and the wait node fails and says why. So does the node that makes signal addresses |
+| Variables | ● | ● | ● | ● up to 64 versions | throws | variables part | – |
+| Blobs | ● | ● | ● | ● | ● | blobs part | In memory; the server warns that the keys will be lost, and spill to `Blob` is refused |
+| Presigned blob URLs | | |  | | ● | blobs part | Throws `NotSupportedException` |
+| Webhooks | ● | ● | ● | | | first part that has them | In memory |
+| Locks | ● | ● | ● | | | first part that has them | Held in this process only: a second server on the same store would fail the first one's runs |
+| Connections, table catalog | ● | ● | ● | | | the Postgres or SQL Server part | In memory. Connections can be kept in a file with `Workflow:Database:ConnectionStore` |
 
 **In memory** means one of two things:
 
@@ -456,14 +457,14 @@ erDiagram
 
 - Two more tables stand alone: `blobs` (`blob_store` in SQLite) and `distributed_locks`.
 - **The lines are ids, not foreign keys.** The database has no foreign keys. What belongs together is removed by code in `PurgeAsync`.
-- The same data has other types in the two databases:
+- The same data has other types in each database:
 
-| | SQLite | Postgres |
-| --- | --- | --- |
-| Ids | `TEXT` | `UUID` |
-| Times | `TEXT`, ISO 8601 in UTC, compared as text | `TIMESTAMPTZ` |
-| JSON | `TEXT` | `JSONB` |
-| Yes or no | `INTEGER` | `BOOLEAN` |
+| | SQLite | Postgres | SQL Server |
+| --- | --- | --- | --- |
+| Ids | `TEXT` | `UUID` | `UNIQUEIDENTIFIER` |
+| Times | `TEXT`, ISO 8601 in UTC, compared as text | `TIMESTAMPTZ` | `DATETIMEOFFSET(7)` |
+| JSON | `TEXT` | `JSONB` | `NVARCHAR(MAX)`; lists of names `JSON` where the server has it |
+| Yes or no | `INTEGER` | `BOOLEAN` | `BIT` |
 
 ### Migrations
 
@@ -488,17 +489,20 @@ FluentMigrator applies them in `InitializeAsync`. They are in `Migrations/` of e
 | [Ids ignore case](changes/sql-store-ids-and-races.md) | 16 | not needed |
 | [Errors of any length](changes/long-errors.md) | not needed | 15 |
 
+SQL Server came later. Its migration 1 has all of this at once; from then on it has numbers of its own.
+
 - Never change a migration that has been released. Add a new one, and look at open branches for numbers that are taken.
 - During a rolling update, old and new servers use one database. Add columns that can be null or have a default, and don't rename or drop any that
   an older version uses.
-- On Postgres, an advisory lock lets one server migrate while the others wait. SQLite has no such lock.
+- On Postgres and SQL Server, a lock lets one server migrate while the others wait. SQLite has no such lock.
 - The checkpoint format is versioned separately, in the bytes: see [W1](changes/w1-checkpoint-upgrades.md).
 
 ### Queries: linq2db is the rule
 
 SQL stores use `WorkflowDataConnectionFactory.Create()`, one connection per call, with the tables of `WorkflowDataConnection` and the entity classes in
 `Data/Entities`. Raw SQL is only for what linq2db can't express without losing atomicity: today, taking a lock (also the one for writers of a variable in
-Postgres), and in Postgres an upsert whose conflict is on an index on `lower(...)`. Then only that statement is SQL, it runs through the same connection, and a comment says why.
+Postgres and SQL Server), and in Postgres an upsert whose conflict is on an index on `lower(...)`. Then only that statement is SQL, it runs through the same connection, and a comment says why.
+The SQL Server stores go through `RunAsync` of the factory instead of `Create()`, which repeats a call that the server ended to resolve a deadlock.
 The pitfalls are listed in [linq2db stores](changes/linq2db-stores.md#for-whoever-writes-the-next-store).
 
 ### Contract tests
@@ -507,19 +511,20 @@ A contract is an abstract test class. Each provider has a subclass that supplies
 
 | Contract (in [`Workflow.Tests/Persistence`](../../Workflow.Tests/Persistence)) | Runs against |
 | --- | --- |
-| `ExecutionRecordContract`: accept, begin, end, outputs, request keys | SQLite, Postgres, NATS, and the tests' in-memory history |
-| `WorkflowRevisionContract` | SQLite, Postgres, NATS |
-| `AuditLogContract` | SQLite, Postgres |
-| `CompletionNoticesContract` | SQLite (file and memory), Postgres |
-| `RunWaitStoreContract` | SQLite (file and memory), Postgres |
-| `ExecutionOwnershipStoreContract` | SQLite, Postgres, in memory |
-| `Locks/DistributedLockContract` | SQLite, Postgres, in process |
-| `VariableStoreContract` | SQLite, Postgres, NATS |
+| `ExecutionRecordContract`: accept, begin, end, outputs, request keys | SQLite, Postgres, SQL Server, NATS, and the tests' in-memory history |
+| `WorkflowRevisionContract` | SQLite, Postgres, SQL Server, NATS |
+| `AuditLogContract` | SQLite, Postgres, SQL Server |
+| `CompletionNoticesContract` | SQLite (file and memory), Postgres, SQL Server |
+| `RunWaitStoreContract` | SQLite (file and memory), Postgres, SQL Server |
+| `ExecutionOwnershipStoreContract` | SQLite, Postgres, SQL Server, in memory |
+| `Locks/DistributedLockContract` | SQLite, Postgres, SQL Server, in process |
+| `VariableStoreContract` | SQLite, Postgres, SQL Server, NATS |
 
-`PostgresRoundTripTests` counts the commands that some calls send, so that a loop around a query doesn't come back.
+`PostgresRoundTripTests` and `SqlServerRoundTripTests` count the commands that some calls send, so that a loop around a query doesn't come back.
 
-Blobs and webhooks have no contract. Their tests are written per provider (`SqliteProviderTests`, `PostgresProviderTests`, `NatsProviderTests`,
-the `*BlobStoreTests`). The subclasses for Postgres and NATS are in `Workflow.Tests.Integration/Persistence` and need Docker.
+`SqlProviderContract` (all stores on the usual path) and `SharedRegistrationContract` (webhooks, connections and tables with several servers) run against
+Postgres and SQL Server. SQLite and NATS have tests of their own (`SqliteProviderTests`, `NatsProviderTests`, the `*BlobStoreTests`). The subclasses for
+Postgres, SQL Server and NATS are in `Workflow.Tests.Integration/Persistence` and need Docker.
 
 Test stores, not stand-ins: an in-memory fake doesn't have the races and column limits of a database.
 
@@ -532,12 +537,12 @@ Test stores, not stand-ins: an in-memory fake doesn't have the races and column 
 1. Add it to the interface. Say in its comment what each result means, and what a repeated call gives.
 2. Decide which write decides. Prefer one conditional statement. If it takes more, use a transaction, and lock the run's row first if it is about a run.
 3. If the schema changes, add a migration **to each SQL provider** and change the entity.
-4. Implement it in SQLite and Postgres in the same way, with linq2db.
+4. Implement it in SQLite, Postgres and SQL Server in the same way, with linq2db.
 5. Decide what NATS does: implement it, or refuse. Never ignore a request that can't be kept. Say so in the start request, not in the middle of a run.
 6. Update the test stand-ins, such as `InMemoryExecutionHistory`.
 7. Add tests to the contract: the normal case, a repeated call, and several callers at once.
 8. Does it store values from a run? Hide or encrypt them before the call.
-9. Does it write rows that belong to a workflow or run? Remove them in `PurgeAsync` of both SQL providers.
+9. Does it write rows that belong to a workflow or run? Remove them in `PurgeAsync` of each SQL provider.
 10. Update this page, and add a [change page](changes/README.md).
 
 ### A provider

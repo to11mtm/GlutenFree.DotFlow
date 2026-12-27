@@ -23,7 +23,7 @@ public sealed class SqlServerExecutionHistoryRepository : IExecutionHistoryRepos
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
-    // More writers than one, because a commit takes a while. Few, because each uses a connection, and without them every record did.
+    // Measured with 128 runs at once: 4 save the most, 8 and 16 get in each other's way. (Postgres is best with 8.)
     private static readonly WriteQueueLimits NodeWrites = new(Writers: 4);
 
     // Everything but the inputs and outputs, which can be megabytes for each run.

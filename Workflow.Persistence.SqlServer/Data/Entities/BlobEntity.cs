@@ -11,9 +11,7 @@ using LinqToDB.Mapping;
 /// 🗃️ Linq2Db entity mapping for the <c>blobs</c> table~ ✨💖
 /// </summary>
 /// <remarks>
-/// CopilotNote: Data lives in a <c>BYTEA</c> column, not a Large Object. Blobs here are compiled
-/// assemblies and streaming spill segments — megabytes, not gigabytes — so BYTEA's simple
-/// transaction-free lifetime beats the LO API's orphan-OID bookkeeping~ 🐘
+/// The data is a <c>VARBINARY(MAX)</c>, up to 2 GB. Blobs here are compiled assemblies and spill segments, so megabytes.
 /// </remarks>
 [Table("blobs")]
 public class BlobEntity

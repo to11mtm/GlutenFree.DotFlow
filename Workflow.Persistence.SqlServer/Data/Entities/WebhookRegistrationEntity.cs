@@ -27,7 +27,7 @@ public class WebhookRegistrationEntity
     [NotNull]
     public Guid WorkflowDefId { get; set; }
 
-    /// <summary>Gets or sets the allowed HTTP methods.</summary>
+    /// <summary>Gets or sets the allowed HTTP methods, as a JSON array.</summary>
     [Column("allowed_methods", DataType = DataType.NVarChar, Length = int.MaxValue)]
     [NotNull]
     public string AllowedMethods { get; set; } = "[]";

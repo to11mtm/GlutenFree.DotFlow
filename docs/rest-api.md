@@ -159,7 +159,7 @@ only a label for people; nothing has to raise it.
   revisions existed.
 - **A revision doesn't pin everything:** module versions (unless the step pins one), script libraries, stored variables
   and database connections are always the ones in use when the run happens.
-- **Every built-in store keeps them:** SQLite, Postgres and NATS (server 2.10 or later). In NATS, don't let an older DotFlow
+- **Every built-in store keeps them:** SQLite, Postgres, SQL Server and NATS (server 2.10 or later). In NATS, don't let an older DotFlow
   version write to the same bucket: it would show revisions as workflows and drop the numbers.
 
 ## Audit log (`/api/v1/audit`)
@@ -181,7 +181,7 @@ API can't change or delete rows.
 - **A change without its audit row doesn't happen.** For a cancel, the row says that someone asked; the run record says how
   the run ended.
 - **Rows survive a purge**, with the workflow's name and version but never its definition.
-- **SQLite and Postgres only.** With workflows stored in NATS there is no audit log, and this returns `400`.
+- **SQLite, Postgres and SQL Server only.** With workflows stored in NATS there is no audit log, and this returns `400`.
 - It isn't tamper-proof: someone with access to the database can change it.
 
 ## Executions ⚡ (`/api/v1/workflows/{id}/execute`, `/api/v1/executions`)
@@ -236,7 +236,7 @@ curl -X POST http://localhost:5000/api/v1/workflows/{id}/execute \
 
 - Keys belong to the caller: two callers can use the same key.
 - A key stays with its run. **A failed run isn't started again by its key**; use a new key for a new attempt.
-- Run history in NATS can't keep keys; a request with one gets `400`. Use SQLite or Postgres.
+- Run history in NATS can't keep keys; a request with one gets `400`. Use SQLite, Postgres or SQL Server.
 
 ### Being told when a run ends
 
@@ -284,7 +284,7 @@ It has no outputs: get them with `GET /executions/{id}/detail`.
 | `GET /completion-notices?state=&endpoint=` | Notices, newest first. `state` is `Waiting`, `Delivered` or `GivenUp` |
 | `POST /completion-notices/{id}/retry` | Send one that wasn't delivered now, and try it for another 7 days |
 
-`GET /status` shows how many are `waiting` and `givenUp`. It needs SQLite or Postgres for the run history; with NATS, a start with a
+`GET /status` shows how many are `waiting` and `givenUp`. It needs SQLite, Postgres or SQL Server for the run history; with NATS, a start with a
 `callback` gets `400`.
 
 ### Answering a waiting run

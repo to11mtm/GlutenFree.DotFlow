@@ -28,7 +28,7 @@ public class WorkflowEntity
     [Nullable]
     public string? Description { get; set; }
 
-    /// <summary>Gets or sets the serialized <c>WorkflowDefinition</c> as jsonb~ 📦.</summary>
+    /// <summary>Gets or sets the serialized <c>WorkflowDefinition</c> as JSON text, exactly as written~ 📦.</summary>
     [Column("definition", DataType = DataType.NVarChar, Length = int.MaxValue)]
     [NotNull]
     public string Definition { get; set; } = string.Empty;
@@ -53,7 +53,7 @@ public class WorkflowEntity
     [NotNull]
     public DateTimeOffset UpdatedAt { get; set; }
 
-    /// <summary>Gets or sets the tag array (nullable)~ 🏷️.</summary>
+    /// <summary>Gets or sets the tags as a JSON array (nullable)~ 🏷️.</summary>
     [Column("tags", DataType = DataType.NVarChar, Length = int.MaxValue)]
     [Nullable]
     public string? Tags { get; set; }
@@ -63,7 +63,7 @@ public class WorkflowEntity
     [NotNull]
     public int Revision { get; set; } = 1;
 
-    /// <summary>Gets or sets the metadata jsonb blob (nullable)~ 🗂️.</summary>
+    /// <summary>Gets or sets the metadata as JSON text (nullable)~ 🗂️.</summary>
     [Column("metadata", DataType = DataType.NVarChar, Length = int.MaxValue)]
     [Nullable]
     public string? Metadata { get; set; }
