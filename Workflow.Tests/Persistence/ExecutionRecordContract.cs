@@ -26,6 +26,9 @@ public abstract class ExecutionRecordContract
 
     protected abstract IExecutionHistoryRepository History { get; }
 
+    /// <summary>Gets a value indicating whether the store refuses a node record that names no node, as databases do.</summary>
+    protected virtual bool RefusesARecordWithoutANode => true;
+
     /// <summary>Makes a workflow that runs can refer to.</summary>
     protected virtual Task<Guid> WorkflowAsync() => Task.FromResult(Guid.NewGuid());
 
@@ -283,6 +286,70 @@ public abstract class ExecutionRecordContract
         (await Find(null)).Should().Equal(runs[2].ExecutionId, runs[1].ExecutionId);
         (await Find(runs[1].WorkflowId)).Should().Equal(runs[1].ExecutionId);
         (await Find(null, ExecutionState.Pending)).Should().Equal(runs[2].ExecutionId);
+    }
+
+    [Fact]
+    public async Task A_list_has_everything_but_inputs_and_outputs()
+    {
+        var run = (await this.RunAsync()) with { Request = new RunRequest("ref", "bob") };
+        await this.History.AcceptExecutionAsync(run);
+        await this.History.BeginExecutionAsync(Begin(run));
+        await this.History.EndExecutionAsync(run.ExecutionId, ExecutionState.Completed, Accepted.AddSeconds(5), outputs: new Dictionary<string, object?> { ["n.out"] = 1 });
+        var known = (await this.History.GetExecutionAsync(run.ExecutionId))!;
+        known.Inputs.Should().NotBeNull();
+        known.Outputs.Should().NotBeNull();
+
+        var listed = (await this.History.FindExecutionsAsync(run.WorkflowId, ExecutionFilter.None, new Pagination(1, 10))).Items.Single();
+
+        listed.Should().Be(known with { Inputs = null, Outputs = null });
+    }
+
+    [Fact]
+    public async Task Node_records_that_come_at_the_same_time_are_all_kept_as_they_are()
+    {
+        var run = await this.AcceptAsync();
+        var records = Enumerable.Range(0, 250).Select(i => new NodeExecutionRecord(
+            run.ExecutionId,
+            $"n{i}",
+            i % 2 == 0 ? NodeExecutionState.Completed : NodeExecutionState.Failed,
+            Accepted.AddSeconds(i),
+            Accepted.AddSeconds(i + 1),
+            Inputs: i % 3 == 0 ? null : new Dictionary<string, object?> { ["in"] = $"it's {i} \\ \"größe\" 🌸" },
+            Outputs: new Dictionary<string, object?> { ["out"] = i, ["none"] = null },
+            Error: i % 2 == 0 ? null : $"it's {i}",
+            Duration: TimeSpan.FromMilliseconds(i + 1),
+            LoopId: i % 5 == 0 ? "loop" : null,
+            LoopIteration: i % 5 == 0 ? i : null,
+            Metadata: i % 7 == 0 ? new Dictionary<string, object?> { ["subGraphId"] = "body", ["branch"] = i } : null)).ToList();
+
+        await Task.WhenAll(records.Select(r => Task.Run(() => this.History.RecordNodeExecutionAsync(r)))).WaitAsync(TimeSpan.FromSeconds(60));
+
+        var saved = await this.History.GetNodeExecutionsAsync(run.ExecutionId);
+        saved.OrderBy(r => r.StartedAt).Select(Text).Should().Equal(records.Select(Text));
+
+        // A store may change the order of the keys.
+        static string Text(NodeExecutionRecord r) => JsonSerializer.Serialize(
+            r with { Metadata = r.Metadata?.OrderBy(m => m.Key).ToDictionary(m => m.Key, m => m.Value) });
+    }
+
+    [Fact]
+    public async Task A_node_record_that_is_refused_takes_no_other_along()
+    {
+        if (!this.RefusesARecordWithoutANode)
+        {
+            return;
+        }
+
+        var run = await this.AcceptAsync();
+        var writes = Enumerable.Range(0, 60)
+            .Select(i => new NodeExecutionRecord(run.ExecutionId, i % 20 == 7 ? null! : $"n{i}", NodeExecutionState.Completed, Accepted.AddSeconds(i)))
+            .Select(r => Task.Run(() => this.History.RecordNodeExecutionAsync(r)))
+            .ToArray();
+
+        await Task.WhenAll(writes.Select(w => w.ContinueWith(_ => { }, TaskScheduler.Default))).WaitAsync(TimeSpan.FromSeconds(60));
+
+        writes.Select((w, i) => (w.IsFaulted, i)).Where(w => w.IsFaulted).Select(w => w.i).Should().Equal(7, 27, 47);
+        (await this.History.GetNodeExecutionsAsync(run.ExecutionId)).Should().HaveCount(57);
     }
 
     private static ExecutionRecord Begin(ExecutionRecord run) => run with

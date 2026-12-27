@@ -8,6 +8,7 @@ namespace Workflow.Persistence.Sqlite.Repositories;
 
 using System.Text.Json;
 using LinqToDB;
+using LinqToDB.Data;
 using Workflow.Core.Models;
 using Workflow.Persistence.Abstractions;
 using Workflow.Persistence.Models;
@@ -24,6 +25,9 @@ using Workflow.Persistence.Sqlite.Data.Entities;
 public sealed class SqliteExecutionHistoryRepository : IExecutionHistoryRepository
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+
+    // SQLite has one writer at a time. Others would only collide with it, and wait much longer than it takes.
+    private static readonly WriteQueueLimits NodeWrites = new(Writers: 1);
 
     // Everything but the inputs and outputs, which can be megabytes for each run.
     private static readonly System.Linq.Expressions.Expression<Func<ExecutionEntity, ExecutionEntity>> WithoutValues = e => new ExecutionEntity
@@ -47,6 +51,7 @@ public sealed class SqliteExecutionHistoryRepository : IExecutionHistoryReposito
     };
 
     private readonly WorkflowDataConnectionFactory _factory;
+    private readonly WriteQueue<ExecutionNodeEntity> _nodeWrites;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="SqliteExecutionHistoryRepository"/> class~ 🔌.
@@ -55,6 +60,7 @@ public sealed class SqliteExecutionHistoryRepository : IExecutionHistoryReposito
     public SqliteExecutionHistoryRepository(WorkflowDataConnectionFactory factory)
     {
         _factory = factory ?? throw new ArgumentNullException(nameof(factory));
+        _nodeWrites = new WriteQueue<ExecutionNodeEntity>(SaveNodesAsync, SizeOf, NodeWrites);
     }
 
     /// <inheritdoc/>
@@ -266,9 +272,8 @@ public sealed class SqliteExecutionHistoryRepository : IExecutionHistoryReposito
     }
 
     /// <inheritdoc/>
-    public async Task RecordNodeExecutionAsync(NodeExecutionRecord nodeRecord, CancellationToken ct = default)
+    public Task RecordNodeExecutionAsync(NodeExecutionRecord nodeRecord, CancellationToken ct = default)
     {
-        await using var db = _factory.Create();
         var execIdStr = nodeRecord.ExecutionId.ToString();
 
         // Every record is its own row: a node runs once per loop iteration / branch and once per
@@ -299,7 +304,7 @@ public sealed class SqliteExecutionHistoryRepository : IExecutionHistoryReposito
             MetadataJson = SerializeMetadata(nodeRecord),
         };
 
-        await db.InsertAsync(entity, token: ct).ConfigureAwait(false);
+        return _nodeWrites.WriteAsync(entity, ct);
     }
 
     /// <inheritdoc/>
@@ -363,6 +368,33 @@ public sealed class SqliteExecutionHistoryRepository : IExecutionHistoryReposito
         return key is null && entity.CorrelationId is null && entity.OnBehalfOf is null && entity.CallbackEndpoint is null
             ? null
             : new RunRequest(entity.CorrelationId, entity.OnBehalfOf, key, entity.CallbackEndpoint);
+    }
+
+    private static long SizeOf(ExecutionNodeEntity node)
+        => (node.Inputs?.Length ?? 0L) + (node.Outputs?.Length ?? 0L) + (node.MetadataJson?.Length ?? 0L) + (node.Error?.Length ?? 0L);
+
+    // All or none, as the queue wants it.
+    private async Task SaveNodesAsync(IReadOnlyList<ExecutionNodeEntity> nodes)
+    {
+        await using var db = _factory.Create();
+        if (nodes.Count == 1)
+        {
+            await db.InsertAsync(nodes[0]).ConfigureAwait(false);
+            return;
+        }
+
+        await using var tx = await db.BeginTransactionAsync().ConfigureAwait(false);
+        try
+        {
+            await db.BulkCopyAsync(new BulkCopyOptions { BulkCopyType = BulkCopyType.MultipleRows, UseParameters = true }, nodes).ConfigureAwait(false);
+        }
+        catch (Microsoft.Data.Sqlite.SqliteException ex) when (ex.SqliteErrorCode is not (5 or 6))
+        {
+            // Before the commit, so nothing is saved. Not when another writer has the lock (5 and 6).
+            throw new BatchRefusedException(ex);
+        }
+
+        await tx.CommitAsync().ConfigureAwait(false);
     }
 
     // Inserts the run unless there already is one with this id or request key. Any other failure is thrown.
