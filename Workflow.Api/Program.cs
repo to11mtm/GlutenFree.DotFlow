@@ -604,6 +604,7 @@ app.MapGet("/weatherforecast", (HttpContext httpContext) =>
         });
     })
     .WithName("GetWeatherForecast")
+    .RequireAuthorization(AuthConstants.WorkflowReadPolicy)
     .WithOpenApi();
 
 app.Run();

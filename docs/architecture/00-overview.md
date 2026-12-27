@@ -510,5 +510,5 @@ section, which lists concrete code-level issues found while writing it. The
 - **Some scaffolding is left over.**
   - `Workflow.Persistence.Sql.Base` contains only `Class1.cs`.
   - Template `Class1.cs` files remain in Engine, Modules, Nats and Postgres.
-  - `Program.cs` still maps `/weatherforecast`.
+  - `Program.cs` still maps `/weatherforecast` (needs `WorkflowRead`).
   - About 20 phase and test-fix status markdown files sit at the repo root.

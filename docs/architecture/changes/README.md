@@ -20,4 +20,5 @@ when things fail.
 | Stores | The SQL stores use linq2db like their neighbours; what stayed SQL, and why | [linq2db-stores.md](linq2db-stores.md) |
 | Stores | Ids in SQLite ignore case, and writes at the same time no longer fail | [sql-store-ids-and-races.md](sql-store-ids-and-races.md) |
 | Engine | Throughput stays level under steady load | [steady-load.md](steady-load.md) |
+| T0 | With sign-in required, every route needs a role unless it is open on purpose | [t0-endpoint-policies.md](t0-endpoint-policies.md) |
 | Fixes | Loops may use their whole limit, and pass-through stops repeating history | [loop-limit-and-passthrough.md](loop-limit-and-passthrough.md) |

@@ -91,15 +91,6 @@
 
     protected override async Task OnInitializedAsync()
     {
-        try
-        {
-            this.keys = await System.GetKeyStorageAsync();
-        }
-        catch (Exception)
-        {
-            this.keys = null; // older server or unreachable: no card~
-        }
-
         var savedToken = await Storage.GetAsync(TokenKey);
         var savedKey = await Storage.GetAsync(ApiKeyKey);
         if (!string.IsNullOrWhiteSpace(savedToken))
@@ -111,6 +102,21 @@
         {
             this.apiKey = savedKey;
             Auth.SetApiKey(savedKey);
+        }
+
+        // After the credential: a server that requires a sign-in tells nobody else about its keys.
+        await LoadKeys();
+    }
+
+    private async Task LoadKeys()
+    {
+        try
+        {
+            this.keys = await System.GetKeyStorageAsync();
+        }
+        catch (Exception)
+        {
+            this.keys = null; // older server or unreachable: no card~
         }
     }
 
@@ -136,6 +142,7 @@
         }
 
         Toasts.Success("Credential saved");
+        await LoadKeys();
     }
 
     private async Task Clear()

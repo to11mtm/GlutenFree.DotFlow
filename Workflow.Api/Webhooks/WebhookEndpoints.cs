@@ -10,6 +10,7 @@ using LanguageExt;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
+using Workflow.Api.Auth;
 using Workflow.Core.Models;
 using Workflow.Persistence.Abstractions;
 
@@ -60,6 +61,7 @@ public static class WebhookEndpoints
                 await dispatcher.DispatchAsync(webhookId, ctx, strategy, ct).ConfigureAwait(false);
             })
             .WithName("TriggerWebhook")
+            .AllowAnonymous() // Other systems call it. The signature check protects it.
             .WithTags("Webhooks")
             .WithSummary("Trigger a registered webhook")
             .Produces(StatusCodes.Status202Accepted)
@@ -71,6 +73,7 @@ public static class WebhookEndpoints
 
         group.MapPost("/", RegisterWebhookHandler)
             .WithName("RegisterWebhook")
+            .RequireAuthorization(AuthConstants.WorkflowWritePolicy)
             .WithSummary("Register a new webhook")
             .Produces<WebhookRegistration>(StatusCodes.Status201Created)
             .Produces(StatusCodes.Status400BadRequest)
@@ -78,23 +81,27 @@ public static class WebhookEndpoints
 
         group.MapGet("/", ListWebhooksHandler)
             .WithName("ListWebhooks")
+            .RequireAuthorization(AuthConstants.WorkflowReadPolicy)
             .WithSummary("List all registered webhooks")
             .Produces<WebhookRegistration[]>(StatusCodes.Status200OK);
 
         group.MapGet("/{webhookId}", GetWebhookHandler)
             .WithName("GetWebhook")
+            .RequireAuthorization(AuthConstants.WorkflowReadPolicy)
             .WithSummary("Get a webhook by ID")
             .Produces<WebhookRegistration>(StatusCodes.Status200OK)
             .Produces(StatusCodes.Status404NotFound);
 
         group.MapPut("/{webhookId}", UpdateWebhookHandler)
             .WithName("UpdateWebhook")
+            .RequireAuthorization(AuthConstants.WorkflowWritePolicy)
             .WithSummary("Update an existing webhook")
             .Produces<WebhookRegistration>(StatusCodes.Status200OK)
             .Produces(StatusCodes.Status404NotFound);
 
         group.MapDelete("/{webhookId}", DeleteWebhookHandler)
             .WithName("DeleteWebhook")
+            .RequireAuthorization(AuthConstants.WorkflowWritePolicy)
             .WithSummary("Delete a webhook by ID")
             .Produces(StatusCodes.Status204NoContent)
             .Produces(StatusCodes.Status404NotFound);
