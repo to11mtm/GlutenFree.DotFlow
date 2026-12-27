@@ -60,31 +60,46 @@ public sealed class SecretVariableStore : IVariableStore
     public IVariableStore Inner => this.inner;
 
     /// <inheritdoc/>
-    public async Task SetVariableAsync(VariableScope scope, string name, object? value, CancellationToken ct = default)
+    public Task SetVariableAsync(VariableScope scope, string name, object? value, CancellationToken ct = default)
+        => this.SetVariablesAsync(scope, new Dictionary<string, object?> { [name] = value }, ct);
+
+    /// <inheritdoc/>
+    /// <remarks>Secret ones are each saved by themselves, the others together.</remarks>
+    public async Task SetVariablesAsync(VariableScope scope, IReadOnlyDictionary<string, object?> values, CancellationToken ct = default)
     {
+        ArgumentNullException.ThrowIfNull(values);
         if (scope.Kind == VariableScopeKind.Execution)
         {
-            await this.inner.SetVariableAsync(scope, name, value, ct).ConfigureAwait(false);
+            await this.inner.SetVariablesAsync(scope, values, ct).ConfigureAwait(false);
             return;
         }
 
         // "Save for future runs" of a variable its workflow declares secret → Secret, automatically~
-        if (scope.Kind == VariableScopeKind.Workflow
-            && this.secrets.Get(scope, name) is null
-            && await this.secrets.DeclaredSecretAsync(scope, name, ct).ConfigureAwait(false))
+        if (scope is { Kind: VariableScopeKind.Workflow, WorkflowId: { } workflowId }
+            && values.Keys.Where(name => this.secrets.Get(scope, name) is null).ToList() is { Count: > 0 } undecided)
         {
-            await this.secrets.SetModeAsync(scope, name, SecretVariableMode.Secret, Caller ?? RunCaller, ct).ConfigureAwait(false);
+            var declared = await this.secrets.DeclaredSecretsAsync(workflowId, ct).ConfigureAwait(false);
+            foreach (var name in undecided.Where(declared.Contains))
+            {
+                await this.secrets.SetModeAsync(scope, name, SecretVariableMode.Secret, Caller ?? RunCaller, ct).ConfigureAwait(false);
+            }
         }
 
-        var (isSecret, _) = await this.secrets.ResolveAsync(scope, name, ct).ConfigureAwait(false);
-        if (!isSecret)
+        var plain = new Dictionary<string, object?>();
+        foreach (var (name, value) in values)
         {
-            await this.inner.SetVariableAsync(scope, name, value, ct).ConfigureAwait(false);
-            return;
+            var (isSecret, _) = await this.secrets.ResolveAsync(scope, name, ct).ConfigureAwait(false);
+            if (!isSecret)
+            {
+                plain[name] = value;
+                continue;
+            }
+
+            await this.WriteSecretAsync(scope, name, value, ct).ConfigureAwait(false);
+            await this.secrets.AuditAsync(scope, name, Caller ?? RunCaller, "set", ct).ConfigureAwait(false);
         }
 
-        await this.WriteSecretAsync(scope, name, value, ct).ConfigureAwait(false);
-        await this.secrets.AuditAsync(scope, name, Caller ?? RunCaller, "set", ct).ConfigureAwait(false);
+        await this.inner.SetVariablesAsync(scope, plain, ct).ConfigureAwait(false);
     }
 
     /// <inheritdoc/>

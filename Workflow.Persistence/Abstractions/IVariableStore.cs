@@ -29,6 +29,22 @@ public interface IVariableStore
     Task SetVariableAsync(VariableScope scope, string name, object? value, CancellationToken ct = default);
 
     /// <summary>
+    /// Sets several variables of one scope, each like <see cref="SetVariableAsync"/>. A SQL store saves all of them or,
+    /// if the call fails, none. Other stores save one after the other.
+    /// </summary>
+    /// <param name="scope">The scope.</param>
+    /// <param name="values">The new values by name. None is fine.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns>A task.</returns>
+    async Task SetVariablesAsync(VariableScope scope, IReadOnlyDictionary<string, object?> values, CancellationToken ct = default)
+    {
+        foreach (var (name, value) in values)
+        {
+            await SetVariableAsync(scope, name, value, ct).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>
     /// Gets a variable entry. Returns <c>null</c> if the variable does not exist.
     /// Returns <c>VariableEntry { Value = null }</c> if the variable exists with a null value~ 🔍.
     /// </summary>

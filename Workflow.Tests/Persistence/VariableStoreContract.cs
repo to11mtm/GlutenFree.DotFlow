@@ -5,7 +5,9 @@
 namespace Workflow.Tests.Persistence;
 
 using System;
+using System.Collections.Generic;
 using System.Linq;
+using System.Text.Json;
 using System.Threading.Tasks;
 using FluentAssertions;
 using LanguageExt;
@@ -63,6 +65,96 @@ public abstract class VariableStoreContract
         history.Select(v => v.Version).Should().Equal(Enumerable.Range(70 - history.Count + 1, history.Count));
         history.Should().OnlyContain(v => v.Value!.ToString() == v.Version.ToString());
         (await this.Variables.GetVariableAsync(scope, "counter", 69))!.Value!.ToString().Should().Be("69");
+    }
+
+    [Theory]
+    [InlineData(VariableScopeKind.Global)]
+    [InlineData(VariableScopeKind.Workflow)]
+    [InlineData(VariableScopeKind.Execution)]
+    public async Task Of_all_variables_the_latest_values_are_read(VariableScopeKind kind)
+    {
+        var (scope, other) = (Scope(kind), Scope(VariableScopeKind.Workflow));
+        var names = Enumerable.Range(0, 5).Select(_ => NewName()).ToArray();
+        for (var i = 0; i < names.Length; i++)
+        {
+            for (var version = 0; version <= i; version++)
+            {
+                await this.Variables.SetVariableAsync(scope, names[i], $"{i} at {version}");
+            }
+        }
+
+        await this.Variables.SetVariableAsync(scope, names[4], null);
+        await this.Variables.SetVariableAsync(other, names[0], "of another scope");
+
+        var all = await this.Variables.GetAllVariablesAsync(scope);
+
+        names.Select(n => all[n]?.ToString()).Should().Equal("0 at 0", "1 at 1", "2 at 2", "3 at 3", null);
+    }
+
+    [Theory]
+    [InlineData(VariableScopeKind.Global)]
+    [InlineData(VariableScopeKind.Workflow)]
+    [InlineData(VariableScopeKind.Execution)]
+    public async Task Several_are_set_like_one(VariableScopeKind kind)
+    {
+        var scope = Scope(kind);
+        var names = new[] { NewName(), NewName() + " größe '変数'", NewName(), NewName() };
+        await this.Variables.SetVariableAsync(scope, names[0], "old");
+        await this.Variables.SetVariableAsync(scope, names[0], "older");
+
+        await this.Variables.SetVariablesAsync(scope, new Dictionary<string, object?>
+        {
+            [names[0]] = "it's \\ \"new\" 🌸",
+            [names[1]] = 12.5,
+            [names[2]] = null,
+            [names[3]] = new[] { 1, 2 },
+        });
+        await this.Variables.SetVariablesAsync(scope, new Dictionary<string, object?>());
+        await this.Variables.SetVariablesAsync(scope, new Dictionary<string, object?> { [names[1]] = 13 });
+
+        var entries = new List<VariableEntry>();
+        foreach (var name in names)
+        {
+            entries.Add((await this.Variables.GetVariableAsync(scope, name))!);
+        }
+
+        entries.Select(e => e.Version).Should().Equal(3, 2, 1, 1);
+        entries.Select(e => JsonSerializer.Serialize(e.Value)).Should().Equal(
+            JsonSerializer.Serialize("it's \\ \"new\" 🌸"), "13", "null", "[1,2]");
+        entries.Select(e => e.ValueTypeName).Should().Equal(typeof(string).FullName, typeof(int).FullName, "null", typeof(int[]).FullName);
+        (await this.Variables.GetVariableHistoryAsync(scope, names[0])).Select(v => v.Version).Should().Equal(1, 2, 3);
+    }
+
+    [Fact]
+    public async Task Several_set_by_many_at_the_same_time_get_versions_of_their_own_and_block_nobody()
+    {
+        const int Writers = 12;
+        var scope = Scope(VariableScopeKind.Workflow);
+        var names = Enumerable.Range(0, 6).Select(i => $"v{i}").ToArray();
+
+        // Each in another order, and some one by one.
+        await Task.WhenAll(Enumerable.Range(0, Writers).Select(w => Task.Run(async () =>
+        {
+            var mine = names.OrderBy(n => HashCode.Combine(n, w)).ToArray();
+            if (w % 4 == 0)
+            {
+                foreach (var name in mine)
+                {
+                    await this.Variables.SetVariableAsync(scope, name, w);
+                }
+            }
+            else
+            {
+                await this.Variables.SetVariablesAsync(scope, mine.ToDictionary(n => n, _ => (object?)w));
+            }
+        }))).WaitAsync(TimeSpan.FromSeconds(60));
+
+        foreach (var name in names)
+        {
+            var history = await this.Variables.GetVariableHistoryAsync(scope, name);
+            history.Select(v => v.Version).Should().Equal(Enumerable.Range(1, Writers));
+            history.Select(v => v.Value!.ToString()).Should().BeEquivalentTo(Enumerable.Range(0, Writers).Select(i => i.ToString()));
+        }
     }
 
     [Fact]

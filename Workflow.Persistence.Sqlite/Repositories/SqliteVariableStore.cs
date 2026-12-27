@@ -8,6 +8,7 @@ namespace Workflow.Persistence.Sqlite.Repositories;
 
 using System.Text.Json;
 using LinqToDB;
+using LinqToDB.Data;
 using Workflow.Persistence.Abstractions;
 using Workflow.Persistence.Models;
 using Workflow.Persistence.Sqlite.Data;
@@ -69,6 +70,49 @@ public sealed class SqliteVariableStore : IVariableStore
         };
 
         await db.InsertAsync(entity, token: ct).ConfigureAwait(false);
+        await tx.CommitAsync(ct).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc/>
+    public async Task SetVariablesAsync(VariableScope scope, IReadOnlyDictionary<string, object?> values, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(values);
+        if (values.Count <= 1)
+        {
+            foreach (var (name, value) in values)
+            {
+                await SetVariableAsync(scope, name, value, ct).ConfigureAwait(false);
+            }
+
+            return;
+        }
+
+        await using var db = _factory.Create();
+        var (scopeKind, scopeId) = GetScopeColumns(scope);
+        var now = DateTimeOffset.UtcNow.ToString("O");
+        var names = values.Keys.ToArray();
+
+        // Takes the write lock before it reads, like above.
+        await using var tx = await db.BeginTransactionAsync(ct).ConfigureAwait(false);
+
+        var versions = await db.Variables
+            .Where(v => v.ScopeKind == scopeKind && v.ScopeId == scopeId && names.Contains(v.Name))
+            .GroupBy(v => v.Name)
+            .Select(g => new { Name = g.Key, Version = g.Max(v => v.Version) })
+            .ToDictionaryAsync(v => v.Name, v => v.Version, ct)
+            .ConfigureAwait(false);
+        var entities = values.Select(v => new VariableEntity
+        {
+            ScopeKind = scopeKind,
+            ScopeId = scopeId,
+            Name = v.Key,
+            Value = v.Value is not null ? JsonSerializer.Serialize(v.Value, JsonOptions) : null,
+            ValueType = v.Value is null ? "null" : v.Value.GetType().FullName ?? v.Value.GetType().Name,
+            Version = versions.GetValueOrDefault(v.Key) + 1,
+            CreatedAt = now,
+            UpdatedAt = now,
+        }).ToList();
+        await db.BulkCopyAsync(new BulkCopyOptions { BulkCopyType = BulkCopyType.MultipleRows, UseParameters = true }, entities, ct).ConfigureAwait(false);
         await tx.CommitAsync(ct).ConfigureAwait(false);
     }
 
@@ -149,30 +193,23 @@ public sealed class SqliteVariableStore : IVariableStore
         await using var db = _factory.Create();
         var (scopeKind, scopeId) = GetScopeColumns(scope);
 
-        // Get the latest version per variable name via a subquery~ 📋
-        // CopilotNote: SQLite doesn't have window functions in all versions; use a self-join on MAX(version)~ 🪶
-        var latestVersions = await db.Variables
+        // One statement, also so that all values are from the same moment. An index has the versions.
+        var latest = db.Variables
             .Where(v => v.ScopeKind == scopeKind && v.ScopeId == scopeId)
             .GroupBy(v => v.Name)
-            .Select(g => new { Name = g.Key, MaxVersion = g.Max(v => v.Version) })
+            .Select(g => new { Name = g.Key, Version = g.Max(v => v.Version) });
+        var entities = await db.Variables
+            .Where(v => v.ScopeKind == scopeKind && v.ScopeId == scopeId)
+            .Join(latest, v => new { v.Name, v.Version }, l => new { l.Name, l.Version }, (v, _) => v)
+            .OrderBy(v => v.Id)
             .ToListAsync(token: ct)
             .ConfigureAwait(false);
 
+        // Of old rows with the same version (writes at the same time could give two), the later one.
         var result = new Dictionary<string, object?>();
-
-        foreach (var nameVersion in latestVersions)
+        foreach (var entity in entities)
         {
-            var entity = await db.Variables
-                .Where(v => v.ScopeKind == scopeKind && v.ScopeId == scopeId
-                    && v.Name == nameVersion.Name && v.Version == nameVersion.MaxVersion)
-                .OrderByDescending(v => v.Id)
-                .FirstOrDefaultAsync(token: ct)
-                .ConfigureAwait(false);
-
-            if (entity is not null)
-            {
-                result[entity.Name] = DeserializeValue(entity);
-            }
+            result[entity.Name] = DeserializeValue(entity);
         }
 
         return result;

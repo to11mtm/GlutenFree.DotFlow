@@ -77,6 +77,53 @@ public sealed class PostgresVariableStore : IVariableStore
     }
 
     /// <inheritdoc/>
+    public async Task SetVariablesAsync(VariableScope scope, IReadOnlyDictionary<string, object?> values, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(values);
+        if (values.Count <= 1)
+        {
+            foreach (var (name, value) in values)
+            {
+                await SetVariableAsync(scope, name, value, ct).ConfigureAwait(false);
+            }
+
+            return;
+        }
+
+        await using var db = _factory.Create();
+        var (scopeKind, scopeId) = GetScopeColumns(scope);
+        var now = DateTimeOffset.UtcNow;
+        var names = values.Keys.ToArray();
+
+        // Like above, for all names. In the order of the locks, so that two calls with some of the same names can't block each other.
+        await using var tx = await db.BeginTransactionAsync(ct).ConfigureAwait(false);
+        await db.ExecuteAsync(
+            "SELECT pg_advisory_xact_lock(k) FROM (SELECT DISTINCT hashtextextended(v, 0) AS k FROM unnest(@variables) AS v ORDER BY k) AS locks;",
+            ct,
+            new DataParameter("variables", names.Select(name => $"variable {scopeKind} {scopeId} {name}").ToArray())).ConfigureAwait(false);
+
+        var versions = await db.Variables
+            .Where(v => v.ScopeKind == scopeKind && v.ScopeId == scopeId && names.Contains(v.Name))
+            .GroupBy(v => v.Name)
+            .Select(g => new { Name = g.Key, Version = g.Max(v => v.Version) })
+            .ToDictionaryAsync(v => v.Name, v => v.Version, ct)
+            .ConfigureAwait(false);
+        var entities = values.Select(v => new VariableEntity
+        {
+            ScopeKind = scopeKind,
+            ScopeId = scopeId,
+            Name = v.Key,
+            Value = v.Value is not null ? JsonSerializer.Serialize(v.Value, JsonOptions) : null,
+            ValueType = v.Value is null ? "null" : v.Value.GetType().FullName ?? v.Value.GetType().Name,
+            Version = versions.GetValueOrDefault(v.Key) + 1,
+            CreatedAt = now,
+            UpdatedAt = now,
+        }).ToList();
+        await db.BulkCopyAsync(new BulkCopyOptions { BulkCopyType = BulkCopyType.MultipleRows, UseParameters = true }, entities, ct).ConfigureAwait(false);
+        await tx.CommitAsync(ct).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc/>
     public async Task<VariableEntry?> GetVariableAsync(
         VariableScope scope,
         string name,
@@ -151,28 +198,23 @@ public sealed class PostgresVariableStore : IVariableStore
         await using var db = _factory.Create();
         var (scopeKind, scopeId) = GetScopeColumns(scope);
 
-        // Get latest version per name via GROUP BY + MAX~ 📋
-        var latestVersions = await db.Variables
+        // One statement, also so that all values are from the same moment. An index has the versions.
+        var latest = db.Variables
             .Where(v => v.ScopeKind == scopeKind && v.ScopeId == scopeId)
             .GroupBy(v => v.Name)
-            .Select(g => new { Name = g.Key, MaxVersion = g.Max(v => v.Version) })
+            .Select(g => new { Name = g.Key, Version = g.Max(v => v.Version) });
+        var entities = await db.Variables
+            .Where(v => v.ScopeKind == scopeKind && v.ScopeId == scopeId)
+            .Join(latest, v => new { v.Name, v.Version }, l => new { l.Name, l.Version }, (v, _) => v)
+            .OrderBy(v => v.Id)
             .ToListAsync(token: ct)
             .ConfigureAwait(false);
 
+        // Of old rows with the same version (writes at the same time could give two), the later one.
         var result = new Dictionary<string, object?>();
-
-        foreach (var nv in latestVersions)
+        foreach (var entity in entities)
         {
-            var entity = await db.Variables
-                .Where(v => v.ScopeKind == scopeKind && v.ScopeId == scopeId && v.Name == nv.Name && v.Version == nv.MaxVersion)
-                .OrderByDescending(v => v.Id)
-                .FirstOrDefaultAsync(token: ct)
-                .ConfigureAwait(false);
-
-            if (entity is not null)
-            {
-                result[entity.Name] = entity.Value is null ? null : JsonSerializer.Deserialize<object?>(entity.Value, JsonOptions);
-            }
+            result[entity.Name] = entity.Value is null ? null : JsonSerializer.Deserialize<object?>(entity.Value, JsonOptions);
         }
 
         return result;
