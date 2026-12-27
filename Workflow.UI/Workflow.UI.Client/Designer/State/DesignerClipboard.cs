@@ -61,6 +61,11 @@ public sealed class DesignerClipboard
             newNodes.Add(clone);
         }
 
+        foreach (var node in newNodes)
+        {
+            SignalAddresses.Follow(node, idMap);
+        }
+
         var newConns = new List<DesignerConnection>();
         foreach (var c in this.connections)
         {

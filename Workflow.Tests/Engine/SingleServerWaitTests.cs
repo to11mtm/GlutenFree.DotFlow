@@ -205,6 +205,22 @@ public sealed class SingleServerWaitTests : TestKit, IAsyncLifetime
         await this.EventuallyAsync(async () => await this.Ownership.GetAsync(run) is null, "nothing is left of it");
     }
 
+    [Theory]
+    [InlineData("{ not json")]
+    [InlineData("""{"a":1,"a":2}""")]
+    [InlineData("""["\ud800"]""")]
+    public async Task AnAnswerThatNoRunCanUse_FailsTheRun(string answer)
+    {
+        // The endpoint refuses them. If one gets into the store, the run must not hang.
+        var supervisor = this.Supervisor();
+        var run = await this.ParkedAsync(supervisor, Approval("2d"));
+
+        await this.store.RunWaits!.SignalAsync(run, "wait", new ReversingProtector().Protect(Encoding.UTF8.GetBytes(answer)), DateTimeOffset.UtcNow);
+
+        await this.StateAsync(run, ExecutionState.Failed);
+        (await this.History.GetExecutionAsync(run))!.Error.Should().Contain("is not JSON that a run can use");
+    }
+
     [Fact]
     public async Task ARunWithoutAWait_HasNoRow()
     {
@@ -320,6 +336,8 @@ public sealed class SingleServerWaitTests : TestKit, IAsyncLifetime
 
         public async Task<IReadOnlyList<Guid>> FindDueAsync(DateTimeOffset now, int limit, CancellationToken ct = default)
             => this.ScanIsBlind ? Array.Empty<Guid>() : await inner().FindDueAsync(now, limit, ct);
+
+        public Task<IReadOnlyList<RunWait>> ListOpenAsync(Guid executionId, CancellationToken ct = default) => inner().ListOpenAsync(executionId, ct);
 
         private static TaskCompletionSource Hold(Action<Func<Task>> set, out Task held)
         {

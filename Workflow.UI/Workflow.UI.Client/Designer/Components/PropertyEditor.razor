@@ -34,6 +34,20 @@
             <input class="df-input" type="number" value="@JsonValues.ToText(Value)" @oninput="OnNumberInput" data-testid="editor-@Property.Name" />
             break;
 
+        case "Text" when Choices is not null:
+            <select class="df-input" @onchange="OnStringChange" data-testid="editor-@Property.Name">
+                <option value="" selected="@(string.IsNullOrEmpty(JsonValues.ToText(Value)))">@(Choices.Count == 0 ? "— none in this workflow —" : "— choose —")</option>
+                @foreach (var (id, label) in Choices)
+                {
+                    <option value="@id" selected="@(id == JsonValues.ToText(Value))">@label</option>
+                }
+                @if (JsonValues.ToText(Value) is { Length: > 0 } gone && !Choices.Any(c => c.Value == gone))
+                {
+                    <option value="@gone" selected>⚠ @gone (not there)</option>
+                }
+            </select>
+            break;
+
         case "Dropdown" when AllowedOptions.Count > 0:
             <select class="df-input" @onchange="OnStringChange" data-testid="editor-@Property.Name">
                 @if (!Property.IsRequired)
@@ -278,6 +292,10 @@
     /// <summary>The property schema definition.</summary>
     [Parameter, EditorRequired]
     public ModulePropertyDefinitionDto Property { get; set; } = default!;
+
+    /// <summary>What can be chosen when that depends on the workflow and not on the module, with how to show it.</summary>
+    [Parameter]
+    public IReadOnlyList<(string Value, string Label)>? Choices { get; set; }
 
     /// <summary>Pickable binding tokens (variables + upstream outputs); null hides the picker.</summary>
     [Parameter]

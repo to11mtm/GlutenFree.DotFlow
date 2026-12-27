@@ -278,6 +278,13 @@ builder.Services.AddSingleton(sp =>
     completion.ThrowIfInvalid();
     return completion;
 });
+builder.Services.AddSingleton(sp =>
+{
+    var options = new Workflow.Api.Execution.SignalOptions();
+    sp.GetRequiredService<IConfiguration>().GetSection(Workflow.Api.Execution.SignalOptions.SectionName).Bind(options);
+    options.ThrowIfInvalid();
+    return options;
+});
 builder.Services.AddHttpClient(Workflow.Api.Execution.CompletionNoticeSender.HttpClientName)
     .RemoveAllLoggers() // an address can contain a secret
     .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false });
@@ -340,6 +347,13 @@ if (persistenceProvider is not null)
         sp.GetRequiredService<Workflow.Api.Execution.CompletionOptions>(),
         sp.GetRequiredService<IHttpClientFactory>(),
         sp.GetRequiredService<ILogger<Workflow.Api.Execution.CompletionNoticeSender>>()));
+
+    // Addresses at which other systems answer a wait. Without them builtin.signal-address fails and says why.
+    if (persistenceProvider.RunWaits is not null)
+    {
+        builder.Services.AddSingleton<Workflow.Api.Execution.SignalAddresses>();
+        builder.Services.AddSingleton<Workflow.Modules.Abstractions.ISignalAddresses>(sp => sp.GetRequiredService<Workflow.Api.Execution.SignalAddresses>());
+    }
 
     // Runs that a stopped process left unfinished. In a cluster the recovery coordinator does this.
     if (!builder.Configuration.GetValue<bool>(Workflow.Engine.Cluster.ClusterOptions.SectionName + ":Enabled"))
@@ -466,6 +480,9 @@ builder.Services.AddSingleton(new Workflow.Engine.Messages.StreamingProgressOpti
 
 var app = builder.Build();
 
+// A wrong setting is reported now, and not by the first run that needs it.
+_ = app.Services.GetRequiredService<Workflow.Api.Execution.SignalOptions>();
+
 // 📢 Phase 5.1.6 (Q-D) — first of the three required spill warnings: startup, per-execution,
 // designer. Disabling spill encryption is allowed, never quiet~
 Workflow.Api.Streaming.SpillServiceCollectionExtensions.LogSpillConfiguration(app.Services);
@@ -520,6 +537,7 @@ app.MapCompletionNoticeEndpoints();
 
 // ⚡ Phase 2.7.2 — Execution endpoints (start/by-name/sync/status/cancel/list)~
 app.MapExecutionEndpoints();
+app.MapSignalEndpoints();
 
 // 📦 Phase 2.7.3 — Module discovery endpoints (/api/v1/modules)~
 app.MapModuleEndpoints();

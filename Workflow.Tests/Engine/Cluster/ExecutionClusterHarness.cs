@@ -494,6 +494,12 @@ public sealed class GuardedWaits(IRunWaitStore inner, TestNode node) : IRunWaitS
         return this.ScanIsBlind ? Array.Empty<Guid>() : await inner.FindDueAsync(now, limit, ct);
     }
 
+    public Task<IReadOnlyList<RunWait>> ListOpenAsync(Guid executionId, CancellationToken ct = default)
+    {
+        this.Guard();
+        return inner.ListOpenAsync(executionId, ct);
+    }
+
     private void Guard()
     {
         if (node.Killed)

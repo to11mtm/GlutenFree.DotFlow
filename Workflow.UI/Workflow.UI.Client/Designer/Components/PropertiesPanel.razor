@@ -275,6 +275,7 @@
             @foreach (var prop in schema.Properties.Where(p => !StreamingStageProperties.Contains(p.Name)))
             {
                 <PropertyEditor Property="prop"
+                                Choices="@ChoicesFor(prop.Name)"
                                 Value="@ValueFor(prop.Name)"
                                 CodeLanguage="@CodeLanguageFor()"
                                 Error="@ErrorFor(prop)"
@@ -311,6 +312,7 @@
                     @foreach (var prop in StreamingStageKnobs)
                     {
                         <PropertyEditor Property="prop"
+                                        Choices="@ChoicesFor(prop.Name)"
                                         Value="@ValueFor(prop.Name)"
                                         CodeLanguage="@CodeLanguageFor()"
                                         Error="@ErrorFor(prop)"
@@ -493,6 +495,7 @@
                             @foreach (var prop in modalSchema.Properties)
                             {
                                 <PropertyEditor Property="prop"
+                                                Choices="@ChoicesFor(prop.Name)"
                                                 Value="@ValueFor(prop.Name)"
                                                 CodeLanguage="@CodeLanguageFor()"
                                                 Error="@ErrorFor(prop)"
@@ -1123,6 +1126,12 @@
 
     private bool IsScriptNode
         => this.SelectedNode is { ModuleId: "builtin.script" } && this.buffer.ContainsKey("code");
+
+    // An address for an answer names one of the workflow's waits.
+    private IReadOnlyList<(string Value, string Label)>? ChoicesFor(string property)
+        => this.SelectedNode is { ModuleId: SignalAddresses.ModuleId } && property == SignalAddresses.ForProperty
+            ? SignalAddresses.Waits(this.Document)
+            : null;
 
     private bool IsLinqNode => this.SelectedNode is { ModuleId: "builtin.database.linq" };
 

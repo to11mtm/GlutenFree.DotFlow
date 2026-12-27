@@ -35,6 +35,15 @@ public sealed record NodeCompletedEvent(Guid ExecutionId, string NodeId, double 
 /// <summary>⚠️ Node failed.</summary>
 public sealed record NodeFailedEvent(Guid ExecutionId, string NodeId, string Error, double DurationMs, DateTimeOffset Timestamp);
 
+/// <summary>A node began to wait for an answer or a deadline.</summary>
+public sealed record NodeWaitingEvent(Guid ExecutionId, string NodeId, DateTimeOffset Timestamp);
+
+/// <summary>Only waits are left of an execution.</summary>
+public sealed record ExecutionWaitingEvent(Guid ExecutionId, Guid? WorkflowId, DateTimeOffset Timestamp);
+
+/// <summary>An execution goes on after a wait.</summary>
+public sealed record ExecutionContinuedEvent(Guid ExecutionId, Guid? WorkflowId, DateTimeOffset Timestamp);
+
 /// <summary>💫 Execution progress.</summary>
 public sealed record ExecutionProgressEvent(Guid ExecutionId, int Percentage, string? CurrentNode, int CompletedNodes, int TotalNodes, DateTimeOffset Timestamp);
 

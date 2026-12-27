@@ -248,6 +248,24 @@ It has no outputs: get them with `GET /executions/{id}/detail`.
 `GET /status` shows how many are `waiting` and `givenUp`. It needs SQLite or Postgres for the run history; with NATS, a start with a
 `callback` gets `400`.
 
+### Answering a waiting run
+
+`POST /api/v1/signals/{token}` answers a wait. The whole address comes from the workflow, which makes it with `builtin.signal-address`
+and sends it to whoever will answer. It needs no API key: the address is the permission, so treat it as a secret.
+
+The body is JSON, up to 1 MB, and becomes the wait's `received` output.
+
+| Response | Meaning |
+| --- | --- |
+| `202` | Taken |
+| `200` | There already was an answer, and it stays. So sending an answer again does no harm |
+| `400`, `413` | Not usable, or too long. A better one can still be sent |
+| `404` | Not an address of this server |
+| `410` | Too late: the deadline has passed or the run is over |
+
+An administrator sets `Signals:PublicUrl` to the address at which others reach the server. `GET /executions/{id}/detail` lists what a run
+waits for under `waits`. More in [how waits are answered](architecture/changes/w6-signal-address.md).
+
 ## Modules 📦 (`/api/v1/modules`)
 
 Read endpoints are available to any authenticated reader; management verbs (Phase 2.8) require

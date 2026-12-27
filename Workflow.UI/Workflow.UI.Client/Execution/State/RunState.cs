@@ -26,6 +26,9 @@ public enum NodeRunState
 
     /// <summary>Skipped.</summary>
     Skipped,
+
+    /// <summary>Waiting for an answer or a deadline.</summary>
+    Waiting,
 }
 
 /// <summary>🏃 Phase 3.3.c — A node's run status~ ✨.</summary>
@@ -57,7 +60,7 @@ public sealed class RunState
     /// <summary>Gets or sets the execution id.</summary>
     public Guid ExecutionId { get; set; }
 
-    /// <summary>Gets the overall state (Pending/Running/Completed/Failed/Cancelled).</summary>
+    /// <summary>Gets the overall state (Pending/Running/Waiting/Completed/Failed/Cancelled).</summary>
     public string Overall { get; private set; } = "Running";
 
     /// <summary>Gets the completion percentage.</summary>
@@ -147,6 +150,7 @@ public sealed class RunState
                 NodeRunState.Completed => "df-node--completed",
                 NodeRunState.Failed => "df-node--failed",
                 NodeRunState.Skipped => "df-node--skipped",
+                NodeRunState.Waiting => "df-node--waiting",
                 _ => string.Empty,
             }
             : string.Empty;
@@ -178,6 +182,29 @@ public sealed class RunState
         this.CurrentNode = nodeId;
         this.AddLog($"node {nodeId} started");
         this.Raise();
+    }
+
+    /// <summary>Marks a node as waiting for an answer or a deadline.</summary>
+    /// <param name="nodeId">The node id.</param>
+    public void NodeWaiting(string nodeId)
+    {
+        this.nodes[nodeId] = new NodeRunStatus(NodeRunState.Waiting);
+        this.AddLog($"node {nodeId} waits");
+    }
+
+    /// <summary>Marks the execution as waiting: nothing else is left to do.</summary>
+    public void MarkWaiting()
+    {
+        this.Overall = "Waiting";
+        this.CurrentNode = null;
+        this.AddLog("execution waits");
+    }
+
+    /// <summary>Marks the execution as running again after a wait.</summary>
+    public void MarkContinued()
+    {
+        this.Overall = "Running";
+        this.AddLog("execution goes on");
     }
 
     /// <summary>Marks a node completed~ ✅.</summary>
@@ -263,6 +290,7 @@ public sealed class RunState
         "Completed" => NodeRunState.Completed,
         "Failed" => NodeRunState.Failed,
         "Skipped" => NodeRunState.Skipped,
+        "Waiting" => NodeRunState.Waiting,
         _ => NodeRunState.Pending,
     };
 

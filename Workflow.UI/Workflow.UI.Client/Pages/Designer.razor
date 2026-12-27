@@ -1007,6 +1007,9 @@ else if (document is not null)
         this.realTimeWired = true;
         RealTime.ExecutionSnapshot += e => this.runState?.SeedFromSnapshot(e.State, e.Progress, e.NodeStates, e.Error);
         RealTime.NodeStarted += e => this.runState?.NodeStarted(e.NodeId);
+        RealTime.NodeWaiting += e => this.runState?.NodeWaiting(e.NodeId);
+        RealTime.ExecutionWaiting += _ => this.runState?.MarkWaiting();
+        RealTime.ExecutionContinued += _ => this.runState?.MarkContinued();
         RealTime.NodeCompleted += e => this.runState?.NodeCompleted(e.NodeId, e.DurationMs);
         RealTime.NodeFailed += e => this.runState?.NodeFailed(e.NodeId, e.Error, e.DurationMs);
         RealTime.ExecutionProgress += e => this.runState?.Progress(e.Percentage, e.CurrentNode, e.CompletedNodes, e.TotalNodes);
