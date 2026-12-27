@@ -869,6 +869,7 @@ for the full model.
 | Utilities | `builtin.log` | Structured logging |
 | Utilities | `builtin.setvariable` / `builtin.getvariable` | Variable I/O |
 | Utilities | `builtin.delay` | Pause execution |
+| Utilities | `builtin.wait` | Wait for a deadline, for minutes or weeks, without using memory. Top level only. Answers from other systems follow ([plan 14](architecture/plans/14-durable-wait.md)) |
 | Utilities | `builtin.passthrough` | Identity / pipeline glue |
 | Utilities | `builtin.json.value` | Emit a configured JSON body (demos / tests / stubs) |
 | Markers | `builtin.start` | Explicit workflow entry point |

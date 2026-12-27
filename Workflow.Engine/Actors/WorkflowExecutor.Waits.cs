@@ -34,7 +34,7 @@ using Workflow.Persistence.Abstractions;
 /// </remarks>
 public partial class WorkflowExecutor
 {
-    private const string CannotWait = "this server can't keep waits. That needs clustering, with SQLite or Postgres for the run history";
+    private const string CannotWait = "this server can't keep waits. That needs SQLite or Postgres for the run history";
 
     private readonly IRunWaits? _runWaits;
     private readonly Dictionary<string, OpenWait> _waits = new(StringComparer.Ordinal);

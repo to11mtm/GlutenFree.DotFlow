@@ -54,7 +54,7 @@ public sealed class ParkedRunTests : IAsyncLifetime
         (this.before.Calls, this.after.Calls, this.late.Calls).Should().Be((1, 1, 0));
         this.after.Input.Should().Be("yes");
         this.harness.Starts.Should().HaveCount(2);
-        (await this.harness.Ownership.GetAsync(run)).Should().BeNull();
+        await ClusterHarness.Eventually(async () => await this.harness.Ownership.GetAsync(run) is null, 30, "the row goes a moment after the end");
     }
 
     [Fact]
@@ -248,27 +248,26 @@ public sealed class ParkedRunTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task AnEntityThatIsStoppedWhileItWakesTheRun_PutsItBack()
+    public async Task AnEntityThatIsStoppedWhileItWakesTheRun_PutsItBack_AndNeverTakesItFromTheNextOne()
     {
         var n1 = await this.NodeAsync("n1");
         var run = await this.ParkedAsync(n1, Approval("2d"));
         var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var taken = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        n1.Waits.AfterWake = () =>
-        {
-            taken.TrySetResult();
-            return gate.Task;
-        };
+        n1.Waits.AfterWake = () => taken.TrySetResult() ? gate.Task : Task.CompletedTask; // only the first one
+        this.after.DelayMs = 1500;
         await this.AnswerAsync(run, "wait", tell: n1);
         await taken.Task.WaitAsync(TimeSpan.FromSeconds(30));
 
         n1.System.ActorSelection($"/system/sharding/{ExecutionShards.TypeName}/{ExecutionShards.ShardId(run)}/{ExecutionShards.EntityId(run)}").Tell(PoisonPill.Instance);
 
-        await ClusterHarness.Eventually(async () => (await this.harness.Ownership.GetAsync(run))!.Owner == IRunWaitStore.ParkedOwner, 30, "it isn't released: recovery would fail it");
-        n1.Waits.AfterWake = null;
+        // The next entity of this run is on the same server, so the store can't tell the two apart. If it has the run by
+        // now, the reply that comes late must not put it back.
+        await Task.WhenAny(ClusterHarness.Eventually(() => this.after.Calls == 1, 5), Task.Delay(TimeSpan.FromSeconds(4)));
         gate.SetResult();
+
         await this.CompletedAsync(run);
-        this.after.Calls.Should().Be(1);
+        (this.after.Calls, this.harness.Starts.Count).Should().Be((1, 2), "no step runs twice, and recovery had nothing to fail");
     }
 
     [Fact]
@@ -398,6 +397,8 @@ public sealed class ParkedRunTests : IAsyncLifetime
 
         public object? Output { get; set; } = "done";
 
+        public int DelayMs { get; set; }
+
         public string ModuleId => "parked." + id;
 
         public string DisplayName => id;
@@ -417,11 +418,12 @@ public sealed class ParkedRunTests : IAsyncLifetime
 
         public NodeDefinition Node() => FindingDefs.Node(id, this.ModuleId);
 
-        public Task<ModuleResult> ExecuteAsync(ModuleExecutionContext context, CancellationToken cancellationToken = default)
+        public async Task<ModuleResult> ExecuteAsync(ModuleExecutionContext context, CancellationToken cancellationToken = default)
         {
             this.Input = context.Inputs.GetValueOrDefault("input");
             Interlocked.Increment(ref this.calls);
-            return Task.FromResult(ModuleResult.Ok(new Dictionary<string, object?> { ["output"] = this.Output }));
+            await Task.Delay(this.DelayMs, cancellationToken);
+            return ModuleResult.Ok(new Dictionary<string, object?> { ["output"] = this.Output });
         }
     }
 }

@@ -138,8 +138,7 @@ public sealed class WaitModuleTests
     }
 
     [Fact]
-    public void ItIsNotOfferedYet()
-        => BuiltinModules.GetAll().Should().NotContain(m => m.ModuleId == WaitModule.Id, "it works only with clustering until W5");
+    public void ItIsOffered() => BuiltinModules.GetAll().Should().ContainSingle(m => m.ModuleId == WaitModule.Id);
 
     private static Dictionary<string, object?> Settings(params (string Key, object? Value)[] settings) => settings.ToDictionary(s => s.Key, s => s.Value);
 

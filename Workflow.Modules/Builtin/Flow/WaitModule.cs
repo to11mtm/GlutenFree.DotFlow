@@ -17,10 +17,7 @@ using Workflow.Modules.Abstractions;
 /// <summary>
 /// <c>builtin.wait</c>: the run goes on here when another system answers, or when a deadline passes.
 /// </summary>
-/// <remarks>
-/// Not in <see cref="BuiltinModules"/> yet: it needs a server that keeps waits, and until step W5 of
-/// docs/architecture/plans/14-durable-wait.md only a clustered one does.
-/// </remarks>
+/// <remarks>Needs a server that keeps waits: SQLite or Postgres for the run history. Elsewhere the node fails and says so.</remarks>
 public sealed partial class WaitModule : IWorkflowModule
 {
     /// <summary>The module's id.</summary>

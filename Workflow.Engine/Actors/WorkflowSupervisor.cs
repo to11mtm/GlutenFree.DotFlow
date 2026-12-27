@@ -14,6 +14,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Workflow.Core.Models;
 using Workflow.Engine.Cluster;
 using Workflow.Engine.Messages;
+using Workflow.Engine.Models;
 using Workflow.Engine.Serialization;
 using Workflow.Persistence.Abstractions;
 
@@ -33,7 +34,7 @@ using Workflow.Persistence.Abstractions;
 /// enables independent failure handling and resource management~ 💖.
 /// </para>
 /// </remarks>
-public class WorkflowSupervisor : ReceiveActor
+public partial class WorkflowSupervisor : ReceiveActor
 {
     private readonly ILoggingAdapter log;
     private readonly IServiceProvider serviceProvider;
@@ -58,6 +59,7 @@ public class WorkflowSupervisor : ReceiveActor
 
         // Present only when clustering is on: runs then live in sharded entities, not in this actor.
         this.executionRegion = serviceProvider.GetService(typeof(ExecutionRegionHandle)) as ExecutionRegionHandle;
+        this.localWaits = this.executionRegion is null ? serviceProvider.GetService(typeof(LocalWaitServices)) as LocalWaitServices : null;
 
         // Handle workflow instance creation
         Receive<CreateWorkflowInstance>(msg => HandleCreateWorkflowInstance(msg));
@@ -70,9 +72,15 @@ public class WorkflowSupervisor : ReceiveActor
         // Handle workflow cancellation
         Receive<CancelExecution>(msg => HandleCancelExecution(msg));
 
-        // An answer to a wait: whoever has the run is told, or it is woken
-        Receive<WaitAnswered>(msg => this.executionRegion?.Region.Forward(msg));
+        // Waits: WorkflowSupervisor.Waits.cs
+        Receive<WaitAnswered>(HandleWaitAnswered);
+        Receive<WakeExecution>(HandleWakeExecution);
         Receive<ParkedRunCancelled>(msg => msg.Publish(Context.System.EventStream));
+        Receive<ExecutionParked>(HandleExecutionParked);
+        Receive<ParkedRunTaken>(HandleParkedRunTaken);
+        Receive<ParkedCancelTried>(HandleParkedCancelTried);
+        Receive<FindDue>(_ => StartFindingDue());
+        Receive<DueFound>(HandleDueFound);
 
         // Handle child actor termination (death watch)
         Receive<Terminated>(msg => HandleTerminated(msg));
@@ -112,6 +120,7 @@ public class WorkflowSupervisor : ReceiveActor
     {
         base.PreStart();
         this.log.Info("✨ WorkflowSupervisor initializing...");
+        StartLookingForDueRuns();
         this._lifecycleHooks.OnPreStart(CreateLifecycleContext());
     }
 
@@ -124,6 +133,8 @@ public class WorkflowSupervisor : ReceiveActor
         this.log.Info(
             "👋 WorkflowSupervisor stopping. Active workflows: {Count}",
             this.activeWorkflows.Count);
+
+        StopLookingForDueRuns();
 
         // Cancel all active workflows on shutdown
         foreach (var (executionId, executor) in this.activeWorkflows)
@@ -315,30 +326,15 @@ public class WorkflowSupervisor : ReceiveActor
 
             // Asked for twice (a repeated request): it is one run. Checked here, because two requests can both
             // have waited for the definition.
-            if (this.activeWorkflows.ContainsKey(executionId))
+            if (this.activeWorkflows.ContainsKey(executionId) || this.undecided.ContainsKey(executionId))
             {
                 resolution.Requester.Tell(new WorkflowInstanceCreated(executionId, resolution.Message.WorkflowId, AlreadyStarted: true));
                 return;
             }
 
-            // Create child WorkflowExecutor actor
-            var executorName = $"executor-{executionId:N}";
             var inputsDict = new Dictionary<string, object?>(
                 resolution.Message.Inputs.Select(kv => new KeyValuePair<string, object?>(kv.Key, kv.Value)));
-            var executor = Context.ActorOf(
-                WorkflowExecutor.Props(
-                    executionId,
-                    resolution.Definition,
-                    inputsDict,
-                    this.serviceProvider,
-                    resolution.Message.StartOptions),
-                executorName);
-
-            // Watch for child termination
-            Context.Watch(executor);
-
-            // Store actor reference
-            this.activeWorkflows[executionId] = executor;
+            var executor = this.CreateExecutor(executionId, resolution.Definition, inputsDict, resolution.Message.StartOptions, resumeFrom: null);
 
             this.log.Info(
                 "✅ Workflow executor created for execution {ExecutionId}. Total active: {Count}",
@@ -356,6 +352,23 @@ public class WorkflowSupervisor : ReceiveActor
             this.log.Error(ex, "💥 Failed to create workflow instance: {Error}", ex.Message);
             resolution.Requester.Tell(new Status.Failure(ex));
         }
+    }
+
+    // Creates the child of a run, watches it and remembers it.
+    private IActorRef CreateExecutor(
+        Guid executionId,
+        WorkflowDefinition definition,
+        Dictionary<string, object?> inputs,
+        ExecutionStartOptions? startOptions,
+        ExecutionCheckpoint? resumeFrom)
+    {
+        var waits = this.WaitsOf(executionId, definition.Id, parkedBefore: resumeFrom is not null);
+        var executor = Context.ActorOf(
+            WorkflowExecutor.Props(executionId, definition, inputs, this.serviceProvider, startOptions, resumeFrom: resumeFrom, waits: waits),
+            $"executor-{executionId:N}");
+        Context.Watch(executor);
+        this.activeWorkflows[executionId] = executor;
+        return executor;
     }
 
     /// <summary>
@@ -408,6 +421,11 @@ public class WorkflowSupervisor : ReceiveActor
             return;
         }
 
+        if (this.HoldWhileUndecided(message.ExecutionId, message))
+        {
+            return;
+        }
+
         if (this.activeWorkflows.TryGetValue(message.ExecutionId, out var executor))
         {
             this.log.Debug("🔍 Forwarding status request for execution {ExecutionId}", message.ExecutionId);
@@ -434,12 +452,17 @@ public class WorkflowSupervisor : ReceiveActor
             return;
         }
 
+        if (this.HoldWhileUndecided(message.ExecutionId, message))
+        {
+            return;
+        }
+
         if (this.activeWorkflows.TryGetValue(message.ExecutionId, out var executor))
         {
             this.log.Info("🛑 Forwarding cancellation request for execution {ExecutionId}", message.ExecutionId);
             executor.Forward(message);
         }
-        else
+        else if (!this.CancelIfParked(message))
         {
             this.log.Warning("⚠️ Cancellation requested for unknown execution {ExecutionId}", message.ExecutionId);
             Sender.Tell(new Status.Failure(
@@ -472,6 +495,7 @@ public class WorkflowSupervisor : ReceiveActor
                 "💀 Workflow executor terminated for execution {ExecutionId}. Active workflows: {Count}",
                 terminatedExecutionId.Value,
                 this.activeWorkflows.Count);
+            this.AfterExecutorStopped(terminatedExecutionId.Value);
         }
         else
         {

@@ -61,6 +61,33 @@ public sealed class ExecutionEndpointsTests : IClassFixture<ExecutionEndpointsTe
     }
 
     [Fact]
+    public async Task ARunThatWaits_ShowsAsWaiting_AndAnAnswerCompletesIt_WithoutACluster()
+    {
+        var client = this.factory.CreateClient();
+        var definition = Findings.FindingDefs.Definition(new[] { Findings.FindingDefs.Node("approval", "builtin.wait", new[] { ("deadline", (object?)"2d") }) });
+        var services = this.factory.Services;
+        var workflow = await services.GetRequiredService<Workflow.Persistence.Abstractions.IWorkflowRepository>().CreateAsync(definition);
+        var started = await client.PostAsJsonAsync($"/api/v1/workflows/{workflow}/execute", new { });
+        var run = (await started.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("executionId").GetGuid();
+        async Task StateAsync(string state)
+        {
+            for (var i = 0; (await client.GetFromJsonAsync<JsonElement>($"/api/v1/executions/{run}")).GetProperty("state").GetString() != state; i++)
+            {
+                i.Should().BeLessThan(200, "it should become {0}", state);
+                await Task.Delay(100);
+            }
+        }
+
+        await StateAsync("Waiting");
+        var answer = services.GetRequiredService<Workflow.Engine.Cluster.IExecutionCheckpointProtector>().Protect("\"yes\""u8.ToArray());
+        await services.GetRequiredService<Workflow.Persistence.Abstractions.IPersistenceProvider>().RunWaits!.SignalAsync(run, "approval", answer, DateTimeOffset.UtcNow);
+        services.GetRequiredService<Workflow.Api.Webhooks.WorkflowSupervisorActorRef>().ActorRef.Tell(new Workflow.Engine.Messages.WaitAnswered(run, "approval"), Akka.Actor.ActorRefs.NoSender);
+
+        await StateAsync("Completed");
+        (await client.GetFromJsonAsync<JsonElement>($"/api/v1/executions/{run}")).GetProperty("outputs").GetProperty("approval.received").GetString().Should().Be("yes");
+    }
+
+    [Fact]
     public async Task AWorkflowWithAWaitingRun_CannotBePurged()
     {
         var client = this.factory.CreateClient();

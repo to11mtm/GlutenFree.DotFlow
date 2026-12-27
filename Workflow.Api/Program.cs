@@ -344,12 +344,26 @@ if (persistenceProvider is not null)
     // Runs that a stopped process left unfinished. In a cluster the recovery coordinator does this.
     if (!builder.Configuration.GetValue<bool>(Workflow.Engine.Cluster.ClusterOptions.SectionName + ":Enabled"))
     {
+        // Runs can wait here too, if the stores keep waits. The supervisor finds this.
+        if (persistenceProvider is { RunWaits: { } runWaits, ExecutionOwnership: { } runOwnership })
+        {
+            builder.Services.AddSingleton<Workflow.Engine.Cluster.IExecutionCheckpointProtector, DataProtectionCheckpointProtector>();
+            builder.Services.AddSingleton(sp => new Workflow.Engine.Cluster.LocalWaitServices
+            {
+                Waits = runWaits,
+                Ownership = runOwnership,
+                History = persistenceProvider.ExecutionHistory,
+                Protector = sp.GetRequiredService<Workflow.Engine.Cluster.IExecutionCheckpointProtector>(),
+            });
+        }
+
         builder.Services.AddHostedService(sp => new Workflow.Api.Execution.SingleNodeRunCleanupService(
             () => sp.GetRequiredService<IExecutionHistoryRepository>(),
             sp.GetRequiredService<IDistributedLock>(),
             sp.GetRequiredService<WorkflowSupervisorActorRef>(),
             runCleanup,
-            sp.GetRequiredService<ILogger<Workflow.Api.Execution.SingleNodeRunCleanupService>>()));
+            sp.GetRequiredService<ILogger<Workflow.Api.Execution.SingleNodeRunCleanupService>>(),
+            sp.GetService<Workflow.Engine.Cluster.LocalWaitServices>()));
     }
 
     //  Phase 2.3.9 — If the persistence provider supports webhook persistence, use it~
