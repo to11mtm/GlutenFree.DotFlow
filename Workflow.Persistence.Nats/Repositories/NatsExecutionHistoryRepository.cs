@@ -199,7 +199,7 @@ public sealed class NatsExecutionHistoryRepository : IExecutionHistoryRepository
 
         var list = filtered.OrderByDescending(e => e.StartedAt).ToList();
         var totalCount = list.Count;
-        var paged = list.Skip(pagination.Skip).Take(pagination.PageSize).ToList();
+        var paged = list.Skip(pagination.Skip).Take(pagination.PageSize).Select(e => e with { Inputs = null, Outputs = null }).ToList();
 
         return new PagedResult<ExecutionRecord>(paged, totalCount, pagination.Page, pagination.PageSize);
     }

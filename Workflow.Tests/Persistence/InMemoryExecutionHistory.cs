@@ -172,7 +172,7 @@ public class InMemoryExecutionHistory : IExecutionHistoryRepository
                 .OrderByDescending(r => r.StartedAt)
                 .ToList();
             return Task.FromResult(new PagedResult<ExecutionRecord>(
-                all.Skip(pagination.Skip).Take(pagination.PageSize).ToList(), all.Count, pagination.Page, pagination.PageSize));
+                all.Skip(pagination.Skip).Take(pagination.PageSize).Select(r => r with { Inputs = null, Outputs = null }).ToList(), all.Count, pagination.Page, pagination.PageSize));
         }
     }
 

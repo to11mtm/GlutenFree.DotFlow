@@ -21,6 +21,27 @@ public sealed class PostgresExecutionHistoryRepository : IExecutionHistoryReposi
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
+    // Everything but the inputs and outputs, which can be megabytes for each run.
+    private static readonly System.Linq.Expressions.Expression<Func<ExecutionEntity, ExecutionEntity>> WithoutValues = e => new ExecutionEntity
+    {
+        Id = e.Id,
+        WorkflowId = e.WorkflowId,
+        State = e.State,
+        StartedAt = e.StartedAt,
+        CompletedAt = e.CompletedAt,
+        Error = e.Error,
+        TriggeredBy = e.TriggeredBy,
+        WorkflowRevision = e.WorkflowRevision,
+        BeginToken = e.BeginToken,
+        RequestCaller = e.RequestCaller,
+        RequestKey = e.RequestKey,
+        RequestSalt = e.RequestSalt,
+        RequestHash = e.RequestHash,
+        CorrelationId = e.CorrelationId,
+        OnBehalfOf = e.OnBehalfOf,
+        CallbackEndpoint = e.CallbackEndpoint,
+    };
+
     private readonly WorkflowDataConnectionFactory _factory;
 
     /// <summary>
@@ -229,6 +250,7 @@ public sealed class PostgresExecutionHistoryRepository : IExecutionHistoryReposi
             .OrderByDescending(e => e.StartedAt)
             .Skip(pagination.Skip)
             .Take(pagination.PageSize)
+            .Select(WithoutValues)
             .ToListAsync(token: ct)
             .ConfigureAwait(false);
 

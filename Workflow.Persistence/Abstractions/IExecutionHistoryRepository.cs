@@ -90,14 +90,17 @@ public interface IExecutionHistoryRepository
     /// <summary>Gets an execution record by ID. Returns <c>null</c> if not found~ 🔍.</summary>
     Task<ExecutionRecord?> GetExecutionAsync(Guid executionId, CancellationToken ct = default);
 
-    /// <summary>Gets a filtered, paginated list of executions for a given workflow~ 📄.</summary>
+    /// <summary>Gets a filtered, paginated list of executions for a given workflow, like <see cref="FindExecutionsAsync"/>~ 📄.</summary>
     Task<PagedResult<ExecutionRecord>> GetExecutionsForWorkflowAsync(
         Guid workflowId,
         ExecutionFilter filter,
         Pagination pagination,
         CancellationToken ct = default) => FindExecutionsAsync(workflowId, filter, pagination, ct);
 
-    /// <summary>Gets a filtered, paginated list of the runs of one workflow or of all, newest first.</summary>
+    /// <summary>
+    /// Gets a filtered, paginated list of the runs of one workflow or of all, newest first. Without their inputs and outputs, which are
+    /// <c>null</c> here even if there are some: <see cref="GetExecutionAsync"/> has them.
+    /// </summary>
     /// <param name="workflowId">The workflow; <c>null</c> for all.</param>
     /// <param name="filter">The filter.</param>
     /// <param name="pagination">The page.</param>
@@ -109,7 +112,10 @@ public interface IExecutionHistoryRepository
         Pagination pagination,
         CancellationToken ct = default);
 
-    /// <summary>Records a node-level execution event (insert or upsert)~ 🌸.</summary>
+    /// <summary>
+    /// Records a node-level execution event~ 🌸. Each call adds a record. It returns when the record is saved; a store may save those of
+    /// several calls together.
+    /// </summary>
     Task RecordNodeExecutionAsync(NodeExecutionRecord nodeRecord, CancellationToken ct = default);
 
     /// <summary>Gets all node execution records for a given execution~ 📋.</summary>
