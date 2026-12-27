@@ -189,10 +189,10 @@ developers with an inbox as a side entrance.
 
 | # | Question | Suggested answer |
 | --- | --- | --- |
-| O1 | Same repository or a new one? | New one (plan 12, Q1). It keeps the two apart |
+| O1 | Same repository or a new one? | **Decided 2026-12-27: this one,** in its own folder [process](../../../process/README.md). A test keeps the two apart |
 | O2 | Built-in accounts besides OpenID Connect? | Yes, for small installations |
 | O3 | Postgres only? | Yes, with a compose file. SQLite would mean building and testing everything twice |
-| O4 | Which licence? This repository has none yet, and without one others have no right to use or change it | MIT or Apache 2.0. Apache adds a patent clause; Elsa uses MIT |
+| O4 | Which licence? This repository has none yet, and without one others have no right to use or change it | MIT or Apache 2.0. Apache adds a patent clause; Elsa uses MIT, and so does the header text in `stylecop.json` |
 
 ## Sources
 

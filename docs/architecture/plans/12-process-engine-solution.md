@@ -141,7 +141,7 @@ after two days.
 | # | Delivers | Done when |
 | --- | --- | --- |
 | 0 | Four real cases and a product comparison ([done](12a-cases-and-products.md)); clickable [mock-up](../mockups/process/README.md) of inbox, task, request and designer (built, not tried yet) | A few people, two BAs among them, have tried the mock-up with the four cases |
-| 1 | **Task service:** event store, timers, outbox, sign-in, simple forms, inbox, [templates](12b-templates.md) for what people see | A DotFlow workflow waits for an approval from the inbox; restarting either system loses and repeats nothing (needs P3, P5 and the wait node from plan 11) |
+| 1 | **Task service:** event store, timers, outbox, sign-in, simple forms, inbox, [templates](12b-templates.md) for what people see. Design: [12c](12c-task-service.md) | A DotFlow workflow waits for an approval from the inbox; restarting either system loses and repeats nothing (needs P3, P5 and the wait node from plan 11) |
 | 2 | Process core and API; process defined in a file | The purchase request runs through every path, with a simulated automation; killing the process at any point loses and repeats nothing in the core |
 | 3 | Full forms, request history, parallel approvals in the inbox | Real people complete a request without help |
 | 4 | DotFlow link for automation steps (needs P1 to P5) | Restarting either system during an automation gives exactly one run and one result |
@@ -168,7 +168,7 @@ the engine is still useful with developers as designers.
 
 | # | Question | Suggested answer |
 | --- | --- | --- |
-| Q1 | Same repository or a new one? | New one. D9 is easier to keep when a project reference isn't possible |
+| Q1 | Same repository or a new one? | **Decided 2026-12-27: this one,** in the folder `process`. D9 is kept by a test: no project of one side may use one of the other |
 | Q2 | UI technology? | Blazor, as in DotFlow, unless the team prefers otherwise. Forms and inbox must work on a phone |
 | Q3 | Is the hash chain needed? | Decide with the audit requirement (plan 11, Q3). Adding the field from the start is cheap |
 | Q4 | Several organisations in one installation? | Not in version 1, but put a tenant id on every row |
