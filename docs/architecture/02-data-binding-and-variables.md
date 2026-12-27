@@ -144,7 +144,8 @@ flowchart TB
 
 - **A whole-string reference keeps its type.** `"{{fetch.response}}"` yields the object itself.
 - **Mixed text is interpolated as a string.** `"Order {{input.id}} for {{Variable.tenant}}"`
-  becomes one string.
+  becomes one string. `ValueText` decides how each value looks: JSON for objects and lists, `true` / `false`,
+  and numbers and dates that don't depend on the server's language.
 - **An unresolvable reference fails the node.** It never passes through as literal text.
 - **Traversal** (`TraverseProperty`) walks dictionaries, `JsonElement` objects and public
   properties. There is no list indexing: `{{input.items.0}}` quietly yields `null`.

@@ -112,7 +112,8 @@ Order {{Variable.id}} shipped       tokens embed inside plain text
 ```
 
 A token that is the **entire** value keeps its resolved type (a number stays a number). A token
-embedded in longer text interpolates to a string.
+embedded in longer text becomes text: an object or list as JSON, `true` / `false`, numbers with a point
+(`1.5`), dates as `2026-12-27T10:00:00Z`, and nothing for null.
 
 `input` is a **reserved root**: it always means *this node's own incoming value*, so you can wire
 any step into (say) an HTTP Request and use `{{input.orderId}}` in the URL or body without knowing

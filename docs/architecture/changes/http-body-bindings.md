@@ -74,14 +74,28 @@ If the name can only be a node (`request-9.body`; `9.body` isn't a number) but c
 and saving warns: `VB003` if there is no such node, `VB002` if it isn't upstream. Names without a hyphen aren't checked inside an
 expression in a field, because they can also be a parameter there (`x => x.id`).
 
-## What still doesn't work
+## A value inside a longer text
 
-- **An object inside a longer text** arrives as the name of its .NET type: `"Data: {{input}}"`. On its own, `"{{input}}"`, it works.
+On its own, `"{{input}}"`, a value keeps its type. Inside a longer text, `"Data: {{input}}"`, it is written like this, in every field
+that takes references and in the values of SQL parameters (decided on 2026-12-27):
+
+| Value | Before | Now |
+| --- | --- | --- |
+| Object or list | Usually the name of its .NET type | Compact JSON: `{"id":5}` |
+| Boolean | `True` | `true` |
+| Decimal number | By the server's language: `1.5` or `1,5` | `1.5` |
+| Date | By the server's language | ISO 8601: `2026-12-27T10:00:00Z` |
+| Bytes | `System.Byte[]` | Base64 |
+| Text, null | As it is, nothing | The same |
+
+**Existing workflows** that compare such a text with `True`, or rely on the server's number or date format, see a different text.
+An object that contains itself can't be written, so the node fails.
 
 ## Where to look
 
 - [PropertyBinder.cs](../../../Workflow.Modules/Binding/PropertyBinder.cs), [TemplateText.cs](../../../Workflow.Modules/Binding/TemplateText.cs),
   [ReferenceTokens.cs](../../../Workflow.Modules/Binding/ReferenceTokens.cs) (the designer has a copy),
+  [ValueText.cs](../../../Workflow.Modules/Binding/ValueText.cs),
   [LiteralBraceChecker.cs](../../../Workflow.Modules/Validation/LiteralBraceChecker.cs)
 - [TemplateFields.cs](../../../Workflow.UI/Workflow.UI.Client/Designer/State/TemplateFields.cs),
   [JsonTokenInsertion.cs](../../../Workflow.UI/Workflow.UI.Client/Designer/State/JsonTokenInsertion.cs)

@@ -422,7 +422,14 @@ public class PropertyBinder : IPropertyBinder
             }
             else
             {
-                result.Append(resolution.ResolvedValue?.ToString() ?? string.Empty);
+                try
+                {
+                    result.Append(ValueText.Of(resolution.ResolvedValue));
+                }
+                catch (InvalidOperationException ex)
+                {
+                    errors.Add($"Input '{portName}': {match.Value}: {ex.Message}");
+                }
             }
 
             cursor = match.Index + match.Length;
