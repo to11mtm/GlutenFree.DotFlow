@@ -177,7 +177,7 @@ through byte-for-byte.
 | Module **input ports** (default) | ❌ | An input's value is upstream data, not authored text |
 | SQL parameter **values** | ✅ | Resolved, then bound as parameters — never concatenated |
 
-In a property that can hold objects and lists, such as the HTTP body, every text inside them is
+In a property that can hold objects and lists, such as the HTTP body or the JSON node's value, every text inside them is
 expanded; names aren't. Only what the author wrote is searched: a value that a reference brought in is
 never expanded again.
 

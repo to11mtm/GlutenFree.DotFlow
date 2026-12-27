@@ -39,7 +39,7 @@ exactly as written: `sendBodyAsWritten` and `sendHeadersAsWritten`, both off.
 | Area | Change |
 | --- | --- |
 | Modules | `body` and `headers` set `SupportsTemplates`. New: `ModulePropertyDefinition.TemplatesOffProperty`, the name of the setting that turns it off |
-| Binder | Objects and lists are searched in every property that takes references and isn't declared as text. Among the built-in nodes only these two are |
+| Binder | Objects and lists are searched in every property that takes references and isn't declared as text. Among the built-in nodes only these two were; the [JSON node](json-node-values.md) followed |
 | On save | `VB003`: braces that can't be filled in, in any field that takes references. `VB001` and `VB002` look inside objects too |
 | Designer | Checks, quick fixes, renaming a variable and the import report look inside objects. The picker and ƒx insert at the cursor, so the body stays JSON |
 | API | Creating and updating a workflow return `warnings` when there are any; before, only `/validate` did. Module descriptions have `templatesOffProperty` |
