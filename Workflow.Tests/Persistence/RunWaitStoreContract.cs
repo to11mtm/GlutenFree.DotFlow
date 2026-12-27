@@ -284,6 +284,24 @@ public abstract class RunWaitStoreContract
     }
 
     [Fact]
+    public async Task AnAnswerWhileTheWorkflowIsPurged_IsNotLeftBehind_AndNeitherBlocksTheOther()
+    {
+        for (var round = 0; round < 40; round++)
+        {
+            var run = await this.RunAsync();
+            await this.ParkAsync(run, null);
+            var workflow = (await this.History.GetExecutionAsync(run))!.WorkflowId;
+
+            await Task.WhenAll(
+                Task.Run(() => this.Provider.Workflows.PurgeAsync(workflow, null)),
+                Task.Run(() => this.Waits.SignalAsync(run, Node, Yes, Now)),
+                Task.Run(() => this.Waits.TryWakeAsync(run, B))).WaitAsync(TimeSpan.FromSeconds(30));
+
+            (await this.CountWaitsAsync(run)).Should().Be(0);
+        }
+    }
+
+    [Fact]
     public async Task ParkingWithoutAWait_IsAMistake()
     {
         var park = async () => await this.Waits.TryParkAsync(new ParkedRun(await this.RunAsync(), A, 1, Yes, new Dictionary<string, DateTimeOffset?>(), Now));

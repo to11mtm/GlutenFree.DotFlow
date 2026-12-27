@@ -196,9 +196,6 @@ public sealed class SqliteWorkflowRepository : IWorkflowRepository
                 .DeleteAsync(token: ct)
                 .ConfigureAwait(false);
 
-            await db.RunWaits.Where(w => w.ExecutionId == execId).DeleteAsync(token: ct).ConfigureAwait(false);
-            await db.ExecutionOwners.Where(o => o.ExecutionId == execId && o.Owner == IRunWaitStore.ParkedOwner).DeleteAsync(token: ct).ConfigureAwait(false);
-
             // One that is still waiting is kept: its receiver was promised to hear about the run.
             await db.CompletionNotices
                 .Where(n => n.ExecutionId == execId && n.State != nameof(CompletionNoticeState.Waiting))
@@ -210,6 +207,13 @@ public sealed class SqliteWorkflowRepository : IWorkflowRepository
             .Where(e => e.WorkflowId == idStr)
             .DeleteAsync(token: ct)
             .ConfigureAwait(false);
+
+        // After the runs, like everything that changes both: whoever stores an answer locks the run first.
+        foreach (var execId in executionIds)
+        {
+            await db.RunWaits.Where(w => w.ExecutionId == execId).DeleteAsync(token: ct).ConfigureAwait(false);
+            await db.ExecutionOwners.Where(o => o.ExecutionId == execId && o.Owner == IRunWaitStore.ParkedOwner).DeleteAsync(token: ct).ConfigureAwait(false);
+        }
 
         var affected = await db.Workflows
             .Where(w => w.Id == idStr)
