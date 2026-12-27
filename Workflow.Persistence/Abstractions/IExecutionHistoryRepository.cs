@@ -53,6 +53,7 @@ public interface IExecutionHistoryRepository
     /// <summary>
     /// Records how a run ended, unless it already has an end: the first result stays. If the run's request named a
     /// callback, the notice about it is written in the same transaction (see <see cref="ICompletionNotices"/>).
+    /// So is the removal of the run's waits (see <see cref="IRunWaitStore"/>).
     /// </summary>
     /// <param name="executionId">The run.</param>
     /// <param name="state">A terminal state.</param>

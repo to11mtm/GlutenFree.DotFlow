@@ -28,7 +28,10 @@ public interface IExecutionOwnershipStore
     /// <summary>Gets one row including its checkpoint, or <c>null</c>.</summary>
     Task<ExecutionOwnership?> GetAsync(Guid executionId, CancellationToken ct = default);
 
-    /// <summary>Lists every row, without checkpoints.</summary>
+    /// <summary>
+    /// Lists the rows, without checkpoints. Parked runs (<see cref="IRunWaitStore.ParkedOwner"/>) are left out: nobody has to
+    /// look after them, and there can be thousands.
+    /// </summary>
     Task<IReadOnlyList<ExecutionOwnership>> ListAsync(CancellationToken ct = default);
 
     /// <summary>Removes the row of a finished execution if <paramref name="owner"/> still owns it.</summary>

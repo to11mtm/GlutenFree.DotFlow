@@ -76,6 +76,7 @@ public sealed class InMemoryExecutionOwnershipStore : IExecutionOwnershipStore
         lock (_gate)
         {
             IReadOnlyList<ExecutionOwnership> all = _rows
+                .Where(kv => kv.Value.Owner != IRunWaitStore.ParkedOwner)
                 .Select(kv => ToModel(kv.Key, kv.Value, includeCheckpoint: false))
                 .ToList();
             return Task.FromResult(all);

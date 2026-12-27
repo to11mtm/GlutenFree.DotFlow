@@ -191,6 +191,9 @@ public sealed class PostgresWorkflowRepository : IWorkflowRepository
                 .DeleteAsync(token: ct)
                 .ConfigureAwait(false);
 
+            await db.RunWaits.Where(w => w.ExecutionId == execId).DeleteAsync(token: ct).ConfigureAwait(false);
+            await db.ExecutionOwners.Where(o => o.ExecutionId == execId && o.Owner == IRunWaitStore.ParkedOwner).DeleteAsync(token: ct).ConfigureAwait(false);
+
             // One that is still waiting is kept: its receiver was promised to hear about the run.
             await db.CompletionNotices
                 .Where(n => n.ExecutionId == execId && n.State != nameof(CompletionNoticeState.Waiting))

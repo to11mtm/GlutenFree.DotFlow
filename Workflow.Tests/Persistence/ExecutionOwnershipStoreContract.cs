@@ -37,6 +37,15 @@ public abstract class ExecutionOwnershipStoreContract
     }
 
     [Fact]
+    public async Task List_leaves_out_parked_runs()
+    {
+        var (parked, other) = (await NewAsync(), await NewAsync());
+        (await Store.TryClaimAsync(parked, A, IRunWaitStore.ParkedOwner)).Should().BeTrue();
+
+        (await Store.ListAsync()).Select(r => r.ExecutionId).Should().Contain(other).And.NotContain(parked);
+    }
+
+    [Fact]
     public async Task Get_unknown_returns_null()
         => (await Store.GetAsync(Guid.NewGuid())).Should().BeNull();
 

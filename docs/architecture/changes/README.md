@@ -10,3 +10,4 @@ when things fail.
 | G5 | A repeated start is the same run; runs keep a correlation id and who they are for | [g5-idempotent-start.md](g5-idempotent-start.md) |
 | G6 | A configured endpoint is told when a run ends | [g6-completion-notices.md](g6-completion-notices.md) |
 | W1 | Checkpoints can hold waits and stay readable after an upgrade | [w1-checkpoint-upgrades.md](w1-checkpoint-upgrades.md) |
+| W2 | The store for waiting runs: park, answer, wake | [w2-wait-store.md](w2-wait-store.md) |

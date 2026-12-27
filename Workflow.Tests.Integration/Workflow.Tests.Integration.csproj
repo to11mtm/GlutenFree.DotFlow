@@ -44,6 +44,7 @@
         <Compile Include="..\Workflow.Tests\Persistence\WorkflowRevisionContract.cs" Link="Persistence\WorkflowRevisionContract.cs" />
         <Compile Include="..\Workflow.Tests\Persistence\ExecutionRecordContract.cs" Link="Persistence\ExecutionRecordContract.cs" />
         <Compile Include="..\Workflow.Tests\Persistence\AuditLogContract.cs" Link="Persistence\AuditLogContract.cs" />
+        <Compile Include="..\Workflow.Tests\Persistence\RunWaitStoreContract.cs" Link="Persistence\RunWaitStoreContract.cs" />
         <Compile Include="..\Workflow.Tests\Persistence\CompletionNoticesContract.cs" Link="Persistence\CompletionNoticesContract.cs" />
     </ItemGroup>
 

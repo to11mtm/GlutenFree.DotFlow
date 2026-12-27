@@ -115,6 +115,10 @@ public sealed class PostgresExecutionHistoryRepository : IExecutionHistoryReposi
             .ConfigureAwait(false);
         if (ended == 1)
         {
+            // Nothing waits any more. A parked run executes nowhere, so nobody else would remove its ownership row.
+            await db.RunWaits.Where(w => w.ExecutionId == id).DeleteAsync(token: ct).ConfigureAwait(false);
+            await db.ExecutionOwners.Where(o => o.ExecutionId == id && o.Owner == IRunWaitStore.ParkedOwner).DeleteAsync(token: ct).ConfigureAwait(false);
+
             // Whoever ends a run, and there are several, the notice is there if and only if the end is.
             if (await db.Executions.FirstOrDefaultAsync(e => e.Id == id && e.CallbackEndpoint != null, token: ct).ConfigureAwait(false) is { } run)
             {
