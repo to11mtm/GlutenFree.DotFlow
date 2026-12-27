@@ -73,7 +73,7 @@
     <PackageVersion Include="Akka.TestKit.Xunit2" Version="1.6.0-beta10" />
     <PackageVersion Include="Testcontainers.PostgreSql" Version="4.15.0" />
     <!-- 🌐 HTTP test infrastructure (Phase 2.3) — in-process mock HTTP server, Docker-free~ -->
-    <PackageVersion Include="WireMock.Net" Version="2.6.0" />
+    <PackageVersion Include="WireMock.Net" Version="2.39.0" />
     <!-- 🪝 API integration test infrastructure (Phase 2.3.6) — WebApplicationFactory for webhook tests~ -->
     <PackageVersion Include="Microsoft.AspNetCore.Mvc.Testing" Version="10.0.16" />
     <!-- 🎨 Blazor component testing (Phase 3.3) — bUnit for the workflow designer~ -->
