@@ -4,6 +4,9 @@ Measured on 2026-12-27, up to and including [W5](changes/w5-single-server.md): c
 benchmarks. The raw results are in [benchmarks/results/2026-12-27](../../benchmarks/results/2026-12-27), and [benchmarks/README.md](../../benchmarks/README.md)
 says how to repeat them.
 
+**Three findings are fixed since then**, on the W6 branch: the search in the supervisor and both bugs. They are marked below, and
+[Fixed since](#fixed-since) has the new numbers. All other figures are the ones from W5.
+
 "A run" below is a run of 10 nodes in a row that do nothing, unless another one is named.
 
 ## Summary
@@ -14,12 +17,12 @@ says how to repeat them.
   writer that finds the file locked waits about 150 ms before it tries again. Write-ahead logging alone doesn't help. Together with one writer at a
   time it gives about 125 runs a second, and with node records saved together up to 250.
 - **Postgres: the number of statements.** A server does about 1,300 runs a second. The database is busy with it, not the engine, and the disk isn't the limit.
-- **After a minute of steady load the supervisor becomes the limit.** It searches all executors of the last 60 seconds each time one stops. With Postgres,
-  throughput halves again and again. Without a database it fell from 3,000 runs a second to less than one.
+- **After a minute of steady load the supervisor became the limit** ([fixed](changes/steady-load.md)). It searched all executors of the last 60 seconds each time one stopped. With Postgres,
+  throughput halved again and again. Without a database it fell from 3,000 runs a second to less than one.
 
 **What limits growth**
 
-- **`builtin.passthrough` doubles its history with each step in a row.** 16 of them write 32 MB per run.
+- **`builtin.passthrough` doubled its history with each step in a row** ([fixed](changes/loop-limit-and-passthrough.md)). 16 of them wrote 32 MB per run.
 - **Values are stored about four times.** 100 KB through 10 nodes takes 4 MB per run, 5 MB takes 200 MB.
 - **Nothing is ever cleaned up**, except by purging a whole workflow. That goes for runs, node records, variable versions, revisions, the audit log and delivered notices.
 - Memory: 27 KB per run in its 60 seconds (4 GB at full speed), and 2 KB per run for good.
@@ -31,7 +34,20 @@ says how to repeat them.
 - History queries with 500,000 runs: at most 55 ms.
 - An idle server: about 50 small statements a minute.
 
-**Two bugs, found on the way and not fixed:** the doubling above, and a loop with exactly as many items as `maxIterations` fails after its last item.
+**Two bugs, found on the way and [fixed since](changes/loop-limit-and-passthrough.md):** the doubling above, and a loop with exactly as many items as `maxIterations` failed after its last item.
+
+## Fixed since
+
+| Finding | At W5 | Now | More |
+| --- | --- | --- | --- |
+| Search for a stopped executor (#1) | Postgres, 32 at once, slowest 10 seconds after the first minute: 493 runs/s. No store, seconds 100 to 130: 0.1 to 0.2 runs/s | 1,392 runs/s. No store: 3,738 to 3,992 runs/s | [Steady load](changes/steady-load.md) |
+| `builtin.passthrough` repeats everything (#2) | 16 in a row: 32 MB per run | 6 KB per run | [Loop limit and pass-through](changes/loop-limit-and-passthrough.md) |
+| A loop with exactly `maxIterations` items fails (#2) | 10 items with a limit of 10 fail | They complete, 11 fail | [Loop limit and pass-through](changes/loop-limit-and-passthrough.md) |
+
+- The "before" figures for the search were measured again, on W6 without the fix (`0ba5904`), so they differ a little from [Steady load](#steady-load) below.
+- Pass-through and the loop limit were measured on `bc6c14a`, with the scenarios `echo` and `loop-limit`.
+- The live event bridge had the same kind of search, which this analysis hadn't measured. It is fixed together with #1.
+- The full set of scenarios hasn't been repeated.
 
 ## Where the time of a run goes
 
@@ -118,6 +134,8 @@ the compiler hadn't finished. The first column of the table before has some of t
 
 ### Steady load
 
+**Fixed since:** throughput now stays level with the 60 seconds too, see [the change](changes/steady-load.md). This is how it was at W5.
+
 32 runs at once on Postgres, in steps of 10 seconds. This was measured twice, and the dips came at the same times.
 
 ```mermaid
@@ -135,9 +153,9 @@ xychart-beta
 | Postgres, heap | up to 4.4 GB | below 1 GB |
 | No store, one run at a time, seconds 100 to 120 | **0.4 to 17 runs/s**, one core busy | 3,000 to 3,100 runs/s |
 
-`WorkflowSupervisor.HandleTerminated` goes through all active executors to find the one that stopped. One search takes 1 µs with 1,000 executors and
-206 µs with 75,000. Without a database that explains the collapse: about 170,000 executors, 3,000 searches a second. On Postgres it accounts for a
-quarter of a core at least. I haven't proved that it is the whole reason for the dips there; the larger heap may play a part.
+`WorkflowSupervisor.HandleTerminated` went through all active executors to find the one that stopped. One search took 1 µs with 1,000 executors and
+206 µs with 75,000. Without a database that explains the collapse: about 170,000 executors, 3,000 searches a second. On Postgres it accounted for a
+quarter of a core at least. The fix has shown that it was the whole reason for the dips there too: the heap is as large as before, and the dips are gone.
 
 ### Statements per run
 
@@ -177,13 +195,15 @@ A checkpoint with all outputs so far is saved after each node, and the next node
 A node's inputs hold its predecessor's output three times: under the port, under `node.port`, and in the engine's own `__incomingBranches__`. The
 output itself is stored once more. Without a store the value is only passed on by reference, and size makes no difference.
 
-`builtin.passthrough` repeats all its inputs as outputs, `__incomingBranches__` included, so each step stores what came before it twice:
+`builtin.passthrough` repeated all its inputs as outputs, `__incomingBranches__` included, so each step stored what came before it twice. That is
+[fixed](changes/loop-limit-and-passthrough.md):
 
-| In a row | 4 | 8 | 12 | 16 |
+| Database per run, in a row | 4 | 8 | 12 | 16 |
 | --- | ---: | ---: | ---: | ---: |
-| Database per run | 8 KB | 127 KB | 2.0 MB | 32 MB |
+| At W5 | 8 KB | 127 KB | 2.0 MB | 32 MB |
+| Now | 0.7 KB | 2.7 KB | 4.3 KB | 6.3 KB |
 
-I didn't go further, to stay below 50 MB per run. At this rate 20 would be 500 MB.
+At W5 I didn't go further, to stay below 50 MB per run. At that rate 20 would have been 500 MB.
 
 ### Waiting runs
 
@@ -237,14 +257,14 @@ Nearly all of a list's time is the count; the page itself takes 0.1 ms. 500,000 
 | One statement per node record is the main cost on Postgres | **Partly.** Saved together: 1,687 instead of 1,274 runs/s at 32 at once. No gain one at a time, and a single run of 100 nodes got slower (26 instead of 17 ms) |
 | Akka's INFO log slows everything | **Mostly refuted.** About a quarter slower without a store, no clear difference with Postgres. The output was thrown away; a real console may be slower |
 | Validation in the supervisor limits starts | **Refuted.** 4 µs for 10 nodes, 35 µs for 100 |
-| The search for a stopped executor is costly | **Confirmed, and worse than expected** |
+| The search for a stopped executor is costly | **Confirmed, and worse than expected.** Fixed since |
 | Snapshots of finished runs pile up | **Confirmed, but small:** 2 KB per run, plus the run's final outputs |
 | The ancestor cache never helps | **Confirmed, small:** 1.2 ms and 4 MB for 100 nodes, 0.01 ms for 10 |
 | Lists are slow with a long history | **Mostly refuted:** 55 ms at 500,000 runs |
 | Polling and scans cost something when idle | **Refuted** |
 | linq2db's options per connection are costly | **Mostly refuted:** 0.2 ms and 30 KB for a read of one row, on top of 0.42 ms |
 | `execute/sync` takes at least 50 ms | **Confirmed** |
-| A loop with exactly `maxIterations` items fails | **Confirmed.** With a limit of 10: 9 items complete, 10 fail with "exceeded maxIterations limit" |
+| A loop with exactly `maxIterations` items fails | **Confirmed.** With a limit of 10: 9 items complete, 10 fail with "exceeded maxIterations limit". Fixed since |
 
 **Why is write-ahead logging off?** `SqliteMigrationRunner.EnableWalModeAsync` begins with `return;`. It has been there since the file's first commit (`b09785f`,
 2026-04-19), without a reason. The in-memory databases of the tests don't seem to be one: SQLite answers `memory` and changes nothing, also with a shared
@@ -257,8 +277,8 @@ owns it, and no node of a resumable run starts before its checkpoint is saved.
 
 | # | What | Evidence | Effort | Risk |
 | --- | --- | --- | --- | --- |
-| 1 | **Supervisor: find a stopped executor directly**, by a second map or by its name, which contains the id | Halved throughput under steady load | Small | Low |
-| 2 | **Fix the two bugs.** `builtin.passthrough` shouldn't hand on the engine's own keys, and a loop should look for a next item before it checks its limit | 32 MB per run; failed loops | Small | Low. Somebody may read the repeated values |
+| 1 | **Done** ([steady load](changes/steady-load.md)). **Supervisor: find a stopped executor directly**, by a second map or by its name, which contains the id | Halved throughput under steady load | Small | Low |
+| 2 | **Done** ([loop limit and pass-through](changes/loop-limit-and-passthrough.md)). **Fix the two bugs.** `builtin.passthrough` shouldn't hand on the engine's own keys, and a loop should look for a next item before it checks its limit | 32 MB per run; failed loops | Small | Low. Somebody may read the repeated values |
 | 3 | **Keep `__incomingBranches__` out of node records** and store each input once | 4 copies of each value | Small | Low. Old records stay as they are |
 | 4 | **SQLite: write-ahead logging and one writer per process**, for all writes and not only the history | 6 to 9 → 125 runs/s | Medium | Medium. Two more files next to the database, which backups must include; not for network drives |
 | 5 | **Loop and branch records: limit how many are under way, and log the lost ones** (`SubGraphExecutor.QueuePersistNode`) | A run can be saved as ended before they are; failures are silent | Small | Low |
@@ -268,14 +288,14 @@ owns it, and no node of a resumable run starts before its checkpoint is saved.
 | 9 | **The scan for due waits: ask again at once after a full batch** | 40 runs a second at most | Small | Low |
 | 10 | **Retention** for runs, node records, variable versions and delivered notices, off by default | Nothing is ever deleted | Medium | The owner has to decide what may go |
 | 11 | **Drop the snapshot of a finished run**, once its record is saved | Nothing reads it | Small | Low |
-| 12 | **Shorten the 60 seconds** of finished executors, once their record is saved | 27 KB per run, 4 GB at full speed | Small | Medium. Many tests rely on it. Do #1 first |
+| 12 | **Shorten the 60 seconds** of finished executors, once their record is saved | 27 KB per run, 4 GB at full speed | Small | Medium. Many tests rely on it. #1, which had to come first, is done |
 | 13 | **Read stored variables with one query** | 50 variables: 35 ms per start | Small | Low |
 | 14 | **Cluster: skip two writes.** The end is written twice, and an ownership check protects only the in-memory snapshot | N + 17 statements | Small | Medium. The second end is a safety net; do it only if the first one failed |
 | 15 | **State a pool size** per server in the settings and docs | All 100 connections used by one server | Small | Low |
 | 16 | **An index on workflow and start time**, and no exact count for long lists | 35 to 55 ms at 500,000 runs | Small | Low. Not urgent |
 | 17 | **Cache by workflow id and revision** what is derived from a definition | 1.2 ms and 4 MB for 100 nodes | Medium | Low. Not urgent |
 
-#1 to #3 are small and remove the worst. #4 decides whether SQLite is good for more than a trial.
+#1 and #2 are done. #3 is small and next. #4 decides whether SQLite is good for more than a trial.
 
 ## What a laptop can't tell
 

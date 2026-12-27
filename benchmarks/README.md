@@ -50,8 +50,8 @@ what the engine logs. The first line of each file names the machine, the runtime
 | `concurrency` | 1, 8, 32 and 128 runs at once | all | `--at-once`, `--shape` |
 | `sustained` | The same load for minutes, one result every 10 seconds. It shows what builds up, which short runs can't | all | `--seconds`, `--stay 60,0` (seconds that finished executors stay), `--at-once` |
 | `payload` | An output of 1 KB, 100 KB and 5 MB handed through 10 nodes, and what it takes up in the database | none, sqlite, postgres | `--bytes` |
-| `echo` | `builtin.passthrough` in a row. It repeats everything it was given, so its records grow with every step | none, sqlite | `--nodes` (16 is a lot) |
-| `loop-limit` | Not about speed: does a loop with exactly `maxIterations` items finish? | none | |
+| `echo` | `builtin.passthrough` in a row. Each one should store the same amount; before pull request 23 the records doubled with every step | none, sqlite | `--nodes` (before the fix 16 is a lot) |
+| `loop-limit` | Not about speed: does a loop with exactly `maxIterations` items finish, and does one more fail? Before pull request 23 the first failed too | none | |
 | `wal` | Not about speed: is write-ahead logging accepted by a file and by the in-memory databases of the tests? | sqlite | |
 | `logging` | The same runs with Akka's log level at OFF, ERROR and INFO. INFO is what the API host has | none | `--level` |
 | `phases` | Where the time of one run goes, step by step. With Postgres also every statement and its mean time | sqlite, postgres | `--shape` |

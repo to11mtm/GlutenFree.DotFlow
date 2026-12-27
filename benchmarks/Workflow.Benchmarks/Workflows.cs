@@ -76,7 +76,7 @@ internal static class Workflows
             ResumeOnFailover: resumable);
 }
 
-/// <summary>Hands on its input as one output. Unlike builtin.passthrough, which repeats everything it was given.</summary>
+/// <summary>Hands on its input as one output. Unlike builtin.passthrough, which also hands on the run's inputs.</summary>
 internal sealed class PassModule : BenchModule
 {
     public const string Id = "bench.pass";
