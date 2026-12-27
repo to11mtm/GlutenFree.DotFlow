@@ -52,35 +52,30 @@ public sealed class SqliteBlobStore : IBlobStore
         var now = DateTimeOffset.UtcNow.ToString("O");
 
         await using var db = _factory.Create();
-        var existing = await db.Blobs
-            .FirstOrDefaultAsync(b => b.Key == key, token: ct)
-            .ConfigureAwait(false);
 
-        if (existing is not null)
-        {
-            await db.Blobs
-                .Where(b => b.Key == key)
-                .Set(b => b.Data, bytes)
-                .Set(b => b.ContentType, contentType)
-                .Set(b => b.ETag, etag)
-                .Set(b => b.ByteSize, (long)bytes.Length)
-                .Set(b => b.UpdatedAt, now)
-                .UpdateAsync(token: ct)
-                .ConfigureAwait(false);
-        }
-        else
-        {
-            await db.InsertAsync(new BlobEntity
-            {
-                Key = key,
-                Data = bytes,
-                ContentType = contentType,
-                ETag = etag,
-                ByteSize = bytes.Length,
-                CreatedAt = now,
-                UpdatedAt = now,
-            }, token: ct).ConfigureAwait(false);
-        }
+        // One statement, so that two first writes of a key at the same time don't both insert.
+        await db.Blobs
+            .InsertOrUpdateAsync(
+                () => new BlobEntity
+                {
+                    Key = key,
+                    Data = bytes,
+                    ContentType = contentType,
+                    ETag = etag,
+                    ByteSize = bytes.Length,
+                    CreatedAt = now,
+                    UpdatedAt = now,
+                },
+                _ => new BlobEntity
+                {
+                    Data = bytes,
+                    ContentType = contentType,
+                    ETag = etag,
+                    ByteSize = bytes.Length,
+                    UpdatedAt = now,
+                },
+                ct)
+            .ConfigureAwait(false);
 
         return etag;
     }
