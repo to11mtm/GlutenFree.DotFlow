@@ -111,18 +111,39 @@ public sealed class PostgresExecutionHistoryRepository : IExecutionHistoryReposi
             .Set(e => e.CompletedAt, completedAt)
             .Set(e => e.Error, Text(error))
             .Set(e => e.Outputs, savedOutputs)
-            .UpdateAsync(token: ct)
+            .UpdateWithOutputAsync((_, e) => new
+            {
+                e.WorkflowId,
+                e.WorkflowRevision,
+                e.StartedAt,
+                e.CompletedAt,
+                e.Error,
+                e.CorrelationId,
+                e.CallbackEndpoint,
+            })
+            .ToListAsync(ct)
             .ConfigureAwait(false);
-        if (ended == 1)
+        if (ended.Count == 1)
         {
             // Nothing waits any more. A parked run executes nowhere, so nobody else would remove its ownership row.
             await db.RunWaits.Where(w => w.ExecutionId == id).DeleteAsync(token: ct).ConfigureAwait(false);
             await db.ExecutionOwners.Where(o => o.ExecutionId == id && o.Owner == IRunWaitStore.ParkedOwner).DeleteAsync(token: ct).ConfigureAwait(false);
 
             // Whoever ends a run, and there are several, the notice is there if and only if the end is.
-            if (await db.Executions.FirstOrDefaultAsync(e => e.Id == id && e.CallbackEndpoint != null, token: ct).ConfigureAwait(false) is { } run)
+            var run = ended[0];
+            if (run.CallbackEndpoint is not null)
             {
-                var notice = CompletionNotice.For(MapToRecord(run), run.CallbackEndpoint!);
+                var record = new ExecutionRecord(
+                    executionId,
+                    run.WorkflowId,
+                    state,
+                    run.StartedAt,
+                    run.CompletedAt,
+                    Outputs: outputs,
+                    Error: run.Error,
+                    WorkflowRevision: run.WorkflowRevision,
+                    Request: new RunRequest(run.CorrelationId));
+                var notice = CompletionNotice.For(record, run.CallbackEndpoint);
                 await db.InsertAsync(CompletionNoticeEntity.From(notice), token: ct).ConfigureAwait(false);
             }
 
