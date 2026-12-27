@@ -71,8 +71,10 @@ public interface IPropertyBinder
     /// </para>
     /// <para>
     /// Only properties whose schema sets <see cref="ModulePropertyDefinition.SupportsTemplates"/>
-    /// are resolved; everything else — SQL text, script bodies, connection strings, and any value
-    /// that isn't a string — passes through byte-for-byte. Unlike
+    /// are resolved, and only while its <see cref="ModulePropertyDefinition.TemplatesOffProperty"/> doesn't turn
+    /// that off; everything else — SQL text, script bodies, connection strings — passes through
+    /// byte-for-byte. In a property that isn't declared as text, the texts inside objects and lists are
+    /// resolved too (names aren't). A resolved value is never searched for references again. Unlike
     /// <see cref="BindPropertiesAsync"/>
     /// this deliberately performs **no** type conversion, default application or required-ness
     /// checking: modules parse their own properties, and changing that is a far wider concern.

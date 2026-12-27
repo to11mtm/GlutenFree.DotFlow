@@ -140,6 +140,24 @@ public static class UpstreamReferences
         string value,
         ModuleSchemaDto? setVariableSchema)
     {
+        var (command, name, rewritten) = ViaVariable(doc, node, reference, JsonValues.FromString(value), setVariableSchema);
+        return (command, name, JsonValues.ToText(rewritten));
+    }
+
+    /// <summary>The same for a value that can be an object or list with the token somewhere inside.</summary>
+    /// <param name="doc">The document.</param>
+    /// <param name="node">The referencing node.</param>
+    /// <param name="reference">The reference.</param>
+    /// <param name="value">The property's current value (may hold unapplied edits).</param>
+    /// <param name="setVariableSchema">The SetVariable module schema, when known.</param>
+    /// <returns>The command, the variable name, and the rewritten property value.</returns>
+    public static (IDesignerCommand Command, string VariableName, JsonElement RewrittenValue) ViaVariable(
+        DesignerDocument doc,
+        DesignerNode node,
+        NonUpstreamReference reference,
+        JsonElement value,
+        ModuleSchemaDto? setVariableSchema)
+    {
         ArgumentNullException.ThrowIfNull(doc);
         ArgumentNullException.ThrowIfNull(node);
         ArgumentNullException.ThrowIfNull(reference);
@@ -159,11 +177,11 @@ public static class UpstreamReferences
         };
         setter.Properties["name"] = JsonValues.FromString(variableName);
 
-        var rewritten = Rewrite(value, reference, variableName);
+        var rewritten = JsonValues.MapText(value, text => Rewrite(text, reference, variableName));
         var before = new Dictionary<string, JsonElement>(node.Properties);
         var after = new Dictionary<string, JsonElement>(node.Properties)
         {
-            [reference.PropertyName] = JsonValues.FromString(rewritten),
+            [reference.PropertyName] = rewritten,
         };
 
         var command = new CompositeCommand(

@@ -150,6 +150,42 @@ window.dotflowMonaco = (function () {
             return true;
         },
 
+        // The text and selection of an editor (by id) or of the fallback textarea (the element itself).
+        readSelection: function (target) {
+            if (typeof target !== "string") {
+                return target ? { text: target.value, start: target.selectionStart, end: target.selectionEnd } : null;
+            }
+
+            const ed = editors[target];
+            if (!ed) { return null; }
+            const model = ed.getModel();
+            const sel = ed.getSelection();
+            return {
+                text: ed.getValue(),
+                start: model.getOffsetAt(sel.getStartPosition()),
+                end: model.getOffsetAt(sel.getEndPosition()),
+            };
+        },
+
+        // Replaces a part of the text as if it was typed, so undo and the change events work.
+        replaceRange: function (target, start, end, text) {
+            if (typeof target !== "string") {
+                target.setRangeText(text, start, end, "end");
+                target.dispatchEvent(new Event("input", { bubbles: true }));
+                target.focus();
+                return;
+            }
+
+            const ed = editors[target];
+            if (!ed) { return; }
+            const model = ed.getModel();
+            const range = window.monaco.Range.fromPositions(model.getPositionAt(start), model.getPositionAt(end));
+            ed.pushUndoStop();
+            ed.executeEdits("insert", [{ range: range, text: text, forceMoveMarkers: true }]);
+            ed.pushUndoStop();
+            ed.focus();
+        },
+
         // Registers completion items for a language (Phase 3.4.1). items: [{label, insertText, detail, documentation}].
         registerCompletions: function (language, items) {
             if (!window.monaco) { return; }

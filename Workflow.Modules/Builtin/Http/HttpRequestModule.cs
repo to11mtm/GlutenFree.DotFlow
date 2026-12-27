@@ -45,6 +45,14 @@ using Polly.CircuitBreaker;
 /// </remarks>
 public class HttpRequestModule : IWorkflowModule
 {
+    private const string HeaderRefused = "Can't send header";
+
+    /// <summary>The property that keeps <c>{{…}}</c> in the body as it is.</summary>
+    public const string SendBodyAsWritten = "sendBodyAsWritten";
+
+    /// <summary>The property that keeps <c>{{…}}</c> in the headers as it is.</summary>
+    public const string SendHeadersAsWritten = "sendHeadersAsWritten";
+
     /// <summary>
     /// Known HTTP verbs supported by the v1 schema~ 🏷️.
     /// </summary>
@@ -168,18 +176,36 @@ public class HttpRequestModule : IWorkflowModule
                 Name: "headers",
                 DisplayName: "Headers",
                 DataType: typeof(Dictionary<string, string>),
-                Description: "Optional request headers (key → value)~ 🏷️",
+                Description: "Optional request headers (key → value). Values support {{Variable.Name}} references~ 🏷️",
                 IsRequired: false,
                 DefaultValue: null,
-                EditorType: PropertyEditorType.Json),
+                EditorType: PropertyEditorType.Json,
+                SupportsTemplates: true) { TemplatesOffProperty = SendHeadersAsWritten },
+            new ModulePropertyDefinition(
+                Name: SendHeadersAsWritten,
+                DisplayName: "Send {{…}} in the headers as written",
+                DataType: typeof(bool),
+                Description: "Sends {{…}} in the headers exactly as written instead of filling it in",
+                IsRequired: false,
+                DefaultValue: false,
+                EditorType: PropertyEditorType.Boolean),
             new ModulePropertyDefinition(
                 Name: "body",
                 DisplayName: "Body",
                 DataType: typeof(object),
-                Description: "Optional request body — serialised as JSON by default~ 📦",
+                Description: "Optional request body — serialised as JSON by default. Values support {{Variable.Name}} references, also inside objects and lists~ 📦",
                 IsRequired: false,
                 DefaultValue: null,
-                EditorType: PropertyEditorType.Json),
+                EditorType: PropertyEditorType.Json,
+                SupportsTemplates: true) { TemplatesOffProperty = SendBodyAsWritten },
+            new ModulePropertyDefinition(
+                Name: SendBodyAsWritten,
+                DisplayName: "Send {{…}} in the body as written",
+                DataType: typeof(bool),
+                Description: "Sends {{…}} in the body exactly as written instead of filling it in, for example when the receiver expects a Mustache template",
+                IsRequired: false,
+                DefaultValue: false,
+                EditorType: PropertyEditorType.Boolean),
             new ModulePropertyDefinition(
                 Name: "contentType",
                 DisplayName: "Content-Type",
@@ -661,7 +687,8 @@ public class HttpRequestModule : IWorkflowModule
 
             return ModuleResult.Ok(outputs);
         }
-        catch (InvalidOperationException ioe) when (ioe.Message.StartsWith("Body encode failed:", StringComparison.Ordinal))
+        catch (InvalidOperationException ioe) when (ioe.Message.StartsWith("Body encode failed:", StringComparison.Ordinal)
+            || ioe.Message.StartsWith(HeaderRefused, StringComparison.Ordinal))
         {
             sw.Stop();
             return ModuleResult.Fail(ioe.Message);
@@ -728,6 +755,7 @@ public class HttpRequestModule : IWorkflowModule
                     try
                     {
                         await strategy.ApplyAsync(attemptRequest, moduleCtx, ctx.CancellationToken).ConfigureAwait(false);
+                        RefuseLineBreaks(attemptRequest);
                         LogRedactedHeaders(moduleCtx.Logger, attemptRequest);
                         return await client.SendAsync(attemptRequest, HttpCompletionOption.ResponseHeadersRead, ctx.CancellationToken)
                             .ConfigureAwait(false);
@@ -743,6 +771,27 @@ public class HttpRequestModule : IWorkflowModule
         finally
         {
             ResilienceContextPool.Shared.Return(pollyContext);
+        }
+    }
+
+    /// <summary>
+    /// Refuses a request with a line break in a header value. Values can come from data, and a line break would
+    /// let that data add headers of its own; .NET doesn't check values that are added without validation.
+    /// </summary>
+    private static void RefuseLineBreaks(HttpRequestMessage request)
+    {
+        var headers = request.Headers.NonValidated.AsEnumerable();
+        if (request.Content is { } content)
+        {
+            headers = headers.Concat(content.Headers.NonValidated);
+        }
+
+        foreach (var (name, values) in headers)
+        {
+            if (values.Any(v => v.AsSpan().ContainsAny('\r', '\n', '\0')))
+            {
+                throw new InvalidOperationException($"{HeaderRefused} '{name}': its value has a line break or a NUL character.");
+            }
         }
     }
 

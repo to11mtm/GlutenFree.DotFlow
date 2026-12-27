@@ -1,4 +1,5 @@
 @namespace Workflow.UI.Client.Designer.Components
+@using Workflow.UI.Client.Designer.State
 @implements IAsyncDisposable
 @inject IJSRuntime JS
 
@@ -9,12 +10,13 @@
     @if (!useMonaco)
     {
         <textarea class="df-textarea df-code-editor__textarea" data-testid="code-textarea"
-                  spellcheck="false" value="@Value" @oninput="OnTextareaInput"></textarea>
+                  spellcheck="false" @ref="textareaEl" value="@Value" @oninput="OnTextareaInput"></textarea>
     }
 </div>
 
 @code {
     private ElementReference hostEl;
+    private ElementReference textareaEl;
     private DotNetObjectReference<CodeEditor>? selfRef;
     private bool useMonaco;
     private readonly string editorId = "mon-" + System.Guid.NewGuid().ToString("N");
@@ -77,6 +79,28 @@
         this.Value = string.IsNullOrEmpty(this.Value) ? text : this.Value + text;
         await this.ValueChanged.InvokeAsync(this.Value);
     }
+
+    /// <summary>Puts a <c>{{…}}</c> at the cursor so that the JSON stays JSON. The change arrives like typing.</summary>
+    /// <param name="token">The token.</param>
+    /// <returns>False when no value can stand at the cursor; then nothing changed.</returns>
+    public async Task<bool> InsertJsonTokenAsync(string token)
+    {
+        object editor = this.useMonaco ? this.editorId : this.textareaEl;
+        var state = await JS.InvokeAsync<EditorState?>("dotflowMonaco.readSelection", editor);
+        if (state is null || JsonTokenInsertion.At(state.Text, state.Start, state.End, token) is not { } edit)
+        {
+            return false;
+        }
+
+        await JS.InvokeVoidAsync("dotflowMonaco.replaceRange", editor, edit.Start, edit.End, edit.Text);
+        return true;
+    }
+
+    /// <summary>What an editor holds right now, which can be unfinished JSON.</summary>
+    /// <param name="Text">The text.</param>
+    /// <param name="Start">The start of the selection.</param>
+    /// <param name="End">The end of the selection.</param>
+    public sealed record EditorState(string Text, int Start, int End);
 
     /// <summary>Invoked by the Monaco JS wrapper on content change~ 📜.</summary>
     /// <param name="value">The new value.</param>

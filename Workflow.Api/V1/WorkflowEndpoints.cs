@@ -5,13 +5,16 @@
 namespace Workflow.Api.V1;
 
 using System;
+using System.Collections.Generic;
 using System.Linq;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using Workflow.Api.Auth;
 using Workflow.Api.Contracts;
 using Workflow.Core.Models;
@@ -140,12 +143,28 @@ public static class WorkflowEndpoints
             issues.Add(new WorkflowValidationIssueDto("error", e.Message, e.NodeId));
         }
 
-        foreach (var w in result.Warnings)
+        issues.AddRange(WarningsOf(result));
+        return Results.Ok(new WorkflowValidationResultDto(result.IsValid, issues));
+    }
+
+    private static IEnumerable<WorkflowValidationIssueDto> WarningsOf(ValidationResult result)
+        => result.Warnings.Select(w => new WorkflowValidationIssueDto("warning", w.Message, w.NodeId));
+
+    /// <summary>
+    /// The saved workflow, with a field <c>warnings</c> if there are any. Sending it back with the workflow does no
+    /// harm: the field is ignored.
+    /// </summary>
+    private static object? WithWarnings(HttpContext http, WorkflowDefinition? saved, ValidationResult validation)
+    {
+        if (saved is null || validation.Warnings.Count == 0)
         {
-            issues.Add(new WorkflowValidationIssueDto("warning", w.Message, w.NodeId));
+            return saved;
         }
 
-        return Results.Ok(new WorkflowValidationResultDto(result.IsValid, issues));
+        var options = http.RequestServices.GetRequiredService<IOptions<Microsoft.AspNetCore.Http.Json.JsonOptions>>().Value.SerializerOptions;
+        var json = JsonSerializer.SerializeToNode(saved, options)!.AsObject();
+        json["warnings"] = JsonSerializer.SerializeToNode(WarningsOf(validation).ToList(), options);
+        return json;
     }
 
     private static async Task<IResult> CreateHandler(
@@ -172,7 +191,7 @@ public static class WorkflowEndpoints
         var id = await repo.CreateAsync(toCreate, http.ResolveChange(), ct).ConfigureAwait(false);
         var stored = await repo.GetByIdAsync(id, ct).ConfigureAwait(false);
         await SecretVariablesAfterSaveAsync(http, stored, ct).ConfigureAwait(false);
-        return Results.Created($"/api/v1/workflows/{id}", stored);
+        return Results.Created($"/api/v1/workflows/{id}", WithWarnings(http, stored, validation));
     }
 
     private static async Task<IResult> UpdateHandler(
@@ -234,7 +253,7 @@ public static class WorkflowEndpoints
         }
 
         await SecretVariablesAfterSaveAsync(http, updated, ct).ConfigureAwait(false);
-        return Results.Ok(updated);
+        return Results.Ok(WithWarnings(http, updated, validation));
     }
 
     private static async Task<IResult> DeleteHandler(HttpContext http, Guid id, bool? purge, CancellationToken ct)

@@ -6,6 +6,7 @@
 namespace Workflow.Modules.Binding;
 
 using System;
+using System.Collections;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Globalization;
@@ -81,12 +82,23 @@ public class PropertyBinder : IPropertyBinder
     /// <summary>The label used in error messages for node properties (vs. "Input" for ports).</summary>
     private const string PropertyKind = "Property";
 
+    /// <summary>What a property's error says about braces that were never meant as a reference.</summary>
+    private const string LiteralHint = @" If the braces are meant literally, write \{\{.";
+
+    /// <summary>The same inside a JSON object or list, where the backslash itself is escaped.</summary>
+    private const string NestedLiteralHint = @" If the braces are meant literally, write \\{\\{ in the JSON.";
+
     /// <summary>
     /// 🧮 Phase 3.1.7 — Matches a *pure* reference (dotted identifier path, no operators/literals),
     /// distinguishing <c>{{Variable.Count}}</c> from an expression like <c>{{Variable.Count &gt; 5}}</c>.
     /// </summary>
     private static readonly Regex PureReferencePattern = new(
         @"^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+$",
+        RegexOptions.Compiled);
+
+    /// <summary>A pure reference whose node id has a hyphen in it.</summary>
+    private static readonly Regex HyphenatedReferencePattern = new(
+        @"^[A-Za-z_][A-Za-z0-9_]*(-[A-Za-z0-9_]+)+(\.[A-Za-z0-9_]+)+$",
         RegexOptions.Compiled);
 
     private static readonly Regex ReferenceTokenPattern = new(
@@ -179,8 +191,10 @@ public class PropertyBinder : IPropertyBinder
 
                     resolvedValue = resolution.ResolvedValue;
                 }
-
-                resolvedValue = UnescapeBraces(resolvedValue);
+                else
+                {
+                    resolvedValue = UnescapeBraces(stringValue);
+                }
             }
 
             // Step 4: Convert to expected data type. 🔄
@@ -231,34 +245,28 @@ public class PropertyBinder : IPropertyBinder
         var bound = new Dictionary<string, object?>(rawValues.Count);
         var errors = new List<string>();
 
-        var templated = new System.Collections.Generic.HashSet<string>(
-            schema.Where(p => p.SupportsTemplates).Select(p => p.Name),
-            StringComparer.OrdinalIgnoreCase);
+        var templated = schema
+            .Where(p => TemplateText.IsExpanded(p, name => TryGetRawValue(rawValues, name, out var value) ? value : null))
+            .GroupBy(p => p.Name, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => TemplateText.ExpandsInside(g.First()), StringComparer.OrdinalIgnoreCase);
 
         foreach (var (name, rawValue) in rawValues)
         {
             // Anything the schema doesn't mark as template-enabled passes through verbatim —
             // SQL text, script bodies and connection strings must stay exactly as authored.
-            if (rawValue is not string stringValue || !templated.Contains(name))
+            if (!templated.TryGetValue(name, out var expandsInside)
+                || (rawValue is not string && !expandsInside))
             {
                 bound[name] = rawValue;
                 continue;
             }
 
-            object? resolvedValue = stringValue;
-            if (ReferencePattern.IsMatch(stringValue))
+            var errorsBefore = errors.Count;
+            var value = await ExpandAuthoredAsync(rawValue, name, isNested: false, context, errors, cancellationToken).ConfigureAwait(false);
+            if (errors.Count == errorsBefore)
             {
-                var resolution = await ResolveReferencesAsync(stringValue, context, name, PropertyKind, cancellationToken).ConfigureAwait(false);
-                if (resolution.HasErrors)
-                {
-                    errors.AddRange(resolution.Errors);
-                    continue;
-                }
-
-                resolvedValue = resolution.ResolvedValue;
+                bound[name] = value;
             }
-
-            bound[name] = UnescapeBraces(resolvedValue);
         }
 
         return errors.Count > 0
@@ -267,12 +275,81 @@ public class PropertyBinder : IPropertyBinder
     }
 
     /// <summary>
-    /// Turns the <c>\{\{</c> escape back into a literal <c>{{</c>, once resolution is done~ 🚪.
+    /// Fills in the references in a value that the author wrote, also inside objects and lists.
     /// </summary>
-    private static object? UnescapeBraces(object? value)
-        => value is string text && text.Contains(EscapedOpenBrace, StringComparison.Ordinal)
-            ? text.Replace(EscapedOpenBrace, "{{", StringComparison.Ordinal)
-            : value;
+    /// <remarks>
+    /// It walks only the authored value. What a reference resolves to is put in as it is and never looked at
+    /// again, so a <c>{{Variable.apiKey}}</c> inside upstream data stays text. Names in an object aren't filled in.
+    /// </remarks>
+    private async ValueTask<object?> ExpandAuthoredAsync(
+        object? value,
+        string path,
+        bool isNested,
+        PropertyBindingContext context,
+        List<string> errors,
+        CancellationToken cancellationToken)
+    {
+        // Whatever has nothing to fill in stays the same object, with its type.
+        if (!HasBraces(value))
+        {
+            return value;
+        }
+
+        switch (value)
+        {
+            case string text when ReferencePattern.IsMatch(text):
+                var resolution = await ResolveReferencesAsync(text, context, path, PropertyKind, cancellationToken).ConfigureAwait(false);
+                var hint = isNested ? NestedLiteralHint : LiteralHint;
+                errors.AddRange(resolution.Errors.Select(e => e + hint));
+                return resolution.ResolvedValue;
+
+            case string text:
+                return UnescapeBraces(text);
+
+            case JsonElement json:
+                return await ExpandAuthoredAsync(FromJson(json), path, isNested, context, errors, cancellationToken).ConfigureAwait(false);
+
+            case IDictionary map:
+                var filledMap = new Dictionary<string, object?>(map.Count);
+                foreach (DictionaryEntry entry in map)
+                {
+                    var key = entry.Key.ToString() ?? string.Empty;
+                    filledMap[key] = await ExpandAuthoredAsync(entry.Value, $"{path}.{key}", true, context, errors, cancellationToken).ConfigureAwait(false);
+                }
+
+                return filledMap;
+
+            case IList list:
+                var filledList = new List<object?>(list.Count);
+                for (var i = 0; i < list.Count; i++)
+                {
+                    filledList.Add(await ExpandAuthoredAsync(list[i], $"{path}[{i}]", true, context, errors, cancellationToken).ConfigureAwait(false));
+                }
+
+                return filledList;
+
+            default:
+                return value;
+        }
+    }
+
+    /// <summary>Whether an authored value has a reference or an escaped <c>{{</c> anywhere in its texts.</summary>
+    private static bool HasBraces(object? value) => value switch
+    {
+        string text => text.Contains("{{", StringComparison.Ordinal) || text.Contains(EscapedOpenBrace, StringComparison.Ordinal),
+        JsonElement { ValueKind: JsonValueKind.String or JsonValueKind.Object or JsonValueKind.Array } json => HasBraces(FromJson(json)),
+        byte[] => false,
+        IDictionary map => map.Values.Cast<object?>().Any(HasBraces),
+        IList list => list.Cast<object?>().Any(HasBraces),
+        _ => false,
+    };
+
+    /// <summary>
+    /// Turns the <c>\{\{</c> escape back into a literal <c>{{</c>. Only for authored text: a resolved
+    /// value that happens to contain the escape stays as it is~ 🚪.
+    /// </summary>
+    private static string UnescapeBraces(string text)
+        => text.Replace(EscapedOpenBrace, "{{", StringComparison.Ordinal);
 
     /// <summary>
     /// Attempts to find a raw value by port name (exact match, then case-insensitive fallback).
@@ -339,7 +416,7 @@ public class PropertyBinder : IPropertyBinder
         var cursor = 0;
         foreach (Match match in matches)
         {
-            result.Append(stringValue, cursor, match.Index - cursor);
+            result.Append(UnescapeBraces(stringValue[cursor..match.Index]));
             var innerExpr = match.Groups[1].Value.Trim();
             var resolution = await ResolveSingleReferenceAsync(innerExpr, context, portName, cancellationToken).ConfigureAwait(false);
             if (resolution.HasErrors)
@@ -355,7 +432,7 @@ public class PropertyBinder : IPropertyBinder
             cursor = match.Index + match.Length;
         }
 
-        result.Append(stringValue, cursor, stringValue.Length - cursor);
+        result.Append(UnescapeBraces(stringValue[cursor..]));
 
         return errors.Count > 0
             ? Relabel(ReferenceResolution.Failed(errors), kind)
@@ -397,12 +474,29 @@ public class PropertyBinder : IPropertyBinder
         if (_enableExpressions
             && _evaluator is not null
             && !PureReferencePattern.IsMatch(expression)
+            && !IsHyphenatedNodeReference(expression, context)
             && !IsBareSelfInput(expression, context))
         {
             return EvaluateExpressionAsync(expression, context, portName, cancellationToken);
         }
 
         return new ValueTask<ReferenceResolution>(ResolveReference(expression, context, portName));
+    }
+
+    /// <summary>
+    /// Whether this is <c>request-1.body</c>, a node with a name like the designer gives. As an expression it would be
+    /// a subtraction from a bare name, which never resolves, so the engine's explanation is the better error.
+    /// </summary>
+    private static bool IsHyphenatedNodeReference(string expression, PropertyBindingContext context)
+    {
+        if (!HyphenatedReferencePattern.IsMatch(expression))
+        {
+            return false;
+        }
+
+        var nodeId = expression[..expression.IndexOf('.', StringComparison.Ordinal)];
+        return context.NodeOutputs.Keys.Any(k => k.Equals(nodeId, StringComparison.OrdinalIgnoreCase))
+               || context.ExplainMissingNode?.Invoke(nodeId) is not null;
     }
 
     /// <summary>Whether the expression is the bare <c>{{input}}</c> root (resolved, never evaluated)~ 🔌.</summary>
