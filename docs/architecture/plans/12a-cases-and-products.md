@@ -160,7 +160,7 @@ developers with an inbox as a side entrance.
 2. **Milestone 3 or later:** task lists that depend on data, deadlines counted back from a date, and guests for one step.
 3. **Easy to try:** one command starts everything (a compose file with Postgres, DotFlow and the solution) with the import case as example.
 4. **Sign-in for open source:** any OpenID Connect provider, **and** built-in accounts for small installations. Plan 12 had only the first,
-   which makes trying it out hard. Still no anonymous mode.
+   which makes trying it out hard. *(Later extended: [12c](12c-task-service.md#sign-in).)*
 5. **Audit as an option:**
 
 | Always | Strict mode, per installation |
@@ -190,8 +190,8 @@ developers with an inbox as a side entrance.
 | # | Question | Suggested answer |
 | --- | --- | --- |
 | O1 | Same repository or a new one? | **Decided 2026-12-27: this one,** in its own folder [process](../../../process/README.md). A test keeps the two apart |
-| O2 | Built-in accounts besides OpenID Connect? | Yes, for small installations |
-| O3 | Postgres only? | Yes, with a compose file. SQLite would mean building and testing everything twice |
+| O2 | Built-in accounts besides OpenID Connect? | **Decided: all kinds,** also Active Directory and none ([12c](12c-task-service.md#sign-in)) |
+| O3 | Postgres only? | **Decided: SQLite too,** for tests and demos ([12c](12c-task-service.md#sqlite)) |
 | O4 | Which licence? This repository has none yet, and without one others have no right to use or change it | MIT or Apache 2.0. Apache adds a patent clause; Elsa uses MIT, and so does the header text in `stylecop.json` |
 
 ## Sources

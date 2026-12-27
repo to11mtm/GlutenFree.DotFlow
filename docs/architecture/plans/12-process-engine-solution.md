@@ -58,7 +58,7 @@ flowchart LR
 | D5 Side effects | Written to an outbox in the same transaction as the events, delivered afterwards with retries | Nothing is lost or sent for a decision that wasn't saved. Delivery can repeat, so receivers need the key |
 | D6 Timers | A table that workers poll and lock by row | Survives restarts, works with several workers |
 | D7 Versions | Published versions never change; a request stays on its version | Old requests stay explainable |
-| D8 Store | Postgres only | One transaction covers events, outbox and timers. DotFlow's many providers cost a lot of work |
+| D8 Store | Postgres; SQLite for tests, demos and one small server ([decided later](12c-task-service.md#sqlite)) | One transaction covers events, outbox and timers. DotFlow's many providers cost a lot of work |
 | D9 Link to DotFlow | HTTP API only, no shared assemblies or tables | Each can be released and replaced separately |
 | D10 Akka.NET | Not used at first | With D3 there is no live state for an actor to hold |
 
@@ -106,8 +106,8 @@ the rule row that matched.
 - **Personal data** is kept apart from the events and referenced by them, so it can be erased without breaking the trail.
 - **Export** of one request: timeline, forms, decisions and the process version, readable without the system.
 
-Sign-in is always required, through OpenID Connect with groups from the company directory. No anonymous mode, not even for
-development: use test users.
+Sign-in is always required, through OpenID Connect with groups from the company directory. *Changed 2026-12-27:* an installation can
+also run without sign-in, for trying it out; its answers are stored as not verified ([12c](12c-task-service.md#sign-in)).
 
 ## Usable without code
 
@@ -145,7 +145,7 @@ after two days.
 | 2 | Process core and API; process defined in a file | The purchase request runs through every path, with a simulated automation; killing the process at any point loses and repeats nothing in the core |
 | 3 | Full forms, request history, parallel approvals in the inbox | Real people complete a request without help |
 | 4 | DotFlow link for automation steps (needs P1 to P5) | Restarting either system during an automation gives exactly one run and one result |
-| 5 | Designer, rules, versions, publish approval | A BA changes the approval limit and publishes it without a developer |
+| 5 | Designer ([requirements](12d-designer-requirements.md)), rules, versions, publish approval | A BA changes the approval limit and publishes it without a developer |
 | 6 | Test scenarios and simulation | A QA finds a deliberately planted mistake before publishing |
 | 7 | Audit export, dashboards, retention, separation of duties | An auditor can explain a finished request from the export alone |
 
