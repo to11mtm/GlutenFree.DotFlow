@@ -55,14 +55,14 @@
     <PackageVersion Include="linq2db.PostgreSQL" Version="6.3.0" />
     <!-- 🅾️ Oracle — database MODULES only (Workflow.Persistence deliberately has no Oracle provider)~ -->
     <PackageVersion Include="linq2db.Oracle" Version="6.3.0" />
-    <PackageVersion Include="Microsoft.Data.Sqlite" Version="8.0.11" />
+    <PackageVersion Include="Microsoft.Data.Sqlite" Version="10.0.16" />
     <PackageVersion Include="Npgsql" Version="8.0.5" />
     <PackageVersion Include="FluentMigrator" Version="8.0.1" />
     <PackageVersion Include="FluentMigrator.Runner" Version="8.0.1" />
     <PackageVersion Include="FluentMigrator.Runner.SQLite" Version="8.0.1" />
     <PackageVersion Include="FluentMigrator.Runner.Postgres" Version="8.0.1" />
     <!--  Testing Packages -->
-    <PackageVersion Include="Testcontainers.Nats" Version="4.11.0" />
+    <PackageVersion Include="Testcontainers.Nats" Version="4.15.0" />
     <PackageVersion Include="xunit" Version="2.9.2" />
     <PackageVersion Include="xunit.runner.visualstudio" Version="2.8.2" />
     <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="17.11.1" />
@@ -70,7 +70,7 @@
     <PackageVersion Include="FluentAssertions" Version="6.12.2" />
     <PackageVersion Include="Moq" Version="4.20.72" />
     <PackageVersion Include="Akka.TestKit.Xunit2" Version="1.6.0-beta10" />
-    <PackageVersion Include="Testcontainers.PostgreSql" Version="4.11.0" />
+    <PackageVersion Include="Testcontainers.PostgreSql" Version="4.15.0" />
     <!-- 🌐 HTTP test infrastructure (Phase 2.3) — in-process mock HTTP server, Docker-free~ -->
     <PackageVersion Include="WireMock.Net" Version="2.6.0" />
     <!-- 🪝 API integration test infrastructure (Phase 2.3.6) — WebApplicationFactory for webhook tests~ -->
@@ -85,9 +85,9 @@
     <PackageVersion Include="JsonSchema.Net" Version="7.3.4" />
     <!-- 📊 CSV parsing/generation (Phase 2.5.a.2) — CsvHelper, MS-PL/Apache-2.0~ -->
     <PackageVersion Include="CsvHelper" Version="33.0.1" />
-    <PackageVersion Include="Testcontainers.Minio" Version="4.11.0" />
+    <PackageVersion Include="Testcontainers.Minio" Version="4.15.0" />
     <!-- ☁️ Phase 2.5.b — Azurite (Azure Storage emulator) for blob module E2E~ -->
-    <PackageVersion Include="Testcontainers.Azurite" Version="4.11.0" />
+    <PackageVersion Include="Testcontainers.Azurite" Version="4.15.0" />
     <!-- 🧮 Expression Evaluators (Phase 2.2.5) -->
     <PackageVersion Include="Jint" Version="4.9.2" />
     <PackageVersion Include="DynamicExpresso.Core" Version="2.19.3" />
