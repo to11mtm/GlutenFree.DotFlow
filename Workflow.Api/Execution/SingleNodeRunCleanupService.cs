@@ -20,7 +20,8 @@ using Workflow.Persistence.Models;
 
 /// <summary>
 /// Without clustering, runs die with their process. This ends the records they leave behind: runs that an earlier
-/// process was running, and runs that were accepted but never started. In a cluster, recovery does both.
+/// process was running, and runs that were accepted but never started. In a cluster, recovery does both. Runs that wait
+/// (<see cref="ExecutionState.Waiting"/>) are left alone: they belong to no process, and the supervisor continues them.
 /// </summary>
 /// <remarks>
 /// It acts only while it holds the lock <see cref="LockName"/>, so that a second process on the same database (not
@@ -38,6 +39,7 @@ public sealed class SingleNodeRunCleanupService : BackgroundService
     private readonly IDistributedLock locks;
     private readonly WorkflowSupervisorActorRef supervisor;
     private readonly ILogger<SingleNodeRunCleanupService> logger;
+    private readonly LocalWaitServices? waits;
     private readonly TimeSpan pendingLimit;
     private readonly TimeSpan lease;
     private readonly TimeSpan pause;
@@ -48,18 +50,21 @@ public sealed class SingleNodeRunCleanupService : BackgroundService
     /// <param name="supervisor">The supervisor, which knows the runs of this process.</param>
     /// <param name="options">The settings.</param>
     /// <param name="logger">The logger.</param>
+    /// <param name="waits">Where runs with a wait have their ownership rows, if this server keeps waits.</param>
     public SingleNodeRunCleanupService(
         Func<IExecutionHistoryRepository> history,
         IDistributedLock locks,
         WorkflowSupervisorActorRef supervisor,
         RunCleanupOptions options,
-        ILogger<SingleNodeRunCleanupService> logger)
+        ILogger<SingleNodeRunCleanupService> logger,
+        LocalWaitServices? waits = null)
     {
         options.ThrowIfInvalid();
         this.history = history;
         this.locks = locks;
         this.supervisor = supervisor;
         this.logger = logger;
+        this.waits = waits;
         this.pendingLimit = TimeSpan.FromSeconds(options.PendingLimitSeconds);
         this.lease = TimeSpan.FromSeconds(options.HostLeaseSeconds);
         this.pause = this.lease / 3;
@@ -129,7 +134,8 @@ public sealed class SingleNodeRunCleanupService : BackgroundService
         {
             try
             {
-                leftBehindDone = leftBehindDone || await this.FailLeftBehindAsync(held, heldSince, ct).ConfigureAwait(false);
+                leftBehindDone = leftBehindDone
+                    || (await this.FailLeftBehindAsync(held, heldSince, ct).ConfigureAwait(false) && await this.RemoveLeftRowsAsync(ct).ConfigureAwait(false));
                 foreach (var id in await LeftBehindRuns.FailNeverStartedAsync(this.history(), this.pendingLimit, ct).ConfigureAwait(false))
                 {
                     this.logger.LogWarning("Run {ExecutionId} was accepted but never started; failed it", id);
@@ -189,6 +195,26 @@ public sealed class SingleNodeRunCleanupService : BackgroundService
                 return false;
             }
         }
+    }
+
+    // After the runs themselves: a row of another owner whose run has an end, or none in history, is of no use.
+    private async Task<bool> RemoveLeftRowsAsync(CancellationToken ct)
+    {
+        if (this.waits is not { } local)
+        {
+            return true;
+        }
+
+        foreach (var row in await local.Ownership.ListAsync(ct).ConfigureAwait(false))
+        {
+            if (row.Owner != local.Owner
+                && await this.history().GetExecutionAsync(row.ExecutionId, ct).ConfigureAwait(false) is null or { State: ExecutionState.Completed or ExecutionState.Failed or ExecutionState.Cancelled })
+            {
+                await local.Ownership.TryRemoveAsync(row.ExecutionId, row.Owner, ct).ConfigureAwait(false);
+            }
+        }
+
+        return true;
     }
 
     private async Task ReleaseAsync(ILockLease held)

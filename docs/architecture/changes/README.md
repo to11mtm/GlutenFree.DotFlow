@@ -13,4 +13,5 @@ when things fail.
 | W2 | The store for waiting runs: park, answer, wake | [w2-wait-store.md](w2-wait-store.md) |
 | W3 | A node that waits for an answer or a deadline | [w3-wait-node.md](w3-wait-node.md) |
 | W4 | Waiting runs leave memory and are continued by one server (cluster) | [w4-park-and-wake.md](w4-park-and-wake.md) |
+| W5 | Waiting runs on a single server | [w5-single-server.md](w5-single-server.md) |
 | Stores | The SQL stores use linq2db like their neighbours; what stayed SQL, and why | [linq2db-stores.md](linq2db-stores.md) |

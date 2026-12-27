@@ -48,8 +48,8 @@ public sealed class ExecutionEntity : ReceiveActor, IWithUnboundedStash
     private EndState endState;
     private bool counted;
 
-    // A create or claim is in flight: the row may already name this node although ownsRow is still false.
-    private bool acquiring;
+    // A create, claim or wake is in flight: the row may already name this node although ownsRow is still false.
+    private PendingTake? taking;
 
     // That claim takes a parked run. It goes back to being parked if it can't be started here, and isn't released.
     private bool waking;
@@ -100,11 +100,10 @@ public sealed class ExecutionEntity : ReceiveActor, IWithUnboundedStash
                 this.PublishLeft();
             }
         }
-        else if (this.acquiring)
+        else if (this.taking is { } take && take.Abandon())
         {
-            // The reply of the create or claim will find nobody. If it went through, the row would name a live node
-            // that does not run it, and nobody would recover it.
-            _ = this.waking ? ReturnAsync(this.services, this.executionId, this.owner) : ReleaseAsync(this.services, this.executionId, this.owner);
+            // Taken, and the reply finds nobody: the row would name a live node that does not run it.
+            _ = this.waking ? ParkedRuns.PutBackAsync(this.services.RunWaits!, this.executionId, this.owner) : ReleaseAsync(this.services, this.executionId, this.owner);
         }
 
         base.PostStop();
@@ -166,20 +165,6 @@ public sealed class ExecutionEntity : ReceiveActor, IWithUnboundedStash
         }
     }
 
-    // Parked again, as if it had never been taken. False when the store is down.
-    private static async Task<bool> ReturnAsync(ExecutionPlacementServices services, Guid id, string owner)
-    {
-        try
-        {
-            await services.RunWaits!.TryReturnAsync(id, owner).ConfigureAwait(false);
-            return true;
-        }
-        catch (Exception)
-        {
-            return false;
-        }
-    }
-
     // ── Idle: no run yet ─────────────────────────────────────────────────────────────────────
 
     private void Idle()
@@ -234,7 +219,7 @@ public sealed class ExecutionEntity : ReceiveActor, IWithUnboundedStash
         var ownerString = this.owner;
         var definition = place.Create.Definition;
 
-        this.acquiring = true;
+        var take = this.taking = new PendingTake();
         this.Become(this.Creating);
 
         Task.Run(async () =>
@@ -249,7 +234,7 @@ public sealed class ExecutionEntity : ReceiveActor, IWithUnboundedStash
                     return new CreateResult(place, requester, CreateOutcome.Duplicate, null);
                 }
 
-                if (token.IsCancellationRequested)
+                if (!take.Finish(owned: true))
                 {
                     // Stopped while creating: the row is ours and there is no run. Take it back.
                     await svc.Ownership.TryRemoveAsync(place.ExecutionId, ownerString).ConfigureAwait(false);
@@ -296,7 +281,7 @@ public sealed class ExecutionEntity : ReceiveActor, IWithUnboundedStash
 
     private void OnCreated(CreateResult result)
     {
-        this.acquiring = false;
+        this.taking = null;
         switch (result.Outcome)
         {
             case CreateOutcome.Duplicate:
@@ -682,38 +667,18 @@ public sealed class ExecutionEntity : ReceiveActor, IWithUnboundedStash
             this.Receive<ParkedCancelTried>(this.OnCancelParkedTried);
             this.ReceiveAny(_ => this.Stash.Stash());
         });
-        Task.Run(async () =>
-        {
-            for (var attempt = 0; ; attempt++)
-            {
-                var now = DateTimeOffset.UtcNow;
-                try
-                {
-                    var result = await svc.History.EndExecutionAsync(
-                        cancel.ExecutionId, ExecutionState.Cancelled, now, cancel.Description, onlyFrom: ExecutionState.Waiting, ct: token).ConfigureAwait(false);
-                    return new ParkedCancelTried(result == EndExecutionResult.Ended, now, cancel, requester);
-                }
-                catch (Exception)
-                {
-                    try
-                    {
-                        await Task.Delay(svc.Options.Backoff(attempt), token).ConfigureAwait(false);
-                    }
-                    catch (OperationCanceledException)
-                    {
-                        return new ParkedCancelTried(false, now, cancel, requester);
-                    }
-                }
-            }
-        }).PipeTo(this.Self);
+        Task.Run(async () => new ParkedCancelTried(
+            await ParkedRuns.CancelAsync(svc.History, cancel.ExecutionId, cancel.Description, svc.Options, token).ConfigureAwait(false),
+            cancel,
+            requester)).PipeTo(this.Self);
     }
 
     private void OnCancelParkedTried(ParkedCancelTried tried)
     {
-        if (tried.Ended)
+        if (tried.Cancelled is { } cancelled)
         {
-            this.log.Info("Execution {0} was cancelled while it waited", tried.Cancel.ExecutionId);
-            new ParkedRunCancelled(tried.Cancel.ExecutionId, tried.Cancel.Description, tried.At).Publish(Context.System.EventStream);
+            this.log.Info("Execution {0} was cancelled while it waited", cancelled.ExecutionId);
+            cancelled.Publish(Context.System.EventStream);
         }
         else
         {
@@ -739,42 +704,19 @@ public sealed class ExecutionEntity : ReceiveActor, IWithUnboundedStash
         var svc = this.services;
         var ownerString = this.owner;
         var token = this.stopping.Token;
-        this.acquiring = true;
+        var take = this.taking = new PendingTake();
         this.waking = true;
         this.Become(this.Recovering);
 
         Task.Run(async () =>
         {
-            try
+            var taken = await ParkedRuns.TakeAsync(waits, svc.Ownership, svc.History, id, ownerString, svc.Options, token).ConfigureAwait(false);
+            if (!take.Finish(taken.Ok) && taken.Ok)
             {
-                if (!await waits.TryWakeAsync(id, ownerString).ConfigureAwait(false))
-                {
-                    return new Claimed(false, null, null, null);
-                }
-
-                token.ThrowIfCancellationRequested();
-                var row = await svc.Ownership.GetAsync(id).ConfigureAwait(false);
-                var history = await svc.History.GetExecutionAsync(id).ConfigureAwait(false);
-                return new Claimed(true, row, history, null);
+                await ParkedRuns.PutBackAsync(waits, id, ownerString).ConfigureAwait(false);
             }
-            catch (Exception ex)
-            {
-                // It may be ours by now without anybody running it. Nobody looks after a run of a live node, so keep
-                // trying to put it back; when this entity stops, PostStop tries once more.
-                for (var attempt = 0; !await ReturnAsync(svc, id, ownerString).ConfigureAwait(false); attempt++)
-                {
-                    try
-                    {
-                        await Task.Delay(svc.Options.Backoff(attempt), token).ConfigureAwait(false);
-                    }
-                    catch (OperationCanceledException)
-                    {
-                        break;
-                    }
-                }
 
-                return new Claimed(false, null, null, ex);
-            }
+            return new Claimed(taken.Ok, taken.Row, taken.History, taken.Error);
         }).PipeTo(this.Self);
     }
 
@@ -795,7 +737,7 @@ public sealed class ExecutionEntity : ReceiveActor, IWithUnboundedStash
         var svc = this.services;
         var ownerString = this.owner;
         var token = this.stopping.Token;
-        this.acquiring = true;
+        var take = this.taking = new PendingTake();
         this.Become(this.Recovering);
 
         Task.Run(async () =>
@@ -812,10 +754,13 @@ public sealed class ExecutionEntity : ReceiveActor, IWithUnboundedStash
                 // From here this node owns the row. Anything that goes wrong must hand it back.
                 try
                 {
-                    // The entity may have stopped while the claim was under way; its own release came too early then.
-                    token.ThrowIfCancellationRequested();
                     var row = await svc.Ownership.GetAsync(recover.ExecutionId).ConfigureAwait(false);
                     var history = await svc.History.GetExecutionAsync(recover.ExecutionId).ConfigureAwait(false);
+                    if (!take.Finish(owned: true))
+                    {
+                        await ReleaseAsync(svc, recover.ExecutionId, ownerString).ConfigureAwait(false);
+                    }
+
                     return new Claimed(true, row, history, null);
                 }
                 catch (Exception)
@@ -845,7 +790,7 @@ public sealed class ExecutionEntity : ReceiveActor, IWithUnboundedStash
 
     private void OnClaimed(Claimed claimed)
     {
-        this.acquiring = false;
+        this.taking = null;
         if (!claimed.Ok)
         {
             if (claimed.Error is not null)
@@ -999,7 +944,7 @@ public sealed class ExecutionEntity : ReceiveActor, IWithUnboundedStash
 
     private sealed record FailureWritten(bool Ok, DateTimeOffset Now, DateTimeOffset? StartedAt, Guid WorkflowId, string Reason, Exception? Error);
 
-    private sealed record ParkedCancelTried(bool Ended, DateTimeOffset At, CancelExecution Cancel, IActorRef Requester);
+    private sealed record ParkedCancelTried(ParkedRunCancelled? Cancelled, CancelExecution Cancel, IActorRef Requester);
 
     private sealed record RowSettled(Exception? Error);
 

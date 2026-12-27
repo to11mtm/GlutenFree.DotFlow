@@ -1,6 +1,6 @@
 ﻿# Plan 14: a run that waits
 
-**Status:** accepted 2026-12-26. W1 to W4 are built; W5 and W6 are not. This is step 2 of [plan 11](11-business-process-options.md#order). It builds on
+**Status:** accepted 2026-12-26. W1 to W5 are built; W6 is not. This is step 2 of [plan 11](11-business-process-options.md#order). It builds on
 [plan 10](10-clustering.md) (checkpoints, ownership) and [plan 13](13-run-groundwork.md) (run record). Code facts are from
 `feature/g6-completion-notices` @ `d42e0c5`, by reading the code.
 
@@ -91,8 +91,8 @@ A workflow without "resume on failover" saves one checkpoint, when it parks. One
 
 ### Without a cluster
 
-The supervisor does what the cluster entity does: it creates the row, parks, claims and removes. Only workflows with a wait get
-a row, so nothing changes for the others. The owner is an id that is new for every process. Needs SQLite or Postgres; with NATS a
+The supervisor does what the cluster entity does: it creates the row, parks, claims and removes. A run gets a row when it
+reaches its first wait, so nothing changes for the others. The owner is an id that is new for every process. Needs SQLite or Postgres; with NATS a
 workflow with a wait is refused at the start.
 
 ## The address
@@ -138,6 +138,19 @@ A run can wait for weeks, so its checkpoint can be older than the server that re
 | W5 | The same without a cluster | Waits everywhere, with a deadline only |
 | W6 | Signal address and endpoint, designer and monitor, docs | **Done** |
 
+## W5: without a cluster
+
+**Built 2026-12-26.** Decisions made on the way:
+
+- **The row comes with the first wait**, and not with the start of a workflow that has one. So nothing has to know in advance which
+  modules can wait.
+- **While a run changes hands the supervisor answers nothing about it.** Otherwise the clean-up of an earlier process's runs could
+  fail a run that was just being taken.
+- **The supervisor does the scan**, not the clean-up service: taking a run is safe without the clean-up's lock.
+- **The node is in the module list now**, so the designer offers it. Until W6 only its deadline can end a wait.
+
+How it works: [W5](../changes/w5-single-server.md).
+
 ## W4: park and wake in a cluster
 
 **Built 2026-12-26.** Decisions made on the way:
@@ -158,7 +171,7 @@ How it works: [W4](../changes/w4-park-and-wake.md).
 **Built 2026-12-26** (`WaitModule`, `WorkflowExecutor.Waits.cs`). Decisions made on the way:
 
 - **Only the store says how a wait ended.** Messages, the deadline's timer and a regular look are just reasons to ask it.
-- **The node isn't offered in the designer yet**, and isn't in the list of built-in modules. Until W5 it works only with clustering.
+- **The node wasn't offered in the designer** until W5, because it worked only with clustering.
 - **Without a store for waits** the node fails and says what is missing.
 - A run that is paused takes the answer, but starts nothing until it goes on.
 

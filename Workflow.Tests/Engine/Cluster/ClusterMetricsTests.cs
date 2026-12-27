@@ -85,11 +85,13 @@ public sealed class ClusterMetricsTests : IAsyncLifetime
         node.Metrics.Snapshot().Should().Be(new WorkflowMetricsSnapshot(2, 0, 0, 0, 1), because: "no completed, failed or cancelled outcome is counted");
     }
 
-    [Fact]
-    public async Task ARunThatWaitsAndGoesOn_IsActiveOnlyWhileItExecutes_AndStartedOnce()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ARunThatWaitsAndGoesOn_IsActiveOnlyWhileItExecutes_AndStartedOnce(bool clustered)
     {
-        var node = await this.StartNodeAsync(clustered: true);
-        var (id, cancelled) = (Guid.NewGuid(), Guid.NewGuid());
+        var node = await this.StartNodeAsync(clustered);
+        var (id, cancelled) = (clustered ? Guid.NewGuid() : await node.SubmitAsync(), Guid.NewGuid());
         var stream = node.System.EventStream;
         void Change(ExecutionState from, ExecutionState to) => stream.Publish(new ExecutionStateChanged(id, from, to, DateTimeOffset.UtcNow));
         Change(ExecutionState.Pending, ExecutionState.Running);
