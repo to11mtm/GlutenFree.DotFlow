@@ -101,19 +101,15 @@ public class PropertyBinder : IPropertyBinder
         @"^[A-Za-z_][A-Za-z0-9_]*(-[A-Za-z0-9_]+)+(\.[A-Za-z0-9_]+)+$",
         RegexOptions.Compiled);
 
-    private static readonly Regex ReferenceTokenPattern = new(
-        @"[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+)+",
-        RegexOptions.Compiled);
-
     private readonly Workflow.Core.Abstractions.IExpressionEvaluator? _evaluator;
     private readonly bool _enableExpressions;
 
     /// <summary>
-    /// 🧮 Phase 3.1.7 — Memoized token spans per raw expression string. The regex scan is the
-    /// hot-path cost; the spans are context-independent so caching them is always safe. Values
+    /// 🧮 Phase 3.1.7 — Memoized tokens per raw expression string. The regex scan is the
+    /// hot-path cost; the tokens are context-independent so caching them is always safe. Values
     /// are still resolved fresh on every evaluation~ 💨.
     /// </summary>
-    private readonly ConcurrentDictionary<string, IReadOnlyList<TokenSpan>> _tokenCache = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, IReadOnlyList<ReferenceToken>> _tokenCache = new(StringComparer.Ordinal);
 
     /// <summary>
     /// Initializes a new instance of the <see cref="PropertyBinder"/> class~ 🌸.
@@ -426,7 +422,14 @@ public class PropertyBinder : IPropertyBinder
             }
             else
             {
-                result.Append(resolution.ResolvedValue?.ToString() ?? string.Empty);
+                try
+                {
+                    result.Append(ValueText.Of(resolution.ResolvedValue));
+                }
+                catch (InvalidOperationException ex)
+                {
+                    errors.Add($"Input '{portName}': {match.Value}: {ex.Message}");
+                }
             }
 
             cursor = match.Index + match.Length;
@@ -495,7 +498,7 @@ public class PropertyBinder : IPropertyBinder
         }
 
         var nodeId = expression[..expression.IndexOf('.', StringComparison.Ordinal)];
-        return context.NodeOutputs.Keys.Any(k => k.Equals(nodeId, StringComparison.OrdinalIgnoreCase))
+        return HasOutputs(nodeId, context)
                || context.ExplainMissingNode?.Invoke(nodeId) is not null;
     }
 
@@ -567,41 +570,8 @@ public class PropertyBinder : IPropertyBinder
         string portName,
         CancellationToken cancellationToken)
     {
-        var tokens = _tokenCache.GetOrAdd(expression, PrepareTokenSpans);
         var scope = new Dictionary<string, object?>(StringComparer.Ordinal);
-
-        string rewritten;
-        if (tokens.Count == 0)
-        {
-            rewritten = expression;
-        }
-        else
-        {
-            var builder = new StringBuilder(expression.Length + 16);
-            var cursor = 0;
-            foreach (var token in tokens)
-            {
-                builder.Append(expression, cursor, token.Start - cursor);
-
-                var resolution = await ResolveSingleReferenceAsync(token.Text, context, portName, cancellationToken).ConfigureAwait(false);
-                if (resolution.HasErrors)
-                {
-                    // Not a workflow reference (e.g. Math.max, JSON.parse) — leave for the evaluator. 🔧
-                    builder.Append(token.Text);
-                }
-                else
-                {
-                    var safeName = "__ref_" + token.Text.Replace('.', '_');
-                    scope[safeName] = resolution.ResolvedValue;
-                    builder.Append(safeName);
-                }
-
-                cursor = token.Start + token.Length;
-            }
-
-            builder.Append(expression, cursor, expression.Length - cursor);
-            rewritten = builder.ToString();
-        }
+        var (rewritten, notes) = RewriteReferences(expression, context, portName, scope);
 
         try
         {
@@ -613,10 +583,72 @@ public class PropertyBinder : IPropertyBinder
             cancellationToken.ThrowIfCancellationRequested(); // a cancel isn't a bad expression~
             return ReferenceResolution.Failed(new List<string>
             {
-                $"Input '{portName}': expression '{{{{{expression}}}}}' failed to evaluate: {ex.Message}",
+                $"Input '{portName}': expression '{{{{{expression}}}}}' failed to evaluate: {ex.Message}{notes}",
             });
         }
     }
+
+    /// <summary>
+    /// Replaces every reference in an expression that resolves by a name in <paramref name="scope"/>. The rest stays
+    /// for the evaluator: <c>Math.max</c>, a real subtraction, or a typo that it reports.
+    /// </summary>
+    /// <returns>The expression to evaluate, and what to add to the error if that fails.</returns>
+    private (string Expression, string Notes) RewriteReferences(
+        string expression,
+        PropertyBindingContext context,
+        string portName,
+        Dictionary<string, object?> scope,
+        bool isCondition = false)
+    {
+        var builder = new StringBuilder(expression.Length + 16);
+        var notes = new StringBuilder();
+        var names = new Dictionary<string, string>(StringComparer.Ordinal);
+        var cursor = 0;
+        foreach (var token in _tokenCache.GetOrAdd(expression, ReferenceTokens.In))
+        {
+            var found = false;
+            foreach (var reading in token.Readings)
+            {
+                if (isCondition && ReferenceToken.RootOf(reading) == "value")
+                {
+                    found = true;
+                    break;
+                }
+
+                var resolution = ResolveReference(reading, context, portName);
+                if (resolution.HasErrors)
+                {
+                    continue;
+                }
+
+                // Numbered, because `a-1.x`, `a_1.x` and `a.1_x` would otherwise get the same name.
+                if (!names.TryGetValue(reading, out var safeName))
+                {
+                    safeName = $"__ref_{names.Count}_{reading.Replace('.', '_').Replace('-', '_')}";
+                    names[reading] = safeName;
+                    scope[safeName] = isCondition ? ToScriptValue(resolution.ResolvedValue) : resolution.ResolvedValue;
+                }
+
+                builder.Append(expression, cursor, token.End - reading.Length - cursor).Append(safeName);
+                cursor = token.End;
+                found = true;
+                break;
+            }
+
+            // The evaluator would only complain about the minus, so say what is wrong with the node.
+            if (!found && (token.HyphenatedNode(n => HasOutputs(n, context)) ?? (token.MustBeName ? token.Readings[0] : null)) is { } node)
+            {
+                var error = ResolveReference(node, context, portName).Errors[0];
+                notes.Append(' ').Append(error.Replace($"Input '{portName}': ", string.Empty, StringComparison.Ordinal));
+            }
+        }
+
+        builder.Append(expression, cursor, expression.Length - cursor);
+        return (builder.ToString(), notes.ToString());
+    }
+
+    private static bool HasOutputs(string nodeId, PropertyBindingContext context)
+        => context.NodeOutputs.Keys.Any(k => k.Equals(nodeId, StringComparison.OrdinalIgnoreCase));
 
     /// <inheritdoc/>
     public async ValueTask<ConditionResult> EvaluateConditionAsync(
@@ -644,38 +676,17 @@ public class PropertyBinder : IPropertyBinder
 
         // Same rewrite as template expressions, except `value…` stays for the evaluator: it's in scope.
         var scope = new Dictionary<string, object?>(StringComparer.Ordinal) { ["value"] = ToScriptValue(value) };
-        var builder = new StringBuilder(text.Length + 16);
-        var cursor = 0;
-        foreach (var token in _tokenCache.GetOrAdd(text, PrepareTokenSpans))
-        {
-            builder.Append(text, cursor, token.Start - cursor);
-            var root = token.Text[..token.Text.IndexOf('.', StringComparison.Ordinal)];
-            ReferenceResolution? resolution = root == "value" ? null : await ResolveSingleReferenceAsync(token.Text, context, "condition", cancellationToken).ConfigureAwait(false);
-            if (resolution is { HasErrors: false } resolved)
-            {
-                var safeName = "__ref_" + token.Text.Replace('.', '_');
-                scope[safeName] = ToScriptValue(resolved.ResolvedValue);
-                builder.Append(safeName);
-            }
-            else
-            {
-                builder.Append(token.Text); // value…, Math.max, JSON.parse — or a typo the evaluator reports~
-            }
-
-            cursor = token.Start + token.Length;
-        }
-
-        builder.Append(text, cursor, text.Length - cursor);
+        var (rewritten, notes) = RewriteReferences(text, context, "condition", scope, isCondition: true);
 
         object? result;
         try
         {
-            result = await _evaluator.EvaluateAsync(builder.ToString(), scope, cancellationToken).ConfigureAwait(false);
+            result = await _evaluator.EvaluateAsync(rewritten, scope, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
             cancellationToken.ThrowIfCancellationRequested(); // a cancel isn't a bad condition~
-            return ConditionResult.Error($"'{text}' failed to evaluate: {ex.Message}");
+            return ConditionResult.Error($"'{text}' failed to evaluate: {ex.Message}{notes}");
         }
 
         return result is bool b
@@ -708,30 +719,6 @@ public class PropertyBinder : IPropertyBinder
         JsonValueKind.False => false,
         _ => null,
     };
-
-    /// <summary>
-    /// 🧮 Phase 3.1.7 — Scans an expression for dotted reference tokens (context-independent),
-    /// so the regex work can be memoized in <see cref="_tokenCache"/>~ 💾.
-    /// </summary>
-    private static IReadOnlyList<TokenSpan> PrepareTokenSpans(string expression)
-    {
-        var matches = ReferenceTokenPattern.Matches(expression);
-        if (matches.Count == 0)
-        {
-            return Array.Empty<TokenSpan>();
-        }
-
-        var spans = new List<TokenSpan>(matches.Count);
-        foreach (Match match in matches)
-        {
-            spans.Add(new TokenSpan(match.Index, match.Length, match.Value));
-        }
-
-        return spans;
-    }
-
-    /// <summary>🧮 Phase 3.1.7 — A cached dotted-reference token position within an expression~ 📍.</summary>
-    private sealed record TokenSpan(int Start, int Length, string Text);
 
     /// <summary>
     /// Resolves a <c>{{Variable.Name}}</c> or <c>{{Variable.User.Name}}</c> reference

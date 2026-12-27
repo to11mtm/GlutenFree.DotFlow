@@ -7,7 +7,6 @@ namespace Workflow.UI.Client.Designer.State;
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Text.RegularExpressions;
 
 /// <summary>
 /// 🔀 Stage 7.2 — conditional edges in the designer: the edge label, and checks for conditions the
@@ -26,8 +25,6 @@ public static class EdgeConditions
         "builtin.trycatch",
         "builtin.database.transaction",
     };
-
-    private static readonly Regex Reference = new(@"(?<![A-Za-z0-9_.])([A-Za-z_][A-Za-z0-9_\-]*)\.[A-Za-z0-9_]+", RegexOptions.Compiled);
 
     private static readonly HashSet<string> NonNodeRoots = new(StringComparer.Ordinal)
     {
@@ -73,10 +70,12 @@ public static class EdgeConditions
 
             if (!string.IsNullOrWhiteSpace(c.Condition))
             {
-                foreach (Match m in Reference.Matches(c.Condition))
+                foreach (var token in ReferenceTokens.In(c.Condition).Where(t => t.Start == 0 || c.Condition[t.Start - 1] != '.'))
                 {
-                    var root = m.Groups[1].Value;
-                    if (!NonNodeRoots.Contains(root) && doc.FindNode(root) is null)
+                    // `value-1.5` and `value-Variable.x` are subtractions, unless a node has that name.
+                    var root = ReferenceToken.RootOf(token.Readings[token.MustBeName ? 0 : ^1]);
+                    if (!token.Readings.Select(ReferenceToken.RootOf).Any(r => NonNodeRoots.Contains(r) || doc.FindNode(r) is not null)
+                        && (token.MustBeName || !root.Contains('-', StringComparison.Ordinal)))
                     {
                         issues.Add(new GraphIssue(IssueSeverity.Error, $"{where}: its condition refers to '{root}', which isn't a node in this workflow, so {source?.Name ?? c.SourceNodeId} will fail when it's checked.", c.SourceNodeId));
                     }

@@ -872,7 +872,7 @@ for the full model.
 | Utilities | `builtin.wait` | Wait for another system's answer or a deadline, for minutes or weeks, without using memory. Top level only ([how it works](architecture/changes/w6-signal-address.md)) |
 | Utilities | `builtin.signal-address` | Make the address at which another system answers a wait. Send it before the run waits |
 | Utilities | `builtin.passthrough` | Hands `input` on as `output`. `passOn`: `all` (default) also hands on the run's inputs and a loop's `item` / `index`, `inputOnly` doesn't ([details](architecture/changes/loop-limit-and-passthrough.md)) |
-| Utilities | `builtin.json.value` | Emit a configured JSON body (demos / tests / stubs) |
+| Utilities | `builtin.json.value` | Emit a configured JSON body (demos / tests / stubs); fills in `{{…}}`, also inside objects and lists ([how it works](architecture/changes/json-node-values.md)) |
 | Markers | `builtin.start` | Explicit workflow entry point |
 | Markers | `builtin.end` | Explicit workflow result |
 | Streaming | `builtin.stream.fromitems` | Array → item stream (enter a streaming region) |
