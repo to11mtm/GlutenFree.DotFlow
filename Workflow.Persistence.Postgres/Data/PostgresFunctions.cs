@@ -30,4 +30,11 @@ internal static class PostgresFunctions
     /// <returns>Nothing outside a query.</returns>
     [Sql.Expression("lower({0}) = lower({1})", ServerSideOnly = true, IsPredicate = true, Precedence = Precedence.Comparison)]
     public static bool EqualIgnoringCase(string column, string value) => throw new InvalidOperationException("For queries only.");
+
+    /// <summary>Whether an array has all of some values. A GIN index on the column helps.</summary>
+    /// <param name="column">The column. A row without an array has none of them.</param>
+    /// <param name="values">The values.</param>
+    /// <returns>Nothing outside a query.</returns>
+    [Sql.Expression("{0} @> {1}::text[]", ServerSideOnly = true, IsPredicate = true, Precedence = Precedence.Comparison)]
+    public static bool ContainsAll(string[]? column, string[] values) => throw new InvalidOperationException("For queries only.");
 }

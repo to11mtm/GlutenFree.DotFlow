@@ -275,9 +275,12 @@ public sealed class PostgresWorkflowRepository : IWorkflowRepository
             query = query.Where(w => w.CreatedAt <= before);
         }
 
-        // CopilotNote: Tag filtering via text[] @> containment is a Postgres raw query.
-        // linq2db doesn't natively support @> so we fall back to client-side filtering after
-        // fetching — acceptable for moderate dataset sizes. For large datasets use Execute.Sql~ 🐘
+        // Before counting and paging, or a page would hold fewer workflows than there are.
+        if (filter.Tags is { Length: > 0 } tags)
+        {
+            query = query.Where(w => PostgresFunctions.ContainsAll(w.Tags, tags));
+        }
+
         var totalCount = await query.CountAsync(token: ct).ConfigureAwait(false);
         var items = await query
             .OrderBy(w => w.CreatedAt)
@@ -286,17 +289,7 @@ public sealed class PostgresWorkflowRepository : IWorkflowRepository
             .ToListAsync(token: ct)
             .ConfigureAwait(false);
 
-        var definitions = items.Select(DeserializeEntity).ToList();
-
-        // Client-side tag filtering (post-fetch) for linq2db Postgres compatibility~ 🏷️
-        if (filter.Tags is { Length: > 0 })
-        {
-            definitions = definitions
-                .Where(d => d.Tags.HasValue && filter.Tags.All(t => d.Tags.Value.Contains(t)))
-                .ToList();
-        }
-
-        return new PagedResult<WorkflowDefinition>(definitions, totalCount, pagination.Page, pagination.PageSize);
+        return new PagedResult<WorkflowDefinition>(items.Select(DeserializeEntity).ToList(), totalCount, pagination.Page, pagination.PageSize);
     }
 
     /// <inheritdoc/>

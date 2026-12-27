@@ -282,7 +282,7 @@ public sealed class SqliteWorkflowRepository : IWorkflowRepository
             foreach (var tag in filter.Tags)
             {
                 var t = tag;
-                query = query.Where(w => w.Tags != null && w.Tags.Contains(t));
+                query = query.Where(w => SqliteFunctions.HasTag(w.Tags, t));
             }
         }
 

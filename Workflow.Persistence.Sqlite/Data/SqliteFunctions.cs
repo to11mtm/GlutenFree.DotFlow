@@ -5,6 +5,7 @@
 namespace Workflow.Persistence.Sqlite.Data;
 
 using LinqToDB;
+using LinqToDB.SqlQuery;
 
 /// <summary>What SQLite can compute and linq2db has no method for. For queries only.</summary>
 internal static class SqliteFunctions
@@ -21,4 +22,11 @@ internal static class SqliteFunctions
     /// <returns>Nothing outside a query.</returns>
     [Sql.Expression("strftime('%Y-%m-%dT%H:%M:%fZ', 'now')", ServerSideOnly = true, IsNullable = Sql.IsNullableType.NotNullable)]
     public static string UtcText() => throw new InvalidOperationException("For queries only.");
+
+    /// <summary>Whether tags that are joined with commas have this one: the whole tag, in the same case.</summary>
+    /// <param name="tags">The column. A row without tags doesn't have it.</param>
+    /// <param name="tag">The tag.</param>
+    /// <returns>Nothing outside a query.</returns>
+    [Sql.Expression("instr(',' || {0} || ',', ',' || {1} || ',') > 0", ServerSideOnly = true, IsPredicate = true, Precedence = Precedence.Comparison)]
+    public static bool HasTag(string? tags, string tag) => throw new InvalidOperationException("For queries only.");
 }

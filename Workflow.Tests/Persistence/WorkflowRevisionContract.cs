@@ -44,6 +44,34 @@ public abstract class WorkflowRevisionContract
         HashMap<string, VariableDefinition>.Empty);
 
     [Fact]
+    public async Task Pages_of_workflows_with_a_tag_are_full_and_count_only_those()
+    {
+        var tag = $"t{Guid.NewGuid():N}";
+        foreach (var other in new[] { tag + "x", "x" + tag, tag.ToUpperInvariant(), "another", "another" })
+        {
+            await this.Workflows.CreateAsync(Make($"{tag} without") with { Tags = Arr.create(other) });
+        }
+
+        await this.Workflows.CreateAsync(Make($"{tag} without"));
+        foreach (var tags in new[] { new[] { tag }, new[] { "first", tag }, new[] { "first", tag, "last" } })
+        {
+            await this.Workflows.CreateAsync(Make($"{tag} {tags.Length}") with { Tags = new Arr<string>(tags) });
+        }
+
+        async Task<(int Total, string Names)> Find(int page, params string[] tags)
+        {
+            var found = await this.Workflows.GetAllAsync(new WorkflowFilter(Tags: tags), new Pagination(page, 2));
+            return (found.TotalCount, string.Join(',', found.Items.Select(w => w.Name[^1])));
+        }
+
+        (await Find(1, tag)).Should().Be((3, "1,2"));
+        (await Find(2, tag)).Should().Be((3, "3"));
+        (await Find(1, tag, "first")).Should().Be((2, "2,3"));
+        (await Find(1, tag, "last")).Should().Be((1, "3"));
+        (await Find(1, tag, "missing")).Should().Be((0, string.Empty));
+    }
+
+    [Fact]
     public async Task Every_save_is_kept()
     {
         this.Workflows.SupportsRevisions.Should().BeTrue();
