@@ -527,7 +527,16 @@ arriving from an upstream node can't reference workflow variables. See
 evaluated as a sandboxed JavaScript expression (e.g. `{{Variable.Count > 5}}`,
 `{{Variable.Name + '!'}}`). Whole-template expressions preserve the evaluated type; mixed
 text interpolates to a string; failures surface as binding errors and fail the node. Write `\{\{`
-for a literal `{{`. Full semantics live in
+for a literal `{{`.
+
+In a property that isn't declared as `string`, the texts inside objects and lists are filled in too (names aren't). If users may need
+the braces literally, name a Boolean property of your module in `TemplatesOffProperty`; while it is on, the value stays as written:
+
+```csharp
+new ModulePropertyDefinition("body", "Body", typeof(object), SupportsTemplates: true) { TemplatesOffProperty = "sendBodyAsWritten" }
+```
+
+Full semantics live in
 [`scripting.md` › Inline expressions in property bindings](scripting.md#inline-expressions-in-property-bindings).
 
 ### The activation-input convention 🔌

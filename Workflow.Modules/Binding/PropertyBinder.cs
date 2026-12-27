@@ -6,6 +6,7 @@
 namespace Workflow.Modules.Binding;
 
 using System;
+using System.Collections;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Globalization;
@@ -81,6 +82,12 @@ public class PropertyBinder : IPropertyBinder
     /// <summary>The label used in error messages for node properties (vs. "Input" for ports).</summary>
     private const string PropertyKind = "Property";
 
+    /// <summary>What a property's error says about braces that were never meant as a reference.</summary>
+    private const string LiteralHint = @" If the braces are meant literally, write \{\{.";
+
+    /// <summary>The same inside a JSON object or list, where the backslash itself is escaped.</summary>
+    private const string NestedLiteralHint = @" If the braces are meant literally, write \\{\\{ in the JSON.";
+
     /// <summary>
     /// 🧮 Phase 3.1.7 — Matches a *pure* reference (dotted identifier path, no operators/literals),
     /// distinguishing <c>{{Variable.Count}}</c> from an expression like <c>{{Variable.Count &gt; 5}}</c>.
@@ -89,19 +96,20 @@ public class PropertyBinder : IPropertyBinder
         @"^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+$",
         RegexOptions.Compiled);
 
-    private static readonly Regex ReferenceTokenPattern = new(
-        @"[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+)+",
+    /// <summary>A pure reference whose node id has a hyphen in it.</summary>
+    private static readonly Regex HyphenatedReferencePattern = new(
+        @"^[A-Za-z_][A-Za-z0-9_]*(-[A-Za-z0-9_]+)+(\.[A-Za-z0-9_]+)+$",
         RegexOptions.Compiled);
 
     private readonly Workflow.Core.Abstractions.IExpressionEvaluator? _evaluator;
     private readonly bool _enableExpressions;
 
     /// <summary>
-    /// 🧮 Phase 3.1.7 — Memoized token spans per raw expression string. The regex scan is the
-    /// hot-path cost; the spans are context-independent so caching them is always safe. Values
+    /// 🧮 Phase 3.1.7 — Memoized tokens per raw expression string. The regex scan is the
+    /// hot-path cost; the tokens are context-independent so caching them is always safe. Values
     /// are still resolved fresh on every evaluation~ 💨.
     /// </summary>
-    private readonly ConcurrentDictionary<string, IReadOnlyList<TokenSpan>> _tokenCache = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, IReadOnlyList<ReferenceToken>> _tokenCache = new(StringComparer.Ordinal);
 
     /// <summary>
     /// Initializes a new instance of the <see cref="PropertyBinder"/> class~ 🌸.
@@ -179,8 +187,10 @@ public class PropertyBinder : IPropertyBinder
 
                     resolvedValue = resolution.ResolvedValue;
                 }
-
-                resolvedValue = UnescapeBraces(resolvedValue);
+                else
+                {
+                    resolvedValue = UnescapeBraces(stringValue);
+                }
             }
 
             // Step 4: Convert to expected data type. 🔄
@@ -231,34 +241,28 @@ public class PropertyBinder : IPropertyBinder
         var bound = new Dictionary<string, object?>(rawValues.Count);
         var errors = new List<string>();
 
-        var templated = new System.Collections.Generic.HashSet<string>(
-            schema.Where(p => p.SupportsTemplates).Select(p => p.Name),
-            StringComparer.OrdinalIgnoreCase);
+        var templated = schema
+            .Where(p => TemplateText.IsExpanded(p, name => TryGetRawValue(rawValues, name, out var value) ? value : null))
+            .GroupBy(p => p.Name, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => TemplateText.ExpandsInside(g.First()), StringComparer.OrdinalIgnoreCase);
 
         foreach (var (name, rawValue) in rawValues)
         {
             // Anything the schema doesn't mark as template-enabled passes through verbatim —
             // SQL text, script bodies and connection strings must stay exactly as authored.
-            if (rawValue is not string stringValue || !templated.Contains(name))
+            if (!templated.TryGetValue(name, out var expandsInside)
+                || (rawValue is not string && !expandsInside))
             {
                 bound[name] = rawValue;
                 continue;
             }
 
-            object? resolvedValue = stringValue;
-            if (ReferencePattern.IsMatch(stringValue))
+            var errorsBefore = errors.Count;
+            var value = await ExpandAuthoredAsync(rawValue, name, isNested: false, context, errors, cancellationToken).ConfigureAwait(false);
+            if (errors.Count == errorsBefore)
             {
-                var resolution = await ResolveReferencesAsync(stringValue, context, name, PropertyKind, cancellationToken).ConfigureAwait(false);
-                if (resolution.HasErrors)
-                {
-                    errors.AddRange(resolution.Errors);
-                    continue;
-                }
-
-                resolvedValue = resolution.ResolvedValue;
+                bound[name] = value;
             }
-
-            bound[name] = UnescapeBraces(resolvedValue);
         }
 
         return errors.Count > 0
@@ -267,12 +271,81 @@ public class PropertyBinder : IPropertyBinder
     }
 
     /// <summary>
-    /// Turns the <c>\{\{</c> escape back into a literal <c>{{</c>, once resolution is done~ 🚪.
+    /// Fills in the references in a value that the author wrote, also inside objects and lists.
     /// </summary>
-    private static object? UnescapeBraces(object? value)
-        => value is string text && text.Contains(EscapedOpenBrace, StringComparison.Ordinal)
-            ? text.Replace(EscapedOpenBrace, "{{", StringComparison.Ordinal)
-            : value;
+    /// <remarks>
+    /// It walks only the authored value. What a reference resolves to is put in as it is and never looked at
+    /// again, so a <c>{{Variable.apiKey}}</c> inside upstream data stays text. Names in an object aren't filled in.
+    /// </remarks>
+    private async ValueTask<object?> ExpandAuthoredAsync(
+        object? value,
+        string path,
+        bool isNested,
+        PropertyBindingContext context,
+        List<string> errors,
+        CancellationToken cancellationToken)
+    {
+        // Whatever has nothing to fill in stays the same object, with its type.
+        if (!HasBraces(value))
+        {
+            return value;
+        }
+
+        switch (value)
+        {
+            case string text when ReferencePattern.IsMatch(text):
+                var resolution = await ResolveReferencesAsync(text, context, path, PropertyKind, cancellationToken).ConfigureAwait(false);
+                var hint = isNested ? NestedLiteralHint : LiteralHint;
+                errors.AddRange(resolution.Errors.Select(e => e + hint));
+                return resolution.ResolvedValue;
+
+            case string text:
+                return UnescapeBraces(text);
+
+            case JsonElement json:
+                return await ExpandAuthoredAsync(FromJson(json), path, isNested, context, errors, cancellationToken).ConfigureAwait(false);
+
+            case IDictionary map:
+                var filledMap = new Dictionary<string, object?>(map.Count);
+                foreach (DictionaryEntry entry in map)
+                {
+                    var key = entry.Key.ToString() ?? string.Empty;
+                    filledMap[key] = await ExpandAuthoredAsync(entry.Value, $"{path}.{key}", true, context, errors, cancellationToken).ConfigureAwait(false);
+                }
+
+                return filledMap;
+
+            case IList list:
+                var filledList = new List<object?>(list.Count);
+                for (var i = 0; i < list.Count; i++)
+                {
+                    filledList.Add(await ExpandAuthoredAsync(list[i], $"{path}[{i}]", true, context, errors, cancellationToken).ConfigureAwait(false));
+                }
+
+                return filledList;
+
+            default:
+                return value;
+        }
+    }
+
+    /// <summary>Whether an authored value has a reference or an escaped <c>{{</c> anywhere in its texts.</summary>
+    private static bool HasBraces(object? value) => value switch
+    {
+        string text => text.Contains("{{", StringComparison.Ordinal) || text.Contains(EscapedOpenBrace, StringComparison.Ordinal),
+        JsonElement { ValueKind: JsonValueKind.String or JsonValueKind.Object or JsonValueKind.Array } json => HasBraces(FromJson(json)),
+        byte[] => false,
+        IDictionary map => map.Values.Cast<object?>().Any(HasBraces),
+        IList list => list.Cast<object?>().Any(HasBraces),
+        _ => false,
+    };
+
+    /// <summary>
+    /// Turns the <c>\{\{</c> escape back into a literal <c>{{</c>. Only for authored text: a resolved
+    /// value that happens to contain the escape stays as it is~ 🚪.
+    /// </summary>
+    private static string UnescapeBraces(string text)
+        => text.Replace(EscapedOpenBrace, "{{", StringComparison.Ordinal);
 
     /// <summary>
     /// Attempts to find a raw value by port name (exact match, then case-insensitive fallback).
@@ -339,7 +412,7 @@ public class PropertyBinder : IPropertyBinder
         var cursor = 0;
         foreach (Match match in matches)
         {
-            result.Append(stringValue, cursor, match.Index - cursor);
+            result.Append(UnescapeBraces(stringValue[cursor..match.Index]));
             var innerExpr = match.Groups[1].Value.Trim();
             var resolution = await ResolveSingleReferenceAsync(innerExpr, context, portName, cancellationToken).ConfigureAwait(false);
             if (resolution.HasErrors)
@@ -349,13 +422,20 @@ public class PropertyBinder : IPropertyBinder
             }
             else
             {
-                result.Append(resolution.ResolvedValue?.ToString() ?? string.Empty);
+                try
+                {
+                    result.Append(ValueText.Of(resolution.ResolvedValue));
+                }
+                catch (InvalidOperationException ex)
+                {
+                    errors.Add($"Input '{portName}': {match.Value}: {ex.Message}");
+                }
             }
 
             cursor = match.Index + match.Length;
         }
 
-        result.Append(stringValue, cursor, stringValue.Length - cursor);
+        result.Append(UnescapeBraces(stringValue[cursor..]));
 
         return errors.Count > 0
             ? Relabel(ReferenceResolution.Failed(errors), kind)
@@ -397,12 +477,29 @@ public class PropertyBinder : IPropertyBinder
         if (_enableExpressions
             && _evaluator is not null
             && !PureReferencePattern.IsMatch(expression)
+            && !IsHyphenatedNodeReference(expression, context)
             && !IsBareSelfInput(expression, context))
         {
             return EvaluateExpressionAsync(expression, context, portName, cancellationToken);
         }
 
         return new ValueTask<ReferenceResolution>(ResolveReference(expression, context, portName));
+    }
+
+    /// <summary>
+    /// Whether this is <c>request-1.body</c>, a node with a name like the designer gives. As an expression it would be
+    /// a subtraction from a bare name, which never resolves, so the engine's explanation is the better error.
+    /// </summary>
+    private static bool IsHyphenatedNodeReference(string expression, PropertyBindingContext context)
+    {
+        if (!HyphenatedReferencePattern.IsMatch(expression))
+        {
+            return false;
+        }
+
+        var nodeId = expression[..expression.IndexOf('.', StringComparison.Ordinal)];
+        return HasOutputs(nodeId, context)
+               || context.ExplainMissingNode?.Invoke(nodeId) is not null;
     }
 
     /// <summary>Whether the expression is the bare <c>{{input}}</c> root (resolved, never evaluated)~ 🔌.</summary>
@@ -473,41 +570,8 @@ public class PropertyBinder : IPropertyBinder
         string portName,
         CancellationToken cancellationToken)
     {
-        var tokens = _tokenCache.GetOrAdd(expression, PrepareTokenSpans);
         var scope = new Dictionary<string, object?>(StringComparer.Ordinal);
-
-        string rewritten;
-        if (tokens.Count == 0)
-        {
-            rewritten = expression;
-        }
-        else
-        {
-            var builder = new StringBuilder(expression.Length + 16);
-            var cursor = 0;
-            foreach (var token in tokens)
-            {
-                builder.Append(expression, cursor, token.Start - cursor);
-
-                var resolution = await ResolveSingleReferenceAsync(token.Text, context, portName, cancellationToken).ConfigureAwait(false);
-                if (resolution.HasErrors)
-                {
-                    // Not a workflow reference (e.g. Math.max, JSON.parse) — leave for the evaluator. 🔧
-                    builder.Append(token.Text);
-                }
-                else
-                {
-                    var safeName = "__ref_" + token.Text.Replace('.', '_');
-                    scope[safeName] = resolution.ResolvedValue;
-                    builder.Append(safeName);
-                }
-
-                cursor = token.Start + token.Length;
-            }
-
-            builder.Append(expression, cursor, expression.Length - cursor);
-            rewritten = builder.ToString();
-        }
+        var (rewritten, notes) = RewriteReferences(expression, context, portName, scope);
 
         try
         {
@@ -519,10 +583,72 @@ public class PropertyBinder : IPropertyBinder
             cancellationToken.ThrowIfCancellationRequested(); // a cancel isn't a bad expression~
             return ReferenceResolution.Failed(new List<string>
             {
-                $"Input '{portName}': expression '{{{{{expression}}}}}' failed to evaluate: {ex.Message}",
+                $"Input '{portName}': expression '{{{{{expression}}}}}' failed to evaluate: {ex.Message}{notes}",
             });
         }
     }
+
+    /// <summary>
+    /// Replaces every reference in an expression that resolves by a name in <paramref name="scope"/>. The rest stays
+    /// for the evaluator: <c>Math.max</c>, a real subtraction, or a typo that it reports.
+    /// </summary>
+    /// <returns>The expression to evaluate, and what to add to the error if that fails.</returns>
+    private (string Expression, string Notes) RewriteReferences(
+        string expression,
+        PropertyBindingContext context,
+        string portName,
+        Dictionary<string, object?> scope,
+        bool isCondition = false)
+    {
+        var builder = new StringBuilder(expression.Length + 16);
+        var notes = new StringBuilder();
+        var names = new Dictionary<string, string>(StringComparer.Ordinal);
+        var cursor = 0;
+        foreach (var token in _tokenCache.GetOrAdd(expression, ReferenceTokens.In))
+        {
+            var found = false;
+            foreach (var reading in token.Readings)
+            {
+                if (isCondition && ReferenceToken.RootOf(reading) == "value")
+                {
+                    found = true;
+                    break;
+                }
+
+                var resolution = ResolveReference(reading, context, portName);
+                if (resolution.HasErrors)
+                {
+                    continue;
+                }
+
+                // Numbered, because `a-1.x`, `a_1.x` and `a.1_x` would otherwise get the same name.
+                if (!names.TryGetValue(reading, out var safeName))
+                {
+                    safeName = $"__ref_{names.Count}_{reading.Replace('.', '_').Replace('-', '_')}";
+                    names[reading] = safeName;
+                    scope[safeName] = isCondition ? ToScriptValue(resolution.ResolvedValue) : resolution.ResolvedValue;
+                }
+
+                builder.Append(expression, cursor, token.End - reading.Length - cursor).Append(safeName);
+                cursor = token.End;
+                found = true;
+                break;
+            }
+
+            // The evaluator would only complain about the minus, so say what is wrong with the node.
+            if (!found && (token.HyphenatedNode(n => HasOutputs(n, context)) ?? (token.MustBeName ? token.Readings[0] : null)) is { } node)
+            {
+                var error = ResolveReference(node, context, portName).Errors[0];
+                notes.Append(' ').Append(error.Replace($"Input '{portName}': ", string.Empty, StringComparison.Ordinal));
+            }
+        }
+
+        builder.Append(expression, cursor, expression.Length - cursor);
+        return (builder.ToString(), notes.ToString());
+    }
+
+    private static bool HasOutputs(string nodeId, PropertyBindingContext context)
+        => context.NodeOutputs.Keys.Any(k => k.Equals(nodeId, StringComparison.OrdinalIgnoreCase));
 
     /// <inheritdoc/>
     public async ValueTask<ConditionResult> EvaluateConditionAsync(
@@ -550,38 +676,17 @@ public class PropertyBinder : IPropertyBinder
 
         // Same rewrite as template expressions, except `value…` stays for the evaluator: it's in scope.
         var scope = new Dictionary<string, object?>(StringComparer.Ordinal) { ["value"] = ToScriptValue(value) };
-        var builder = new StringBuilder(text.Length + 16);
-        var cursor = 0;
-        foreach (var token in _tokenCache.GetOrAdd(text, PrepareTokenSpans))
-        {
-            builder.Append(text, cursor, token.Start - cursor);
-            var root = token.Text[..token.Text.IndexOf('.', StringComparison.Ordinal)];
-            ReferenceResolution? resolution = root == "value" ? null : await ResolveSingleReferenceAsync(token.Text, context, "condition", cancellationToken).ConfigureAwait(false);
-            if (resolution is { HasErrors: false } resolved)
-            {
-                var safeName = "__ref_" + token.Text.Replace('.', '_');
-                scope[safeName] = ToScriptValue(resolved.ResolvedValue);
-                builder.Append(safeName);
-            }
-            else
-            {
-                builder.Append(token.Text); // value…, Math.max, JSON.parse — or a typo the evaluator reports~
-            }
-
-            cursor = token.Start + token.Length;
-        }
-
-        builder.Append(text, cursor, text.Length - cursor);
+        var (rewritten, notes) = RewriteReferences(text, context, "condition", scope, isCondition: true);
 
         object? result;
         try
         {
-            result = await _evaluator.EvaluateAsync(builder.ToString(), scope, cancellationToken).ConfigureAwait(false);
+            result = await _evaluator.EvaluateAsync(rewritten, scope, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
             cancellationToken.ThrowIfCancellationRequested(); // a cancel isn't a bad condition~
-            return ConditionResult.Error($"'{text}' failed to evaluate: {ex.Message}");
+            return ConditionResult.Error($"'{text}' failed to evaluate: {ex.Message}{notes}");
         }
 
         return result is bool b
@@ -614,30 +719,6 @@ public class PropertyBinder : IPropertyBinder
         JsonValueKind.False => false,
         _ => null,
     };
-
-    /// <summary>
-    /// 🧮 Phase 3.1.7 — Scans an expression for dotted reference tokens (context-independent),
-    /// so the regex work can be memoized in <see cref="_tokenCache"/>~ 💾.
-    /// </summary>
-    private static IReadOnlyList<TokenSpan> PrepareTokenSpans(string expression)
-    {
-        var matches = ReferenceTokenPattern.Matches(expression);
-        if (matches.Count == 0)
-        {
-            return Array.Empty<TokenSpan>();
-        }
-
-        var spans = new List<TokenSpan>(matches.Count);
-        foreach (Match match in matches)
-        {
-            spans.Add(new TokenSpan(match.Index, match.Length, match.Value));
-        }
-
-        return spans;
-    }
-
-    /// <summary>🧮 Phase 3.1.7 — A cached dotted-reference token position within an expression~ 📍.</summary>
-    private sealed record TokenSpan(int Start, int Length, string Text);
 
     /// <summary>
     /// Resolves a <c>{{Variable.Name}}</c> or <c>{{Variable.User.Name}}</c> reference

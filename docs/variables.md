@@ -112,7 +112,8 @@ Order {{Variable.id}} shipped       tokens embed inside plain text
 ```
 
 A token that is the **entire** value keeps its resolved type (a number stays a number). A token
-embedded in longer text interpolates to a string.
+embedded in longer text becomes text: an object or list as JSON, `true` / `false`, numbers with a point
+(`1.5`), dates as `2026-12-27T10:00:00Z`, and nothing for null.
 
 `input` is a **reserved root**: it always means *this node's own incoming value*, so you can wire
 any step into (say) an HTTP Request and use `{{input.orderId}}` in the URL or body without knowing
@@ -161,7 +162,8 @@ clipboard when no field has focus). The **ƒx builder** composes comparisons for
 
 A reference that can't resolve **fails the node**. That's deliberate: passing `{{Variable.typo}}`
 through as literal text produced bugs that surfaced much later and much less legibly. If you want
-literal braces, escape them as `\{\{`.
+literal braces, escape them as `\{\{` (inside a JSON object or list: `\\{\\{`). The body and headers of an HTTP
+Request also have a setting each that [sends them as written](http-and-network.md#references-in-the-body-and-headers).
 
 ## Which fields expand templates
 
@@ -170,11 +172,15 @@ through byte-for-byte.
 
 | Surface | Expands? | Why |
 | --- | --- | --- |
-| Node **properties** that opt in (HTTP url, file paths, log messages, connection ids…) | ✅ | The authored configuration surface |
+| Node **properties** that opt in (HTTP url, body and headers, file paths, log messages, connection ids…) | ✅ | The authored configuration surface |
 | SQL `query` / `command` | ❌ | Values bind through parameters, never string concatenation |
 | Script bodies, Linq user code | ❌ | Code is code; scripts read variables through their own API |
 | Module **input ports** (default) | ❌ | An input's value is upstream data, not authored text |
 | SQL parameter **values** | ✅ | Resolved, then bound as parameters — never concatenated |
+
+In a property that can hold objects and lists, such as the HTTP body or the JSON node's value, every text inside them is
+expanded; names aren't. Only what the author wrote is searched: a value that a reference brought in is
+never expanded again.
 
 The input-port default is a security boundary, not a convenience: if inputs expanded, an HTTP
 response or database row containing `{{Variable.apiKey}}` could make untrusted data read your
@@ -198,6 +204,10 @@ The designer lints bindings as you edit:
 | `{{nodeId.port}}` naming a node that isn't upstream of this one | ❌ error, with optional fixes: wire it in / pass it via a variable |
 | `{{Variable.x}}` in a node whose input port `x` is wired | ⚠️ warning if `x` is a variable, ❌ error if not — with fixes: use the incoming value / keep the variable / rename it |
 | `{{Variable.item}}` / `index` / `error` inside the matching body | clean |
+
+The checks look inside objects and lists too. Saving a workflow through the API returns `warnings` about references to nodes that
+aren't upstream (`VB002`), and about braces that can't be filled in, such as `{{name}}` or `{{#items}}` (`VB003`).
+An unknown `{{Variable.x}}` isn't reported there, because it can be a global variable or a run input.
 
 Bound values show a 🔗 badge; unresolvable ones show ⚠️ **unresolved** instead, so a broken binding
 never looks wired up. When *every* reference in a value is unresolvable — a Mustache template

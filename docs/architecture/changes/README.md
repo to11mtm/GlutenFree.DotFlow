@@ -15,5 +15,9 @@ when things fail.
 | W4 | Waiting runs leave memory and are continued by one server (cluster) | [w4-park-and-wake.md](w4-park-and-wake.md) |
 | W5 | Waiting runs on a single server | [w5-single-server.md](w5-single-server.md) |
 | W6 | Other systems answer a wait; designer and monitor | [w6-signal-address.md](w6-signal-address.md) |
+| HTTP | The HTTP Request node fills in `{{…}}` in its body and headers | [http-body-bindings.md](http-body-bindings.md) |
+| JSON | The JSON node emits what the designer's JSON editor stores, with `{{…}}` filled in | [json-node-values.md](json-node-values.md) |
 | Stores | The SQL stores use linq2db like their neighbours; what stayed SQL, and why | [linq2db-stores.md](linq2db-stores.md) |
 | Stores | Ids in SQLite ignore case, and writes at the same time no longer fail | [sql-store-ids-and-races.md](sql-store-ids-and-races.md) |
+| Engine | Throughput stays level under steady load | [steady-load.md](steady-load.md) |
+| Fixes | Loops may use their whole limit, and pass-through stops repeating history | [loop-limit-and-passthrough.md](loop-limit-and-passthrough.md) |

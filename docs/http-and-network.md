@@ -79,7 +79,7 @@ Minimal GET request:
   "id": "fetch_user",
   "moduleId": "builtin.http.request",
   "properties": {
-    "url": "https://api.example.com/users/{{userId}}",
+    "url": "https://api.example.com/users/{{Variable.userId}}",
     "method": "GET",
     "timeoutSeconds": 30
   }
@@ -95,11 +95,39 @@ POST with JSON body:
   "properties": {
     "url": "https://api.example.com/orders",
     "method": "POST",
-    "body": { "productId": "{{productId}}", "quantity": 1 },
+    "body": { "productId": "{{Variable.productId}}", "quantity": 1 },
     "contentType": "application/json"
   }
 }
 ```
+
+### References in the body and headers
+
+`{{…}}` is filled in inside every text of `body` and `headers`, also deep inside objects and lists:
+
+```json
+"headers": { "X-Order": "{{input.orderId}}" },
+"body": {
+  "answerAt": "{{address.address}}",
+  "lines": [ { "sku": "{{Variable.sku}}", "note": "Order {{input.orderId}}" } ]
+}
+```
+
+- **A text that is only a reference keeps the type** of the value: a number stays a number, an object is put in as an object.
+- **Names aren't filled in**, neither those of JSON properties nor those of headers.
+- **A reference that can't resolve fails the node**; nothing is sent. The error names the place, such as `body.lines[0].sku`.
+- **What comes from data stays as it is.** A `{{…}}` inside a value that was filled in is not filled in again.
+- **A line break in a header value fails the node**, so data can't add headers of its own.
+
+Prefer an object over a long text with JSON in it: a quotation mark in the data can't break an object.
+
+**To send braces literally**, for example a Mustache template for a mail service, either
+
+- turn on **Send {{…}} in the body as written** (`sendBodyAsWritten`) or **Send {{…}} in the headers as written**
+  (`sendHeadersAsWritten`). Then nothing in that field is changed; or
+- escape single ones as `\{\{`. In JSON the backslash itself is escaped: `"Hi \\{\\{name}}"`.
+
+Saving a workflow returns a warning (`VB003`) about braces that can't be filled in, and the designer offers **escape as literal**.
 
 ### Output Ports
 
@@ -133,7 +161,7 @@ Set `authType` plus the corresponding sub-properties:
 "properties": {
   "url": "https://api.example.com/data",
   "authType": "bearer",
-  "bearerToken": "{{myToken}}"
+  "bearerToken": "{{Variable.myToken}}"
 }
 ```
 
@@ -409,8 +437,8 @@ HttpRequest (GET /items?page=1)
   "url": "https://api.example.com/protected",
   "authType": "oauth2",
   "oauth2TokenUrl": "https://auth.example.com/token",
-  "oauth2ClientId": "{{clientId}}",
-  "oauth2ClientSecret": "{{clientSecret}}",
+  "oauth2ClientId": "{{Variable.clientId}}",
+  "oauth2ClientSecret": "{{Variable.clientSecret}}",
   "oauth2Scope": "read:data",
   "oauth2TokenCacheScope": "pipeline",
   "retryCount": 2,
@@ -434,8 +462,10 @@ On `401 Unauthorized`, the module automatically invalidates the cached token and
 |----------|------|---------|----------|-------------|
 | `url` | `string` | — | ✅ | Absolute request URL. Supports `{{Variable.x}}` / `{{nodeId.port}}` / `{{input.x}}` bindings~ |
 | `method` | `string` | `"GET"` | | HTTP verb: GET/POST/PUT/DELETE/PATCH/HEAD/OPTIONS~ |
-| `headers` | `Dictionary<string,string>` | — | | Custom request headers~ |
-| `body` | `object` | — | | Request body (serialisation controlled by `contentType`)~ |
+| `headers` | `Dictionary<string,string>` | — | | Custom request headers. Values support bindings~ |
+| `sendHeadersAsWritten` | `bool` | `false` | | Sends `{{…}}` in the headers as written~ |
+| `body` | `object` | — | | Request body (serialisation controlled by `contentType`). Supports bindings, also inside objects and lists~ |
+| `sendBodyAsWritten` | `bool` | `false` | | Sends `{{…}}` in the body as written~ |
 | `contentType` | `string` | auto | | Request body media type~ |
 | `timeoutSeconds` | `int` | `30` | | Per-request timeout~ |
 | `authType` | `string` | `"none"` | | Auth strategy: `none`/`basic`/`bearer`/`apikey`/`oauth2`~ |

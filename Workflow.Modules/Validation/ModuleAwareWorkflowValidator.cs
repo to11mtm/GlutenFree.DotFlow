@@ -159,6 +159,9 @@ public sealed class ModuleAwareWorkflowValidator
 
                 // ⚠️ Check 2d (§10.1): {{nodeId.port}} to a node that isn't upstream of this one~
                 warnings.AddRange(NodeReferenceChecker.Check(workflow, node, module));
+
+                // Check 2e: {{…}} that can't be filled in, such as a Mustache template
+                warnings.AddRange(LiteralBraceChecker.Check(workflow, node, module));
             }
         }
 

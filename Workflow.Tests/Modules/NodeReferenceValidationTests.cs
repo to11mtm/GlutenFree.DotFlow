@@ -52,6 +52,32 @@ public sealed class NodeReferenceValidationTests
         warnings[0].Message.Should().Contain("reads node 'b', which isn't upstream of this node");
     }
 
+    [Theory]
+    [InlineData("{{b-1.output == 200}}", true)]
+    [InlineData("{{Variable.n-b-1.output}}", true)]
+    [InlineData("{{a-1.output == 200}}", false)]
+    [InlineData("{{Variable.n-1.5}} {{Math.max(1, 2)}}", false)]
+    [InlineData("{{'b-1.output' + Variable.n}}", false)]
+    [InlineData("{{[1].map(b => b-1.5)}}", false)]
+    public void AHyphenatedNodeInAnExpression_IsCheckedToo(string template, bool warns)
+    {
+        var registry = new InMemoryModuleRegistry(skipValidation: true);
+        registry.RegisterModule(new PassModule("nr.pass"));
+        registry.RegisterModule(new CaptureModule("nr.sink", templatedProperties: new[] { "p" }));
+        var workflow = FindingDefs.Definition(
+            nodes: new[]
+            {
+                FindingDefs.Node("a-1", "nr.pass"),
+                FindingDefs.Node("b-1", "nr.pass"),
+                FindingDefs.Node("sink", "nr.sink", properties: new (string, object?)[] { ("p", template) }),
+            },
+            connections: new[] { FindingDefs.Edge("a-1", "output", "b-1", "input"), FindingDefs.Edge("a-1", "output", "sink", "input") });
+
+        var warnings = new ModuleAwareWorkflowValidator(registry).Validate(workflow).Warnings;
+
+        warnings.Select(w => w.Code).Should().Equal(warns ? new[] { NodeReferenceChecker.Code } : System.Array.Empty<string>());
+    }
+
     [Fact]
     public void ReservedRoots_UnknownNodes_AndEscapedTokens_AreLeftToOtherChecks()
     {

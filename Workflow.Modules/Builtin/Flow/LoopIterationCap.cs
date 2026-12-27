@@ -11,8 +11,8 @@ using Workflow.Core.Models;
 
 /// <summary>
 /// The <c>maxIterations</c> check shared by ForEach and While. A cap below 1 can't run a single
-/// iteration: the loop executor fails before the first one ("exceeded maxIterations limit of 0"),
-/// even for an empty collection. Reported on save as a warning and blocked at run (§9.4).
+/// iteration: the loop executor fails as soon as the first one is due ("exceeded maxIterations
+/// limit of 0"). Reported on save as a warning and blocked at run (§9.4).
 /// </summary>
 internal static class LoopIterationCap
 {

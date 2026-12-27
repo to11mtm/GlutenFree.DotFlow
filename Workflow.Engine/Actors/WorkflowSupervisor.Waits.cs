@@ -94,7 +94,7 @@ public partial class WorkflowSupervisor
         {
             // later
         }
-        else if (this.activeWorkflows.TryGetValue(message.ExecutionId, out var executor))
+        else if (this.activeWorkflows.TryGet(message.ExecutionId, out var executor))
         {
             executor.Forward(message);
         }
@@ -110,7 +110,7 @@ public partial class WorkflowSupervisor
         {
             this.executionRegion.Region.Forward(message);
         }
-        else if (!this.activeWorkflows.ContainsKey(message.ExecutionId) && !this.undecided.ContainsKey(message.ExecutionId))
+        else if (!this.activeWorkflows.Contains(message.ExecutionId) && !this.undecided.ContainsKey(message.ExecutionId))
         {
             this.Take(message.ExecutionId);
         }

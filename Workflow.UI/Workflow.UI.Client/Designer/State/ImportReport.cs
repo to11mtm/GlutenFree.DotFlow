@@ -157,12 +157,7 @@ public static class ImportReport
         {
             foreach (var value in node.Properties?.Values ?? Enumerable.Empty<JsonElement>())
             {
-                if (value.ValueKind != JsonValueKind.String)
-                {
-                    continue;
-                }
-
-                foreach (var name in VariableLint.ReferencedVariableNames(value.GetString()))
+                foreach (var name in VariableLint.ReferencedVariableNames(JsonValues.AllText(value)))
                 {
                     if (!declared.Keys.Contains(name, StringComparer.OrdinalIgnoreCase) && seen.Add(name))
                     {
