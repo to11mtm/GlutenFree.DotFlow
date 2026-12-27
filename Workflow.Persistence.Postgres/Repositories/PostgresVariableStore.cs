@@ -50,8 +50,13 @@ public sealed class PostgresVariableStore : IVariableStore
         var jsonValue = value is not null ? JsonSerializer.Serialize(value, JsonOptions) : null;
         var valueType = value is null ? "null" : value.GetType().FullName ?? value.GetType().Name;
 
-        // CopilotNote: Atomic INSERT ... SELECT MAX(version)+1 prevents race conditions when
-        // multiple writers call SetVariableAsync concurrently — no separate SELECT needed~ 🔒
+        // Writers of one variable take turns, or two of them would read the same highest version. SQL, because the lock
+        // isn't on a row: there may be none yet. It has to come before the insert, which only sees what was saved when it began.
+        await using var tx = await db.BeginTransactionAsync(ct).ConfigureAwait(false);
+        await db.ExecuteAsync(
+            "SELECT pg_advisory_xact_lock(hashtextextended(@variable, 0));",
+            ct,
+            new DataParameter("variable", $"variable {scopeKind} {scopeId} {name}")).ConfigureAwait(false);
         await db.Variables
             .Value(v => v.ScopeKind, scopeKind)
             .Value(v => v.ScopeId, scopeId)
@@ -68,6 +73,7 @@ public sealed class PostgresVariableStore : IVariableStore
             .Value(v => v.UpdatedAt, now)
             .InsertAsync(ct)
             .ConfigureAwait(false);
+        await tx.CommitAsync(ct).ConfigureAwait(false);
     }
 
     /// <inheritdoc/>
@@ -90,18 +96,12 @@ public sealed class PostgresVariableStore : IVariableStore
         }
         else
         {
-            var maxVersion = await db.Variables
-                .Where(v => v.ScopeKind == scopeKind && v.ScopeId == scopeId && v.Name == name)
-                .MaxAsync(v => (int?)v.Version, token: ct)
-                .ConfigureAwait(false);
-
-            if (maxVersion is null)
-            {
-                return null;
-            }
-
+            // Of old rows with the same version (writes at the same time could give two), the later one.
             entity = await db.Variables
-                .FirstOrDefaultAsync(v => v.ScopeKind == scopeKind && v.ScopeId == scopeId && v.Name == name && v.Version == maxVersion.Value, token: ct)
+                .Where(v => v.ScopeKind == scopeKind && v.ScopeId == scopeId && v.Name == name)
+                .OrderByDescending(v => v.Version)
+                .ThenByDescending(v => v.Id)
+                .FirstOrDefaultAsync(token: ct)
                 .ConfigureAwait(false);
         }
 
@@ -164,7 +164,9 @@ public sealed class PostgresVariableStore : IVariableStore
         foreach (var nv in latestVersions)
         {
             var entity = await db.Variables
-                .FirstOrDefaultAsync(v => v.ScopeKind == scopeKind && v.ScopeId == scopeId && v.Name == nv.Name && v.Version == nv.MaxVersion, token: ct)
+                .Where(v => v.ScopeKind == scopeKind && v.ScopeId == scopeId && v.Name == nv.Name && v.Version == nv.MaxVersion)
+                .OrderByDescending(v => v.Id)
+                .FirstOrDefaultAsync(token: ct)
                 .ConfigureAwait(false);
 
             if (entity is not null)

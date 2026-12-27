@@ -210,7 +210,7 @@ public sealed class NatsExecutionHistoryRepository : IExecutionHistoryRepository
         // Every record is its own entry: one per loop iteration / branch and per retry attempt. The
         // key used to be {executionId}-{nodeId}, so later runs overwrote earlier ones. The execution
         // prefix is unchanged, so reads (and anything sweeping by execution) still find them~
-        var key = $"{nodeRecord.ExecutionId}-{nodeRecord.NodeId}-{Guid.NewGuid():N}";
+        var key = $"{nodeRecord.ExecutionId}-{NatsKeyText.Encode(nodeRecord.NodeId)}-{Guid.NewGuid():N}";
 
         await _nodeStore.PutAsync(key, NatsJsonHelper.Serialize(nodeRecord), cancellationToken: ct)
             .ConfigureAwait(false);

@@ -47,7 +47,8 @@ public sealed class SqliteVariableStore : IVariableStore
         var (scopeKind, scopeId) = GetScopeColumns(scope);
         var now = DateTimeOffset.UtcNow.ToString("O");
 
-        // Get next version — MAX(version) + 1 for this scope+name~ 🔢
+        // Takes the write lock before it reads, so that of writes at the same time each gets its own version.
+        await using var tx = await db.BeginTransactionAsync(ct).ConfigureAwait(false);
         var maxVersion = await db.Variables
             .Where(v => v.ScopeKind == scopeKind && v.ScopeId == scopeId && v.Name == name)
             .MaxAsync(v => (int?)v.Version, token: ct)
@@ -68,6 +69,7 @@ public sealed class SqliteVariableStore : IVariableStore
         };
 
         await db.InsertAsync(entity, token: ct).ConfigureAwait(false);
+        await tx.CommitAsync(ct).ConfigureAwait(false);
     }
 
     /// <inheritdoc/>
@@ -92,21 +94,12 @@ public sealed class SqliteVariableStore : IVariableStore
         }
         else
         {
-            // Latest version = MAX(version)~ ✨
-            var maxVersion = await db.Variables
-                .Where(v => v.ScopeKind == scopeKind && v.ScopeId == scopeId && v.Name == name)
-                .MaxAsync(v => (int?)v.Version, token: ct)
-                .ConfigureAwait(false);
-
-            if (maxVersion is null)
-            {
-                return null; // Variable does not exist at all~ 🔍
-            }
-
+            // Of old rows with the same version (writes at the same time could give two), the later one.
             entity = await db.Variables
-                .FirstOrDefaultAsync(
-                    v => v.ScopeKind == scopeKind && v.ScopeId == scopeId && v.Name == name && v.Version == maxVersion.Value,
-                    token: ct)
+                .Where(v => v.ScopeKind == scopeKind && v.ScopeId == scopeId && v.Name == name)
+                .OrderByDescending(v => v.Version)
+                .ThenByDescending(v => v.Id)
+                .FirstOrDefaultAsync(token: ct)
                 .ConfigureAwait(false);
         }
 
@@ -170,10 +163,10 @@ public sealed class SqliteVariableStore : IVariableStore
         foreach (var nameVersion in latestVersions)
         {
             var entity = await db.Variables
-                .FirstOrDefaultAsync(
-                    v => v.ScopeKind == scopeKind && v.ScopeId == scopeId
-                        && v.Name == nameVersion.Name && v.Version == nameVersion.MaxVersion,
-                    token: ct)
+                .Where(v => v.ScopeKind == scopeKind && v.ScopeId == scopeId
+                    && v.Name == nameVersion.Name && v.Version == nameVersion.MaxVersion)
+                .OrderByDescending(v => v.Id)
+                .FirstOrDefaultAsync(token: ct)
                 .ConfigureAwait(false);
 
             if (entity is not null)
