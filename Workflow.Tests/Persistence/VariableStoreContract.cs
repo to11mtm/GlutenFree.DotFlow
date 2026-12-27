@@ -91,6 +91,26 @@ public abstract class VariableStoreContract
         names.Select(n => all[n]?.ToString()).Should().Equal("0 at 0", "1 at 1", "2 at 2", "3 at 3", null);
     }
 
+    [Fact]
+    public async Task Many_who_read_at_the_same_time_each_get_the_values_of_their_scope_as_last_saved()
+    {
+        var name = NewName();
+        var scopes = Enumerable.Range(0, 20).Select(i => Scope(i % 2 == 0 ? VariableScopeKind.Workflow : VariableScopeKind.Execution)).Append(VariableScope.Global).ToArray();
+
+        // Each changes its own scope and reads it, while all others do the same.
+        await Task.WhenAll(scopes.Select((scope, i) => Task.Run(async () =>
+        {
+            for (var round = 0; round < 8; round++)
+            {
+                await this.Variables.SetVariableAsync(scope, name, $"{i} at {round}");
+                var read = await Task.WhenAll(Enumerable.Range(0, 3).Select(_ => this.Variables.GetAllVariablesAsync(scope)));
+                read.Select(all => all[name]!.ToString()).Should().OnlyContain(v => v == $"{i} at {round}");
+            }
+        }))).WaitAsync(TimeSpan.FromSeconds(60));
+
+        (await this.Variables.GetAllVariablesAsync(Scope(VariableScopeKind.Workflow))).Should().BeEmpty();
+    }
+
     [Theory]
     [InlineData(VariableScopeKind.Global)]
     [InlineData(VariableScopeKind.Workflow)]

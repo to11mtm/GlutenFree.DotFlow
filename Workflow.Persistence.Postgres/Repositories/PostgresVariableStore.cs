@@ -27,6 +27,7 @@ public sealed class PostgresVariableStore : IVariableStore
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
     private readonly WorkflowDataConnectionFactory _factory;
+    private readonly ReadQueue<(string Kind, Guid? Id), List<VariableEntity>, IReadOnlyDictionary<string, object?>> _reads;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="PostgresVariableStore"/> class~ 🔌.
@@ -35,6 +36,11 @@ public sealed class PostgresVariableStore : IVariableStore
     public PostgresVariableStore(WorkflowDataConnectionFactory factory)
     {
         _factory = factory ?? throw new ArgumentNullException(nameof(factory));
+        _reads = new ReadQueue<(string Kind, Guid? Id), List<VariableEntity>, IReadOnlyDictionary<string, object?>>(
+            ReadScopesAsync,
+            ToValues,
+            maxReaders: 4,
+            maxKeys: 25);
     }
 
     /// <inheritdoc/>
@@ -191,36 +197,61 @@ public sealed class PostgresVariableStore : IVariableStore
     }
 
     /// <inheritdoc/>
-    public async Task<IReadOnlyDictionary<string, object?>> GetAllVariablesAsync(
-        VariableScope scope,
-        CancellationToken ct = default)
-    {
-        await using var db = _factory.Create();
-        var (scopeKind, scopeId) = GetScopeColumns(scope);
-
-        // One statement, also so that all values are from the same moment. An index has the versions.
-        var latest = db.Variables
-            .Where(v => v.ScopeKind == scopeKind && v.ScopeId == scopeId)
-            .GroupBy(v => v.Name)
-            .Select(g => new { Name = g.Key, Version = g.Max(v => v.Version) });
-        var entities = await db.Variables
-            .Where(v => v.ScopeKind == scopeKind && v.ScopeId == scopeId)
-            .Join(latest, v => new { v.Name, v.Version }, l => new { l.Name, l.Version }, (v, _) => v)
-            .OrderBy(v => v.Id)
-            .ToListAsync(token: ct)
-            .ConfigureAwait(false);
-
-        // Of old rows with the same version (writes at the same time could give two), the later one.
-        var result = new Dictionary<string, object?>();
-        foreach (var entity in entities)
-        {
-            result[entity.Name] = entity.Value is null ? null : JsonSerializer.Deserialize<object?>(entity.Value, JsonOptions);
-        }
-
-        return result;
-    }
+    /// <remarks>Every run reads the global variables and those of its workflow, so those of runs that start at the same time are read together.</remarks>
+    public Task<IReadOnlyDictionary<string, object?>> GetAllVariablesAsync(VariableScope scope, CancellationToken ct = default)
+        => _reads.ReadAsync(GetScopeColumns(scope), ct);
 
     // ── Helpers ──────────────────────────────────────────────────────────────
+
+    // A query for each kind of scope. One for all of them couldn't use the index well, because global variables have no scope id.
+    private async Task<IReadOnlyDictionary<(string Kind, Guid? Id), List<VariableEntity>>> ReadScopesAsync(IReadOnlyList<(string Kind, Guid? Id)> scopes)
+    {
+        await using var db = _factory.Create();
+        var found = new List<VariableEntity>();
+        foreach (var scopesOfKind in scopes.GroupBy(s => s.Kind))
+        {
+            var kind = scopesOfKind.Key;
+            var ids = scopesOfKind.Where(s => s.Id is not null).Select(s => s.Id!.Value).ToArray();
+            var variables = ids.Length == 0
+                ? db.Variables.Where(v => v.ScopeKind == kind && v.ScopeId == null)
+                : db.Variables.Where(v => v.ScopeKind == kind && ids.Contains(v.ScopeId!.Value));
+
+            // One statement, also so that all values of a scope are from the same moment. An index has the versions.
+            found.AddRange(await LatestOf(variables, ids.Length == 0).ToListAsync().ConfigureAwait(false));
+        }
+
+        return found.GroupBy(v => (v.ScopeKind, v.ScopeId)).ToDictionary(g => g.Key, g => g.ToList());
+    }
+
+    // The latest version of each. Of a scope without an id only the name tells them apart: comparing the ids would find nothing, as they are NULL.
+    private static IQueryable<VariableEntity> LatestOf(IQueryable<VariableEntity> variables, bool withoutId)
+    {
+        if (withoutId)
+        {
+            var latest = variables.GroupBy(v => v.Name).Select(g => new { Name = g.Key, Version = g.Max(v => v.Version) });
+            return variables.Join(latest, v => new { v.Name, v.Version }, l => new { l.Name, l.Version }, (v, _) => v).OrderBy(v => v.Id);
+        }
+
+        // They all have one here. Unless told so, linq2db also compares for NULL, and Postgres can't use the index for that.
+        var latestById = variables
+            .GroupBy(v => new { Id = PostgresFunctions.NotNull(v.ScopeId), v.Name })
+            .Select(g => new { g.Key.Id, g.Key.Name, Version = g.Max(v => v.Version) });
+        return variables
+            .Join(latestById, v => new { Id = PostgresFunctions.NotNull(v.ScopeId), v.Name, v.Version }, l => new { l.Id, l.Name, l.Version }, (v, _) => v)
+            .OrderBy(v => v.Id);
+    }
+
+    // Of old rows with the same version (writes at the same time could give two), the later one.
+    private static IReadOnlyDictionary<string, object?> ToValues(List<VariableEntity>? variables)
+    {
+        var values = new Dictionary<string, object?>();
+        foreach (var variable in variables ?? new List<VariableEntity>())
+        {
+            values[variable.Name] = variable.Value is null ? null : JsonSerializer.Deserialize<object?>(variable.Value, JsonOptions);
+        }
+
+        return values;
+    }
 
     private static (string scopeKind, Guid? scopeId) GetScopeColumns(VariableScope scope) =>
         scope.Kind switch
