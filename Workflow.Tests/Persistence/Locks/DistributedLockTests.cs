@@ -64,6 +64,26 @@ public sealed class SqliteDistributedLockTests : DistributedLockContract, IAsync
     }
 
     [Fact]
+    public async Task Expiry_is_stored_in_unix_milliseconds()
+    {
+        var before = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        var lease = (await Lock.TryAcquireAsync("format", TimeSpan.FromMinutes(1)))!;
+        (await ExpiryAsync()).Should().BeInRange(before + 59_000, before + 90_000);
+
+        (await lease.RenewAsync(TimeSpan.FromMinutes(5))).Should().BeTrue();
+        (await ExpiryAsync()).Should().BeInRange(before + 299_000, before + 330_000);
+
+        async Task<long> ExpiryAsync()
+        {
+            await using var conn = new SqliteConnection($"Data Source={_path}");
+            await conn.OpenAsync();
+            await using var cmd = conn.CreateCommand();
+            cmd.CommandText = "SELECT expires_at FROM distributed_locks WHERE name = 'format' AND typeof(expires_at) = 'integer'";
+            return (long)(await cmd.ExecuteScalarAsync())!;
+        }
+    }
+
+    [Fact]
     public async Task Migration_applies_to_an_existing_database_and_keeps_its_data()
     {
         var path = Path.Combine(Path.GetTempPath(), "dotflow-lock-mig-" + Guid.NewGuid().ToString("N") + ".db");

@@ -41,6 +41,32 @@ public sealed class SqliteExecutionOwnershipStoreTests : ExecutionOwnershipStore
     }
 
     [Fact]
+    public async Task Updated_at_keeps_the_format_of_the_columns_default()
+    {
+        var id = Guid.NewGuid();
+        await using var conn = new SqliteConnection($"Data Source={_path}");
+        await conn.OpenAsync();
+        async Task<string> UpdatedAtAsync()
+        {
+            await using var cmd = conn.CreateCommand();
+            cmd.CommandText = $"SELECT updated_at FROM execution_ownership WHERE execution_id = '{id}'";
+            return (string)(await cmd.ExecuteScalarAsync())!;
+        }
+
+        await Store.TryCreateAsync(id, Guid.NewGuid(), "a", resumable: true);
+        var created = await UpdatedAtAsync();
+        await Task.Delay(20);
+        await Store.TrySaveCheckpointAsync(id, "a", 1, [1]);
+        var saved = await UpdatedAtAsync();
+        await Task.Delay(20);
+        await Store.TryClaimAsync(id, "a", "b");
+        var claimed = await UpdatedAtAsync();
+
+        new[] { created, saved, claimed }.Should().OnlyContain(t => System.Text.RegularExpressions.Regex.IsMatch(t, @"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$"));
+        new[] { created, saved, claimed }.Should().BeInAscendingOrder(StringComparer.Ordinal).And.OnlyHaveUniqueItems();
+    }
+
+    [Fact]
     public async Task Migrations_upgrade_an_existing_database_across_the_numbering_gap()
     {
         var path = Path.Combine(Path.GetTempPath(), $"upgrade-{Guid.NewGuid():N}.db");

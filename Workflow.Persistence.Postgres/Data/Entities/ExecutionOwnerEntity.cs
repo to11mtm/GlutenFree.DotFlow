@@ -6,17 +6,43 @@ namespace Workflow.Persistence.Postgres.Data.Entities;
 
 using LinqToDB.Mapping;
 
-/// <summary>Who has a run, enough to delete a parked run's row with it. The rest is <c>PostgresExecutionOwnershipStore</c>'s.</summary>
+/// <summary>Linq2Db entity mapping for the <c>execution_ownership</c> table: which server has a run, and its checkpoint.</summary>
 [Table("execution_ownership")]
 public class ExecutionOwnerEntity
 {
     /// <summary>Gets or sets the run.</summary>
+    [PrimaryKey(0)]
     [Column("execution_id")]
     [NotNull]
     public Guid ExecutionId { get; set; }
+
+    /// <summary>Gets or sets the workflow.</summary>
+    [Column("workflow_id")]
+    [NotNull]
+    public Guid WorkflowId { get; set; }
 
     /// <summary>Gets or sets the owner.</summary>
     [Column("owner")]
     [NotNull]
     public string Owner { get; set; } = string.Empty;
+
+    /// <summary>Gets or sets whether the run can go on from its checkpoint.</summary>
+    [Column("resumable")]
+    [NotNull]
+    public bool Resumable { get; set; }
+
+    /// <summary>Gets or sets the number of the checkpoint; it only goes up.</summary>
+    [Column("sequence")]
+    [NotNull]
+    public long Sequence { get; set; }
+
+    /// <summary>Gets or sets the encrypted checkpoint.</summary>
+    [Column("checkpoint")]
+    [Nullable]
+    public byte[]? Checkpoint { get; set; }
+
+    /// <summary>Gets or sets when the row changed, on the database's clock.</summary>
+    [Column("updated_at")]
+    [NotNull]
+    public DateTimeOffset UpdatedAt { get; set; }
 }

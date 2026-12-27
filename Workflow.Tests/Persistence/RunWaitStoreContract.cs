@@ -213,6 +213,24 @@ public abstract class RunWaitStoreContract
     }
 
     [Fact]
+    public async Task WaitingAgainAtTheSameNode_KeepsWhenItBegan_AndTakesTheNewDeadline()
+    {
+        var run = await this.RunAsync();
+        await this.ParkAsync(run, Now.AddMinutes(10));
+        await this.Waits.TryWakeAsync(run, A);
+
+        // The same moments in other time zones: only the moment may count.
+        var deadline = Now.AddMinutes(20).ToOffset(TimeSpan.FromHours(2));
+        (await this.Waits.TryParkAsync(new ParkedRun(
+            run, A, 2, Yes, new Dictionary<string, DateTimeOffset?> { [Node] = deadline }, Now.AddMinutes(5)))).Should().Be(ParkResult.Parked);
+
+        (await this.Waits.FindDueAsync(Now.AddMinutes(19).ToOffset(TimeSpan.FromHours(5)), 1000)).Should().NotContain(run);
+        (await this.Waits.FindDueAsync(Now.AddMinutes(20).ToOffset(TimeSpan.FromHours(-5)), 1000)).Should().Contain(run);
+        await this.Waits.TryWakeAsync(run, A);
+        (await this.Waits.SettleAsync(run, A, Node, timeOut: false, Now))!.Since.Should().Be(Now);
+    }
+
+    [Fact]
     public async Task EndingAParkedRun_LeavesNothingBehind_AndRefusesAnswers()
     {
         var run = await this.RunAsync();
@@ -287,7 +305,7 @@ public abstract class RunWaitStoreContract
     }
 
     // A run that executes on A.
-    private async Task<Guid> RunAsync()
+    protected async Task<Guid> RunAsync()
     {
         var workflow = await this.Provider.Workflows.CreateAsync(new WorkflowDefinition(
             Guid.Empty, "waits " + Guid.NewGuid(), null, new Version(1, 0), Arr<NodeDefinition>.Empty, Arr<ConnectionDefinition>.Empty, HashMap<string, VariableDefinition>.Empty));

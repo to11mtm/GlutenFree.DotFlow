@@ -31,11 +31,23 @@ public class WorkflowDataConnection : DataConnection
     /// <summary>Gets the <c>audit_log</c> table.</summary>
     public ITable<AuditEntity> AuditLog => this.GetTable<AuditEntity>();
 
-    /// <summary>Gets the <c>run_waits</c> table, by key.</summary>
+    /// <summary>Gets the <c>run_waits</c> table.</summary>
     public ITable<RunWaitEntity> RunWaits => this.GetTable<RunWaitEntity>();
 
-    /// <summary>Gets the <c>execution_ownership</c> table, by key and owner.</summary>
+    /// <summary>Gets the <c>execution_ownership</c> table.</summary>
     public ITable<ExecutionOwnerEntity> ExecutionOwners => this.GetTable<ExecutionOwnerEntity>();
+
+    /// <summary>Gets the <c>distributed_locks</c> table.</summary>
+    public ITable<DistributedLockEntity> DistributedLocks => this.GetTable<DistributedLockEntity>();
+
+    /// <summary>Gets the <c>table_catalog</c> table.</summary>
+    public ITable<TableCatalogEntity> TableCatalog => this.GetTable<TableCatalogEntity>();
+
+    /// <summary>Gets the <c>webhook_registrations</c> table.</summary>
+    public ITable<WebhookRegistrationEntity> WebhookRegistrations => this.GetTable<WebhookRegistrationEntity>();
+
+    /// <summary>Gets the <c>db_connections</c> table.</summary>
+    public ITable<DbConnectionEntity> DbConnections => this.GetTable<DbConnectionEntity>();
 
     /// <summary>Gets the <c>completion_notices</c> table.</summary>
     public ITable<CompletionNoticeEntity> CompletionNotices => this.GetTable<CompletionNoticeEntity>();

@@ -147,6 +147,37 @@ public sealed class PostgresSharedRegistrationTests : IClassFixture<PostgresShar
     }
 
     [Fact]
+    public async Task Ids_are_lowered_by_the_database_so_that_an_id_always_finds_itself()
+    {
+        // .NET and Postgres don't agree on the lower case of this letter.
+        var id = NewId("\u0130d");
+
+        (await Webhooks().RegisterAsync(WebhookRegistration.Create(id, Guid.NewGuid()))).Success.Should().BeTrue();
+        (await Webhooks().GetAsync(id)).Should().NotBeNull();
+        (await Webhooks().RegisterAsync(WebhookRegistration.Create(id, Guid.NewGuid()))).ErrorCode.Should().Be("CONFLICT");
+        (await Webhooks().DeleteAsync(id)).Should().BeTrue();
+
+        await Connections().UpsertAsync(new DbConnectionDescriptor(id, "postgres", Secret));
+        (await Connections().GetAsync(id)).IsSome.Should().BeTrue();
+        (await Connections().DeleteAsync(id)).Should().BeTrue();
+
+        await Catalog().UpsertAsync(new WorkflowTableMetadata(id, id));
+        (await Catalog().ListAsync(id)).Should().ContainSingle();
+        (await Catalog().RemoveAsync(id, id)).Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task Updating_a_webhook_in_another_casing_stores_that_casing()
+    {
+        var id = NewId("Casing");
+        await Webhooks().RegisterAsync(WebhookRegistration.Create(id, Guid.NewGuid()));
+
+        (await Webhooks().UpdateAsync(WebhookRegistration.Create(id.ToUpperInvariant(), Guid.NewGuid()))).Success.Should().BeTrue();
+
+        (await Webhooks().GetAsync(id))!.WebhookId.Should().Be(id.ToUpperInvariant());
+    }
+
+    [Fact]
     public async Task Nodes_that_write_the_same_id_at_once_leave_one_row_and_no_error()
     {
         var id = NewId("Race");

@@ -1,0 +1,33 @@
+﻿// <copyright file="PostgresFunctions.cs" company="GlutenFree">
+// Copyright (c) GlutenFree. All rights reserved.
+// </copyright>
+
+namespace Workflow.Persistence.Postgres.Data;
+
+using LinqToDB;
+using LinqToDB.SqlQuery;
+
+/// <summary>What Postgres can compute and linq2db has no fitting method for. For queries only.</summary>
+internal static class PostgresFunctions
+{
+    /// <summary>Postgres's clock at this moment; <c>now()</c> would be the start of the transaction.</summary>
+    /// <returns>Nothing outside a query.</returns>
+    [Sql.Expression("clock_timestamp()", ServerSideOnly = true, IsNullable = Sql.IsNullableType.NotNullable)]
+    public static DateTimeOffset Clock() => throw new InvalidOperationException("For queries only.");
+
+    /// <summary>Postgres's clock, some seconds from now.</summary>
+    /// <param name="seconds">How many.</param>
+    /// <returns>Nothing outside a query.</returns>
+    [Sql.Expression("(clock_timestamp() + {0} * interval '1 second')", ServerSideOnly = true, IsNullable = Sql.IsNullableType.NotNullable)]
+    public static DateTimeOffset ClockPlus(double seconds) => throw new InvalidOperationException("For queries only.");
+
+    /// <summary>
+    /// Whether two texts have the same lower case in Postgres, as in the unique indexes. Comparing <c>ToLower()</c> won't do:
+    /// linq2db computes it in .NET when the argument is a value, and .NET disagrees with Postgres about some letters.
+    /// </summary>
+    /// <param name="column">The column.</param>
+    /// <param name="value">The value.</param>
+    /// <returns>Nothing outside a query.</returns>
+    [Sql.Expression("lower({0}) = lower({1})", ServerSideOnly = true, IsPredicate = true, Precedence = Precedence.Comparison)]
+    public static bool EqualIgnoringCase(string column, string value) => throw new InvalidOperationException("For queries only.");
+}
