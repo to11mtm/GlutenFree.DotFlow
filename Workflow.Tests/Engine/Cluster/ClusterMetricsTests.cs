@@ -86,6 +86,28 @@ public sealed class ClusterMetricsTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task ARunThatWaitsAndGoesOn_IsActiveOnlyWhileItExecutes_AndStartedOnce()
+    {
+        var node = await this.StartNodeAsync(clustered: true);
+        var (id, cancelled) = (Guid.NewGuid(), Guid.NewGuid());
+        var stream = node.System.EventStream;
+        void Change(ExecutionState from, ExecutionState to) => stream.Publish(new ExecutionStateChanged(id, from, to, DateTimeOffset.UtcNow));
+        Change(ExecutionState.Pending, ExecutionState.Running);
+        Change(ExecutionState.Running, ExecutionState.Waiting);
+        stream.Publish(new ExecutionLeftNode(id));
+        new ParkedRunCancelled(cancelled, "Cancelled by ann", DateTimeOffset.UtcNow).Publish(stream);
+        await Wait.UntilAsync(() => node.Metrics.Snapshot().Cancelled == 1, "the cancelled run to be counted");
+        node.Metrics.Snapshot().Should().Be(new WorkflowMetricsSnapshot(1, 0, 0, 1, 0), because: "a parked run executes nowhere, and one that is cancelled isn't another start");
+
+        Change(ExecutionState.Waiting, ExecutionState.Running);
+        await Wait.UntilAsync(() => node.Metrics.Snapshot().Active == 1, "the run to go on");
+        stream.Publish(new WorkflowCompleted(id, default, TimeSpan.Zero));
+        await Wait.UntilAsync(() => node.Metrics.Snapshot().Completed == 1, "the completion");
+
+        node.Metrics.Snapshot().Should().Be(new WorkflowMetricsSnapshot(1, 1, 0, 1, 0));
+    }
+
+    [Fact]
     public async Task ALeaveForARunThisNodeNeverCounted_ChangesNothing()
     {
         var node = await this.StartNodeAsync(clustered: true);

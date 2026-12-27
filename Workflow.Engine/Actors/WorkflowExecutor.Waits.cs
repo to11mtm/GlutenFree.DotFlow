@@ -13,7 +13,10 @@ using Akka.Actor;
 using Akka.Event;
 using LanguageExt;
 using Workflow.Core.Models;
+using Workflow.Engine.Cluster;
 using Workflow.Engine.Messages;
+using Workflow.Engine.Models;
+using Workflow.Engine.Serialization;
 using Workflow.Engine.Services;
 using Workflow.Persistence.Abstractions;
 
@@ -24,6 +27,10 @@ using Workflow.Persistence.Abstractions;
 /// Only the store says how a wait ended. A message about an answer, the deadline's timer and the regular look are all
 /// just reasons to ask it, so none of them has to be reliable, and answer and deadline can't both win. While a node
 /// waits it has no actor, and it is neither running nor settled, so the run can't complete without it.
+/// <para>
+/// When nothing but waits is left, the run is parked (W4): stored and given up in one transaction. While that is
+/// under way the executor holds back whatever would change the run, because it doesn't know whether the run is still its own.
+/// </para>
 /// </remarks>
 public partial class WorkflowExecutor
 {
@@ -31,6 +38,12 @@ public partial class WorkflowExecutor
 
     private readonly IRunWaits? _runWaits;
     private readonly Dictionary<string, OpenWait> _waits = new(StringComparer.Ordinal);
+
+    // Came while the run was being parked.
+    private readonly List<(object Message, IActorRef Sender)> _held = new();
+    private bool _parking;
+    private bool _parked;
+    private long _parkSequence;
 
     private void HandleNodeWaitRequested(NodeWaitRequested message)
     {
@@ -123,6 +136,7 @@ public partial class WorkflowExecutor
 
         var outcome = message.Outcome!;
         wait.Failures = 0;
+        wait.KnownOpen = outcome.State == WaitState.Open;
         wait.Since = outcome.Since ?? wait.Since;
         if (outcome.State == WaitState.Open)
         {
@@ -191,6 +205,149 @@ public partial class WorkflowExecutor
             new Arr<string>(ports)));
     }
 
+    // ── Parking ──────────────────────────────────────────────────────────────────────────────
+
+    /// <summary>The waits are all that is left of a run stored like this.</summary>
+    private static bool OnlyWaited(ExecutionCheckpoint checkpoint) => checkpoint.Waits.Count > 0 && checkpoint.StartedNodes.Count == 0;
+
+    // Asked after every message; the first conditions are the cheap ones.
+    private void ParkIfOnlyWaiting()
+    {
+        if (_waits.Count == 0 || _runWaits is null || _parking || _parked || _ownershipLost || _isPaused
+            || _context.State != ExecutionState.Running
+            || _runningNodes.Count > 0
+            || _pendingRetryCancellations.Count > 0
+            || _constructs.RunningCount > 0
+            || _errorHandlers.RunningCount > 0
+            || _pendingPersistence > 0 // node records and variables are written by this executor
+            || _beginInFlight
+            || _gate is { HasPending: true } or { IsSaving: true } or { NeedsSave: true })
+        {
+            return;
+        }
+
+        var soon = DateTimeOffset.UtcNow + _lifecycleOptions.ParkAhead;
+        if (_waits.Values.Any(w => w.Over || w.Asking || !w.KnownOpen || w.Deadline <= soon))
+        {
+            return;
+        }
+
+        var checkpoint = BuildCheckpoint(_gate is null ? _parkSequence + 1 : _gate.Sequence + 1);
+        if (checkpoint.NotResumableReason is not null)
+        {
+            return;
+        }
+
+        _parkSequence = checkpoint.Sequence;
+        if (_gate is not null)
+        {
+            _gate.Sequence = checkpoint.Sequence;
+        }
+
+        _parking = true;
+        var waits = _runWaits;
+        var options = _lifecycleOptions;
+        var log = _log;
+        var id = _executionId;
+        var stopping = _recordRetries.Token;
+        Task.Run(
+            async () =>
+            {
+                // Until there is an answer: a call that failed may still have parked the run.
+                for (var attempt = 0; ; attempt++)
+                {
+                    try
+                    {
+                        return new ParkAnswered(await waits.ParkAsync(checkpoint, stopping).ConfigureAwait(false), null);
+                    }
+                    catch (WireSerializationException ex)
+                    {
+                        return new ParkAnswered(ParkResult.WaitOver, ex);
+                    }
+                    catch (Exception ex)
+                    {
+                        var delay = options.RecordBackoff(attempt);
+                        log.Warning("⚠️ Could not put execution {0} aside while it waits: {1}. Trying again in {2}", id, ex.Message, delay);
+                        if (!await DelayAsync(delay, stopping).ConfigureAwait(false))
+                        {
+                            return new ParkAnswered(ParkResult.NotOwned, null); // stopping; nobody reads this
+                        }
+                    }
+                }
+            }).PipeTo(Self);
+    }
+
+    // True when the message must not be handled now.
+    private bool HoldWhileParking(object message)
+    {
+        if (_parked)
+        {
+            // The run isn't ours any more. The parent knows what to do with these.
+            if (message is CancelExecution or WaitAnswered)
+            {
+                Context.Parent.Forward(message);
+            }
+
+            return message is not (StopParked or GetWorkflowStatus or GetProgress);
+        }
+
+        if (_parking && message is CancelExecution or PauseExecution or WaitAnswered or WaitTick)
+        {
+            _held.Add((message, Sender));
+            return true;
+        }
+
+        return false;
+    }
+
+    private void HandleParkAnswered(ParkAnswered message)
+    {
+        _parking = false;
+        var held = _held.ToList();
+        _held.Clear();
+        if (_context.IsTerminal || _ownershipLost)
+        {
+            return;
+        }
+
+        if (message.Error is not null)
+        {
+            FailWorkflow(new InvalidOperationException(
+                $"The execution can't wait here, because it can't be stored: {message.Error.Message}", message.Error));
+            return;
+        }
+
+        switch (message.Result)
+        {
+            case ParkResult.NotOwned:
+                LoseOwnership();
+                return;
+
+            case ParkResult.Parked:
+                _log.Info("💤 Execution {ExecutionId} is put aside until one of its waits is over", _executionId);
+                TransitionExecutionState(ExecutionState.Waiting, DateTimeOffset.UtcNow, "Only waits are left");
+                _parked = true;
+                StopWaitTimers();
+                Context.Parent.Tell(new ExecutionParked(_executionId));
+                foreach (var (waiting, sender) in held.Where(h => h.Message is CancelExecution or WaitAnswered))
+                {
+                    Context.Parent.Tell(waiting, sender);
+                }
+
+                return;
+
+            default:
+                foreach (var (waiting, sender) in held)
+                {
+                    Self.Tell(waiting, sender);
+                }
+
+                // One of them has ended meanwhile. Asking says which.
+                ResumeWaits();
+                return;
+        }
+    }
+
     private void ResumeWaits()
     {
         foreach (var nodeId in _waits.Keys.ToList())
@@ -242,10 +399,15 @@ public partial class WorkflowExecutor
 
         public bool Over { get; set; }
 
+        /// <summary>Whether the store said since that it is open.</summary>
+        public bool KnownOpen { get; set; }
+
         public int Failures { get; set; }
     }
 
     private sealed record WaitTick(string NodeId);
+
+    private sealed record ParkAnswered(ParkResult Result, Exception? Error);
 
     private sealed record WaitAsked(string NodeId, WaitOutcome? Outcome, Exception? Error);
 }

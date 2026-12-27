@@ -4,6 +4,7 @@
 
 namespace Workflow.Engine.Cluster;
 
+using Workflow.Engine.Models;
 using Workflow.Engine.Services;
 using Workflow.Persistence.Abstractions;
 
@@ -14,18 +15,30 @@ public sealed class RunWaits : IRunWaits
     private readonly Guid executionId;
     private readonly string owner;
     private readonly IExecutionCheckpointProtector protector;
+    private readonly ExecutionCheckpointCodec codec;
 
     /// <summary>Initializes a new instance of the <see cref="RunWaits"/> class.</summary>
     /// <param name="store">The store.</param>
     /// <param name="executionId">The execution.</param>
     /// <param name="owner">This node's owner string.</param>
-    /// <param name="protector">Decrypts answers.</param>
-    public RunWaits(IRunWaitStore store, Guid executionId, string owner, IExecutionCheckpointProtector protector)
+    /// <param name="protector">Decrypts answers and encrypts checkpoints.</param>
+    /// <param name="codec">Serializes checkpoints.</param>
+    public RunWaits(IRunWaitStore store, Guid executionId, string owner, IExecutionCheckpointProtector protector, ExecutionCheckpointCodec codec)
     {
         this.store = store;
         this.executionId = executionId;
         this.owner = owner;
         this.protector = protector;
+        this.codec = codec;
+    }
+
+    /// <inheritdoc/>
+    public Task<ParkResult> ParkAsync(ExecutionCheckpoint checkpoint, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(checkpoint);
+        var bytes = this.protector.Protect(this.codec.Serialize(checkpoint));
+        return this.store.TryParkAsync(
+            new ParkedRun(this.executionId, this.owner, checkpoint.Sequence, bytes, checkpoint.Waits, DateTimeOffset.UtcNow), cancellationToken);
     }
 
     /// <inheritdoc/>

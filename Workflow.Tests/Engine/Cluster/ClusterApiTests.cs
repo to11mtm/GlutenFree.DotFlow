@@ -8,9 +8,16 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Net.Sockets;
 using System.Text.Json;
+using Akka.Actor;
 using FluentAssertions;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Extensions.DependencyInjection;
+using Workflow.Engine.Cluster;
+using Workflow.Engine.Messages;
+using Workflow.Modules.Abstractions;
+using Workflow.Modules.Builtin.Flow;
+using Workflow.Persistence.Abstractions;
 using Xunit;
 
 /// <summary>Phase 4.4.7 — the status endpoint and readiness with clustering on and off.</summary>
@@ -74,6 +81,42 @@ public sealed class ClusterApiTests
     }
 
     [Fact]
+    public async Task ClusteringOn_AWaitingRun_ShowsAsWaiting_AndAnAnswerCompletesIt()
+    {
+        // Plan 14, W4, with everything the server wires up itself. The node isn't in the module list before W5.
+        var port = FreePort();
+        using var host = new Host(
+            ("Persistence:ConnectionString", TestSqlite.InMemory()),
+            ("Cluster:Enabled", "true"),
+            ("Cluster:Hostname", "127.0.0.1"),
+            ("Cluster:Port", port.ToString()),
+            ("Cluster:SeedNodes:0", $"akka.tcp://dotflow@127.0.0.1:{port}"),
+            ("Cluster:MinimumMembers", "1"))
+        {
+            ExtraServices = s => s.AddSingleton<IWorkflowModule>(new WaitModule()),
+        };
+        var client = host.CreateClient();
+        var definition = Workflow.Tests.Findings.FindingDefs.Definition(
+            new[] { Workflow.Tests.Findings.FindingDefs.Node("approval", WaitModule.Id, new[] { ("deadline", (object?)"2d") }) });
+        var workflow = await host.Server.Services.GetRequiredService<IWorkflowRepository>().CreateAsync(definition);
+
+        var started = await client.PostAsJsonAsync($"/api/v1/workflows/{workflow}/execute", new { });
+        started.StatusCode.Should().Be(HttpStatusCode.Accepted);
+        var run = (await started.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("executionId").GetGuid();
+        async Task<bool> Is(string state) => (await client.GetFromJsonAsync<JsonElement>($"/api/v1/executions/{run}/detail")).GetProperty("state").GetString() == state;
+        await ClusterHarness.Eventually(() => Is("Waiting"));
+        (await client.GetFromJsonAsync<JsonElement>($"/api/v1/executions/{run}")).GetProperty("state").GetString().Should().Be("Waiting");
+
+        var services = host.Server.Services;
+        var answer = services.GetRequiredService<IExecutionCheckpointProtector>().Protect("\"yes\""u8.ToArray());
+        await services.GetRequiredService<IPersistenceProvider>().RunWaits!.SignalAsync(run, "approval", answer, DateTimeOffset.UtcNow);
+        services.GetRequiredService<Workflow.Api.Webhooks.WorkflowSupervisorActorRef>().ActorRef.Tell(new WaitAnswered(run, "approval"));
+
+        await ClusterHarness.Eventually(() => Is("Completed"));
+        (await client.GetFromJsonAsync<JsonElement>($"/api/v1/executions/{run}")).GetProperty("outputs").GetProperty("approval.received").GetString().Should().Be("yes");
+    }
+
+    [Fact]
     public async Task ClusteringOn_AnAnonymousCallerWhenAuthIsRequired_GetsNoClusterSection()
     {
         var port = FreePort();
@@ -118,12 +161,16 @@ public sealed class ClusterApiTests
 
         public Host(params (string Key, string Value)[] settings) => this.settings = settings;
 
+        public Action<IServiceCollection>? ExtraServices { get; init; }
+
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
             foreach (var (key, value) in this.settings)
             {
                 builder.UseSetting(key, value);
             }
+
+            builder.ConfigureServices(s => this.ExtraServices?.Invoke(s));
         }
     }
 }

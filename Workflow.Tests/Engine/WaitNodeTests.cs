@@ -48,6 +48,9 @@ public sealed class WaitNodeTests : TestKit, IAsyncLifetime
     private Func<IRunWaits, IRunWaits?> waits = w => w;
     private TimeSpan poll = Never;
 
+    // These tests are about a run that stays in memory, unless they say otherwise.
+    private TimeSpan stay = TimeSpan.FromDays(100_000);
+
     private IRunWaitStore Store => this.store.RunWaits!;
 
     public async Task InitializeAsync()
@@ -111,7 +114,7 @@ public sealed class WaitNodeTests : TestKit, IAsyncLifetime
     public async Task AnAnswerNobodyToldTheRunAbout_IsFoundAnyway()
     {
         this.poll = TimeSpan.FromMilliseconds(200);
-        var (executor, probe) = this.Launch(this.Approval(null));
+        var (executor, probe) = this.Launch(this.Approval("4000d"));
         await this.WaitingAsync(executor);
 
         await this.AnswerAsync("1");
@@ -285,7 +288,7 @@ public sealed class WaitNodeTests : TestKit, IAsyncLifetime
     {
         if (answer is null)
         {
-            this.waits = w => new RunWaits(this.Store, this.id, Owner, new Broken());
+            this.waits = w => new RunWaits(this.Store, this.id, Owner, new Broken(), ExecutionCheckpointCodec.Default);
         }
 
         await this.AnswerAsync(answer ?? "1");
@@ -341,11 +344,12 @@ public sealed class WaitNodeTests : TestKit, IAsyncLifetime
                 TerminalGracePeriod = TimeSpan.FromSeconds(5),
                 RecordRetryDelay = TimeSpan.FromMilliseconds(50),
                 WaitPollInterval = this.poll,
+                ParkAhead = this.stay,
             });
         });
         var probe = this.CreateTestProbe();
         var executor = probe.ChildActorOf(WorkflowExecutor.Props(
-            this.id, definition, new Dictionary<string, object?>(), services, null, sink, from, null, this.waits(new RunWaits(this.Store, this.id, Owner, this.protector))));
+            this.id, definition, new Dictionary<string, object?>(), services, null, sink, from, null, this.waits(new RunWaits(this.Store, this.id, Owner, this.protector, ExecutionCheckpointCodec.Default))));
         executor.Tell(new StartExecution(this.id));
         return (executor, probe);
     }
@@ -470,6 +474,9 @@ public sealed class WaitNodeTests : TestKit, IAsyncLifetime
             Interlocked.Increment(ref this.asked);
             return Interlocked.Decrement(ref this.Failures) >= 0 ? throw new TimeoutException("away") : this.inner!.SettleAsync(nodeId, timeOut, cancellationToken);
         }
+
+        public Task<ParkResult> ParkAsync(ExecutionCheckpoint checkpoint, CancellationToken cancellationToken = default)
+            => this.inner!.ParkAsync(checkpoint, cancellationToken);
     }
 
     private sealed class Broken : IExecutionCheckpointProtector

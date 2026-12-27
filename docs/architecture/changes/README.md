@@ -12,3 +12,4 @@ when things fail.
 | W1 | Checkpoints can hold waits and stay readable after an upgrade | [w1-checkpoint-upgrades.md](w1-checkpoint-upgrades.md) |
 | W2 | The store for waiting runs: park, answer, wake | [w2-wait-store.md](w2-wait-store.md) |
 | W3 | A node that waits for an answer or a deadline | [w3-wait-node.md](w3-wait-node.md) |
+| W4 | Waiting runs leave memory and are continued by one server (cluster) | [w4-park-and-wake.md](w4-park-and-wake.md) |

@@ -16,6 +16,7 @@ using Microsoft.Extensions.Logging;
 using Workflow.Api.Observability;
 using Workflow.Api.Webhooks;
 using Workflow.Core.Models;
+using Workflow.Engine.Cluster;
 using Workflow.Engine.Messages;
 using Workflow.Persistence.Abstractions;
 using Workflow.Persistence.Models;
@@ -257,12 +258,19 @@ public sealed class ActorWorkflowExecutionService : IWorkflowExecutionService
 
         var cancel = new CancelExecution(executionId, change.Actor);
 
-        // Accepted but not begun, and no executor to tell: end the record, and whoever would still begin it doesn't.
-        if (!live && status.State == ExecutionState.Pending
+        // Accepted but not begun, or stored while it waits, and no executor to tell: end the record, and whoever would
+        // still begin or continue it doesn't.
+        var now = DateTimeOffset.UtcNow;
+        if (!live && status.State is ExecutionState.Pending or ExecutionState.Waiting
             && await this.history
-                .EndExecutionAsync(executionId, ExecutionState.Cancelled, DateTimeOffset.UtcNow, cancel.Description, onlyFrom: ExecutionState.Pending, ct: ct)
+                .EndExecutionAsync(executionId, ExecutionState.Cancelled, now, cancel.Description, onlyFrom: status.State, ct: ct)
                 .ConfigureAwait(false) == EndExecutionResult.Ended)
         {
+            if (status.State == ExecutionState.Waiting)
+            {
+                this.supervisor.ActorRef.Tell(new ParkedRunCancelled(executionId, cancel.Description, now));
+            }
+
             return true;
         }
 

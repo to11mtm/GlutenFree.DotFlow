@@ -62,6 +62,16 @@ public interface IRunWaitStore
     /// <returns>Whether the caller has it.</returns>
     Task<bool> TryWakeAsync(Guid executionId, string owner, CancellationToken ct = default);
 
+    /// <summary>
+    /// Puts a run back that <see cref="TryWakeAsync"/> gave to this node, as it was parked. For a wake that went wrong before
+    /// anything ran: the run is woken again later.
+    /// </summary>
+    /// <param name="executionId">The run.</param>
+    /// <param name="owner">The node that took it.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns><c>false</c> when this node doesn't have it, so there is nothing to put back.</returns>
+    Task<bool> TryReturnAsync(Guid executionId, string owner, CancellationToken ct = default);
+
     /// <summary>Lists the parked runs that can go on: one of their waits has an answer, or its deadline has passed.</summary>
     /// <param name="now">The time.</param>
     /// <param name="limit">The most runs to return.</param>

@@ -43,6 +43,11 @@ public partial class WorkflowExecutor
     /// <inheritdoc/>
     protected override bool AroundReceive(Receive receive, object message)
     {
+        if (HoldWhileParking(message))
+        {
+            return true;
+        }
+
         var handled = base.AroundReceive(receive, message);
         if (_gate is not null)
         {
@@ -54,6 +59,7 @@ public partial class WorkflowExecutor
             }
         }
 
+        ParkIfOnlyWaiting();
         return handled;
     }
 
@@ -311,7 +317,7 @@ public partial class WorkflowExecutor
             started.Add(nodeId);
         }
 
-        foreach (var key in _gate!.Pending.Concat(_gate.Deferred).Where(k => !CheckpointGate.IsConstructKey(k)))
+        foreach (var key in (_gate is null ? Array.Empty<string>() : _gate.Pending.Concat(_gate.Deferred)).Where(k => !CheckpointGate.IsConstructKey(k)))
         {
             started.Add(key);
         }
@@ -332,7 +338,7 @@ public partial class WorkflowExecutor
             return $"'{construct}' (a loop, parallel, try/catch or transaction) is running";
         }
 
-        if (_gate!.Pending.FirstOrDefault(CheckpointGate.IsConstructKey) is { } starting)
+        if (_gate?.Pending.FirstOrDefault(CheckpointGate.IsConstructKey) is { } starting)
         {
             return $"'{CheckpointGate.NodeOf(starting)}' (a loop, parallel, try/catch or transaction) is about to start";
         }
@@ -373,8 +379,9 @@ public partial class WorkflowExecutor
         if (ValidateResume(checkpoint) is { } problem)
         {
             _log.Error("❌ Execution {ExecutionId} can't be resumed: {Problem}", _executionId, problem);
-            FailWorkflow(new InvalidOperationException(
-                $"The execution could not be resumed after a node failure: {problem}"));
+            FailWorkflow(new InvalidOperationException(OnlyWaited(checkpoint)
+                ? $"The execution could not go on after its wait: {problem}"
+                : $"The execution could not be resumed after a node failure: {problem}"));
             return;
         }
 
@@ -385,7 +392,13 @@ public partial class WorkflowExecutor
             checkpoint.StartedNodes.Count);
 
         RestoreFrom(checkpoint);
-        TransitionExecutionState(ExecutionState.Running, DateTimeOffset.UtcNow, "Execution resumed after a node failure");
+        if (OnlyWaited(checkpoint))
+        {
+            // It says "going on", not "started": whoever counts or shows starts has seen this run start.
+            _context = _context.WithState(ExecutionState.Waiting, DateTimeOffset.UtcNow, "Stored while it waited");
+        }
+
+        TransitionExecutionState(ExecutionState.Running, DateTimeOffset.UtcNow, "Execution resumed");
         _executionTimer.Start();
 
         // The redactor needs the stored secret names too, or a stored secret could reach the history~
@@ -596,6 +609,7 @@ public partial class WorkflowExecutor
             StartTime = Option<DateTimeOffset>.Some(checkpoint.StartedAt),
         };
 
+        _parkSequence = checkpoint.Sequence;
         if (_gate is not null)
         {
             _gate.Sequence = checkpoint.Sequence;

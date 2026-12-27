@@ -26,7 +26,8 @@ using Workflow.Persistence.Models;
 /// </para>
 /// <para>
 /// An entity with no run answers status and cancel with "not found" and passivates, as the supervisor does.
-/// It passivates a run only once the run is over; there is no idle passivation.
+/// It passivates a run once the run is over, or parked: stored with only waits left, and owned by nobody. There is
+/// no idle passivation.
 /// </para>
 /// </remarks>
 public sealed class ExecutionEntity : ReceiveActor, IWithUnboundedStash
@@ -49,6 +50,13 @@ public sealed class ExecutionEntity : ReceiveActor, IWithUnboundedStash
 
     // A create or claim is in flight: the row may already name this node although ownsRow is still false.
     private bool acquiring;
+
+    // That claim takes a parked run. It goes back to being parked if it can't be started here, and isn't released.
+    private bool waking;
+
+    // The executor parked the run; what comes for it now is for whoever has it next.
+    private bool parked;
+    private readonly List<(object Message, IActorRef Sender)> afterParking = new();
 
     // The previous owner handed the run over (a planned stop or a moved shard), rather than dying with it.
     private bool recoveredFromRelease;
@@ -96,7 +104,7 @@ public sealed class ExecutionEntity : ReceiveActor, IWithUnboundedStash
         {
             // The reply of the create or claim will find nobody. If it went through, the row would name a live node
             // that does not run it, and nobody would recover it.
-            _ = ReleaseAsync(this.services, this.executionId, this.owner);
+            _ = this.waking ? ReturnAsync(this.services, this.executionId, this.owner) : ReleaseAsync(this.services, this.executionId, this.owner);
         }
 
         base.PostStop();
@@ -158,6 +166,20 @@ public sealed class ExecutionEntity : ReceiveActor, IWithUnboundedStash
         }
     }
 
+    // Parked again, as if it had never been taken. False when the store is down.
+    private static async Task<bool> ReturnAsync(ExecutionPlacementServices services, Guid id, string owner)
+    {
+        try
+        {
+            await services.RunWaits!.TryReturnAsync(id, owner).ConfigureAwait(false);
+            return true;
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+    }
+
     // ── Idle: no run yet ─────────────────────────────────────────────────────────────────────
 
     private void Idle()
@@ -165,7 +187,9 @@ public sealed class ExecutionEntity : ReceiveActor, IWithUnboundedStash
         this.Receive<PlaceExecution>(this.OnPlace);
         this.Receive<RecoverExecution>(this.OnRecover);
         this.Receive<GetWorkflowStatus>(m => this.NotFound(m, passivate: true));
-        this.Receive<CancelExecution>(m => this.NotFound(m, passivate: true));
+        this.Receive<CancelExecution>(this.OnCancelParked);
+        this.Receive<WakeExecution>(m => this.OnWake(m.ExecutionId));
+        this.Receive<WaitAnswered>(m => this.OnWake(m.ExecutionId));
     }
 
     // Passivating is for an entity with nothing to do. One that is finishing has a FailRun or a row removal in
@@ -335,7 +359,7 @@ public sealed class ExecutionEntity : ReceiveActor, IWithUnboundedStash
             sink,
             resumeFrom,
             () => StillOwnedAsync(svc, id, ownerString, CancellationToken.None),
-            svc.RunWaits is { } waits ? new RunWaits(waits, id, ownerString, svc.Protector) : null));
+            svc.RunWaits is { } waits ? new RunWaits(waits, id, ownerString, svc.Protector, svc.Codec) : null));
         this.executor = Context.ActorOf(props, $"executor-{this.executionId:N}");
         Context.Watch(this.executor);
         this.Become(this.Running);
@@ -347,8 +371,19 @@ public sealed class ExecutionEntity : ReceiveActor, IWithUnboundedStash
     private void Running()
     {
         this.Receive<GetWorkflowStatus>(m => this.executor!.Forward(m));
+        this.Receive<ExecutionParked>(_ =>
+        {
+            this.parked = true;
+            this.executor!.Tell(StopParked.Instance);
+        });
         this.Receive<CancelExecution>(m =>
         {
+            if (this.parked)
+            {
+                this.afterParking.Add((m, this.Sender));
+                return;
+            }
+
             this.cancellation ??= m.Description; // the executor acts on the first one
             this.executor!.Forward(m);
         });
@@ -369,6 +404,23 @@ public sealed class ExecutionEntity : ReceiveActor, IWithUnboundedStash
         this.Receive<ExecutionEndRecorded>(_ => this.SettleThenLeave());
         this.Receive<EndSettled>(_ => this.OnEndSettled());
         this.Receive<PlaceExecution>(m => this.Sender.Tell(AlreadyStarted(m)));
+        this.Receive<WaitAnswered>(m =>
+        {
+            if (this.parked)
+            {
+                this.afterParking.Add((m, this.Sender));
+                return;
+            }
+
+            this.executor!.Forward(m);
+        });
+        this.Receive<WakeExecution>(m =>
+        {
+            if (this.parked)
+            {
+                this.afterParking.Add((m, this.Sender)); // else it runs already
+            }
+        });
         this.Receive<RecoverExecution>(_ => { /* we hold this run: the dead owner's claim is stale */ });
         this.Receive<Terminated>(t =>
         {
@@ -382,6 +434,12 @@ public sealed class ExecutionEntity : ReceiveActor, IWithUnboundedStash
         this.Receive<ExecutorStopped>(_ =>
         {
             this.executor = null;
+            if (this.parked)
+            {
+                this.LeaveParked();
+                return;
+            }
+
             this.BecomeFinishing();
             if (!this.terminal)
             {
@@ -397,6 +455,33 @@ public sealed class ExecutionEntity : ReceiveActor, IWithUnboundedStash
 
         // Anything else from the executor (progress, pause notices, ...) is of no interest here.
         this.ReceiveAny(_ => { });
+    }
+
+    // The run is in the store and nobody has it. Whatever still comes here goes back to the shard, which keeps it for the
+    // next entity of this run: this one is on its way out.
+    private void LeaveParked()
+    {
+        this.ownsRow = false;
+        this.Leave();
+        this.PublishLeft();
+        this.Passivate();
+        foreach (var (message, sender) in this.afterParking)
+        {
+            Context.Parent.Tell(message, sender);
+        }
+
+        this.afterParking.Clear();
+        this.Become(() =>
+        {
+            this.ReceiveAny(m =>
+            {
+                if (m is CancelExecution or WakeExecution or WaitAnswered or GetWorkflowStatus or PlaceExecution or RecoverExecution)
+                {
+                    Context.Parent.Forward(m);
+                }
+            });
+        });
+        this.Stash.UnstashAll();
     }
 
     // What the executor said about how the run ended (the error already redacted), kept so the entity can finish
@@ -584,6 +669,115 @@ public sealed class ExecutionEntity : ReceiveActor, IWithUnboundedStash
         this.Leave();
     }
 
+    // ── Parked runs ──────────────────────────────────────────────────────────────────────────
+
+    // Nobody executes this run. If it is parked it ends here; anything else is unknown, as before.
+    private void OnCancelParked(CancelExecution cancel)
+    {
+        var requester = this.Sender;
+        var svc = this.services;
+        var token = this.stopping.Token;
+        this.Become(() =>
+        {
+            this.Receive<ParkedCancelTried>(this.OnCancelParkedTried);
+            this.ReceiveAny(_ => this.Stash.Stash());
+        });
+        Task.Run(async () =>
+        {
+            for (var attempt = 0; ; attempt++)
+            {
+                var now = DateTimeOffset.UtcNow;
+                try
+                {
+                    var result = await svc.History.EndExecutionAsync(
+                        cancel.ExecutionId, ExecutionState.Cancelled, now, cancel.Description, onlyFrom: ExecutionState.Waiting, ct: token).ConfigureAwait(false);
+                    return new ParkedCancelTried(result == EndExecutionResult.Ended, now, cancel, requester);
+                }
+                catch (Exception)
+                {
+                    try
+                    {
+                        await Task.Delay(svc.Options.Backoff(attempt), token).ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        return new ParkedCancelTried(false, now, cancel, requester);
+                    }
+                }
+            }
+        }).PipeTo(this.Self);
+    }
+
+    private void OnCancelParkedTried(ParkedCancelTried tried)
+    {
+        if (tried.Ended)
+        {
+            this.log.Info("Execution {0} was cancelled while it waited", tried.Cancel.ExecutionId);
+            new ParkedRunCancelled(tried.Cancel.ExecutionId, tried.Cancel.Description, tried.At).Publish(Context.System.EventStream);
+        }
+        else
+        {
+            tried.Requester.Tell(new Status.Failure(new InvalidOperationException($"Execution {tried.Cancel.ExecutionId} not found")));
+        }
+
+        this.Become(this.Idle);
+        this.Stash.UnstashAll();
+        this.Passivate();
+    }
+
+    private void OnWake(Guid id)
+    {
+        if (this.services.RunWaits is not { } waits || !this.services.Drain.TryEnter())
+        {
+            // Draining: the next scan asks again, until the shard has moved.
+            this.Passivate();
+            return;
+        }
+
+        this.counted = true;
+        this.executionId = id;
+        var svc = this.services;
+        var ownerString = this.owner;
+        var token = this.stopping.Token;
+        this.acquiring = true;
+        this.waking = true;
+        this.Become(this.Recovering);
+
+        Task.Run(async () =>
+        {
+            try
+            {
+                if (!await waits.TryWakeAsync(id, ownerString).ConfigureAwait(false))
+                {
+                    return new Claimed(false, null, null, null);
+                }
+
+                token.ThrowIfCancellationRequested();
+                var row = await svc.Ownership.GetAsync(id).ConfigureAwait(false);
+                var history = await svc.History.GetExecutionAsync(id).ConfigureAwait(false);
+                return new Claimed(true, row, history, null);
+            }
+            catch (Exception ex)
+            {
+                // It may be ours by now without anybody running it. Nobody looks after a run of a live node, so keep
+                // trying to put it back; when this entity stops, PostStop tries once more.
+                for (var attempt = 0; !await ReturnAsync(svc, id, ownerString).ConfigureAwait(false); attempt++)
+                {
+                    try
+                    {
+                        await Task.Delay(svc.Options.Backoff(attempt), token).ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        break;
+                    }
+                }
+
+                return new Claimed(false, null, null, ex);
+            }
+        }).PipeTo(this.Self);
+    }
+
     // ── Recover ─────────────────────────────────────────────────────────────────────────────
 
     private void OnRecover(RecoverExecution recover)
@@ -659,6 +853,13 @@ public sealed class ExecutionEntity : ReceiveActor, IWithUnboundedStash
                 this.log.Warning("Recovery of execution {0} failed: {1}", this.executionId, claimed.Error.Message);
             }
 
+            if (this.waking)
+            {
+                // It isn't parked any more, or it is again. What came meanwhile (a cancel) is for its next entity.
+                this.LeaveParked();
+                return;
+            }
+
             // Someone else claimed it, or it is gone: nothing to do.
             this.BecomeFinishing();
             this.Passivate();
@@ -666,14 +867,16 @@ public sealed class ExecutionEntity : ReceiveActor, IWithUnboundedStash
         }
 
         this.ownsRow = true;
-        var plan = RecoveryPlanner.Decide(this.executionId, claimed.Row, claimed.History, this.services.Protector, this.services.Codec, this.recoveredFromRelease);
+        var plan = this.waking
+            ? RecoveryPlanner.DecideWake(this.executionId, claimed.Row, claimed.History, this.services.Protector, this.services.Codec)
+            : RecoveryPlanner.Decide(this.executionId, claimed.Row, claimed.History, this.services.Protector, this.services.Codec, this.recoveredFromRelease);
         switch (plan)
         {
             case RecoveryPlan.Resume resume:
                 try
                 {
                     var checkpoint = resume.Checkpoint;
-                    this.log.Info("Resuming execution {0} from checkpoint {1}", this.executionId, checkpoint.Sequence);
+                    this.log.Info(this.waking ? "Execution {0} goes on after its wait, from checkpoint {1}" : "Resuming execution {0} from checkpoint {1}", this.executionId, checkpoint.Sequence);
                     var inputs = new Dictionary<string, object?>(checkpoint.Inputs);
                     this.StartExecutor(checkpoint.Definition, inputs, checkpoint.StartOptions, checkpoint);
                     this.executor!.Tell(new StartExecution(this.executionId));
@@ -763,7 +966,7 @@ public sealed class ExecutionEntity : ReceiveActor, IWithUnboundedStash
         // The same events a run that failed here would have published, so live viewers see the end.
         var duration = written.StartedAt is { } started ? written.Now - started : TimeSpan.Zero;
         var stream = Context.System.EventStream;
-        stream.Publish(new ExecutionStateChanged(this.executionId, ExecutionState.Running, ExecutionState.Failed, written.Now));
+        stream.Publish(new ExecutionStateChanged(this.executionId, this.waking ? ExecutionState.Waiting : ExecutionState.Running, ExecutionState.Failed, written.Now));
         stream.Publish(new WorkflowFailed(
             this.executionId,
             new InvalidOperationException(written.Reason),
@@ -795,6 +998,8 @@ public sealed class ExecutionEntity : ReceiveActor, IWithUnboundedStash
     private sealed record Claimed(bool Ok, ExecutionOwnership? Row, ExecutionRecord? History, Exception? Error);
 
     private sealed record FailureWritten(bool Ok, DateTimeOffset Now, DateTimeOffset? StartedAt, Guid WorkflowId, string Reason, Exception? Error);
+
+    private sealed record ParkedCancelTried(bool Ended, DateTimeOffset At, CancelExecution Cancel, IActorRef Requester);
 
     private sealed record RowSettled(Exception? Error);
 

@@ -33,6 +33,9 @@ public interface IWorkflowMetrics
     /// <summary>Gets a snapshot of the current counter values~ 📊.</summary>
     /// <returns>An immutable snapshot.</returns>
     WorkflowMetricsSnapshot Snapshot();
+
+    /// <summary>Records that a run which was started before goes on here: it is active again, and not another start.</summary>
+    void RecordContinued();
 }
 
 /// <summary>

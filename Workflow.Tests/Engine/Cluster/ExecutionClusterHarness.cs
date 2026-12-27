@@ -68,6 +68,8 @@ public sealed class ClusterHarness : IAsyncDisposable
 
     public IExecutionHistoryRepository History => this.provider.ExecutionHistory;
 
+    public IRunWaitStore Waits => this.provider.RunWaits!;
+
     public static async Task<ClusterHarness> CreateAsync()
     {
         var harness = new ClusterHarness();
@@ -116,7 +118,7 @@ public sealed class ClusterHarness : IAsyncDisposable
             options.Roles.AddRange(roles);
         }
 
-        var first = this.Nodes.Count == 0;
+        var first = this.Nodes.All(n => n.Killed);
         if (!first)
         {
             options.SeedNodes.Add(this.Nodes.First(n => !n.Killed).System.AsCluster().SelfAddress.ToString());
@@ -235,6 +237,7 @@ public sealed class TestNode
         this.System = system;
         this.Ownership = new GuardedOwnershipStore(harness.Ownership, this);
         this.History = new GuardedHistory(harness.History, this);
+        this.Waits = new GuardedWaits(harness.Waits, this);
     }
 
     public string Name { get; }
@@ -248,6 +251,11 @@ public sealed class TestNode
     public GuardedOwnershipStore Ownership { get; }
 
     public GuardedHistory History { get; }
+
+    public GuardedWaits Waits { get; }
+
+    /// <summary>Gets or sets the options of real executors; with them the node runs workflows for real (set before <see cref="StartSharding"/>).</summary>
+    public ExecutorLifecycleOptions? RealExecutors { get; set; }
 
     public IActorRef Region { get; private set; } = ActorRefs.Nobody;
 
@@ -278,15 +286,26 @@ public sealed class TestNode
         var di = new ServiceCollection();
         di.AddSingleton<WorkflowValidator>();
         di.AddSingleton<IModuleRegistry>(registry);
+        if (this.RealExecutors is { } real)
+        {
+            di.AddSingleton(real);
+            di.AddSingleton<IExecutionHistoryRepository>(this.History);
+            this.ExecutorOverride = start =>
+            {
+                this.harness.Starts.Enqueue(new ExecutorStarted(this.Name, start.ExecutionId, start.ResumeFrom?.Sequence));
+                return ExecutorPropsFactories.Default(start);
+            };
+        }
 
         this.Services = new ExecutionPlacementServices
         {
             Ownership = this.Ownership,
             History = this.History,
+            RunWaits = this.Waits,
             ServiceProvider = di.BuildServiceProvider(),
             ExecutorProps = start => (this.ExecutorOverride ?? this.FakeExecutor)(start),
             Protector = new ReversingProtector(),
-            Codec = FakeCodec.Create(),
+            Codec = this.RealExecutors is null ? FakeCodec.Create() : ExecutionCheckpointCodec.Default,
             Options = this.Placement,
         };
         var handle = ExecutionSharding.Start(this.System, this.Services);
@@ -297,6 +316,7 @@ public sealed class TestNode
         {
             Ownership = this.Services.Ownership,
             History = this.Services.History,
+            RunWaits = this.Services.RunWaits,
             ServiceProvider = di.BuildServiceProvider(),
             ExecutorProps = this.Services.ExecutorProps,
             Protector = this.Services.Protector,
@@ -416,6 +436,70 @@ public sealed class GuardedOwnershipStore : IExecutionOwnershipStore
         }
 
         return await this.inner.TryRemoveAsync(executionId, owner, ct).ConfigureAwait(false);
+    }
+}
+
+public sealed class GuardedWaits(IRunWaitStore inner, TestNode node) : IRunWaitStore
+{
+    /// <summary>Gets or sets what happens before a park reaches the store.</summary>
+    public Func<Task>? BeforePark { get; set; }
+
+    /// <summary>Gets or sets what happens after a park is in the store and before the caller hears of it.</summary>
+    public Func<Task>? AfterPark { get; set; }
+
+    /// <summary>Gets or sets what happens after a wake is in the store and before the caller hears of it.</summary>
+    public Func<Task>? AfterWake { get; set; }
+
+    /// <summary>Gets or sets a value indicating whether the scan finds nothing on this node.</summary>
+    public bool ScanIsBlind { get; set; }
+
+    public async Task<ParkResult> TryParkAsync(ParkedRun run, CancellationToken ct = default)
+    {
+        this.Guard();
+        await (this.BeforePark?.Invoke() ?? Task.CompletedTask);
+        var result = await inner.TryParkAsync(run, ct);
+        await (this.AfterPark?.Invoke() ?? Task.CompletedTask);
+        return result;
+    }
+
+    public Task<SignalResult> SignalAsync(Guid executionId, string nodeId, byte[] payload, DateTimeOffset at, CancellationToken ct = default)
+    {
+        this.Guard();
+        return inner.SignalAsync(executionId, nodeId, payload, at, ct);
+    }
+
+    public Task<WaitOutcome?> SettleAsync(Guid executionId, string owner, string nodeId, bool timeOut, DateTimeOffset now, CancellationToken ct = default)
+    {
+        this.Guard();
+        return inner.SettleAsync(executionId, owner, nodeId, timeOut, now, ct);
+    }
+
+    public async Task<bool> TryWakeAsync(Guid executionId, string owner, CancellationToken ct = default)
+    {
+        this.Guard();
+        var woken = await inner.TryWakeAsync(executionId, owner, ct);
+        await (this.AfterWake?.Invoke() ?? Task.CompletedTask);
+        return woken;
+    }
+
+    public Task<bool> TryReturnAsync(Guid executionId, string owner, CancellationToken ct = default)
+    {
+        this.Guard();
+        return inner.TryReturnAsync(executionId, owner, ct);
+    }
+
+    public async Task<IReadOnlyList<Guid>> FindDueAsync(DateTimeOffset now, int limit, CancellationToken ct = default)
+    {
+        this.Guard();
+        return this.ScanIsBlind ? Array.Empty<Guid>() : await inner.FindDueAsync(now, limit, ct);
+    }
+
+    private void Guard()
+    {
+        if (node.Killed)
+        {
+            throw new InvalidOperationException($"Node {node.Name} is dead.");
+        }
     }
 }
 

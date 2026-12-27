@@ -4,6 +4,7 @@
 
 namespace Workflow.Engine.Services;
 
+using Workflow.Engine.Models;
 using Workflow.Persistence.Abstractions;
 
 /// <summary>The waits of one execution, as its executor sees them.</summary>
@@ -19,6 +20,16 @@ public interface IRunWaits
     /// <returns>How it stands, with the answer as JSON; <c>null</c> when this node no longer owns the execution.</returns>
     /// <exception cref="UnreadableAnswerException">There is an answer, but it can't be read.</exception>
     Task<WaitOutcome?> SettleAsync(string nodeId, bool timeOut, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Parks the execution: stores it and gives it up in one step. Calling it again with the same checkpoint gives the
+    /// same result.
+    /// </summary>
+    /// <param name="checkpoint">The checkpoint to go on from, with the open waits.</param>
+    /// <param name="cancellationToken">Cancels the call.</param>
+    /// <returns>Whether it is parked now, or why not.</returns>
+    /// <exception cref="Serialization.WireSerializationException">The checkpoint holds a value that can't be stored; the message names it.</exception>
+    Task<ParkResult> ParkAsync(ExecutionCheckpoint checkpoint, CancellationToken cancellationToken = default);
 }
 
 /// <summary>Thrown for an answer that can't be decrypted. Asking again wouldn't help.</summary>

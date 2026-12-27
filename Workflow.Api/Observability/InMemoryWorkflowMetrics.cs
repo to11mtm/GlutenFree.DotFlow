@@ -51,6 +51,9 @@ public sealed class InMemoryWorkflowMetrics : IWorkflowMetrics
     public void RecordAbandoned() => this.DecrementActive();
 
     /// <inheritdoc/>
+    public void RecordContinued() => Interlocked.Increment(ref this.active);
+
+    /// <inheritdoc/>
     public WorkflowMetricsSnapshot Snapshot()
         => new(
             Interlocked.Read(ref this.started),

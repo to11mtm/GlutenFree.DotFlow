@@ -55,6 +55,12 @@ public sealed record ExecutorLifecycleOptions
     /// </summary>
     public TimeSpan WaitPollInterval { get; init; } = TimeSpan.FromSeconds(30);
 
+    /// <summary>
+    /// Gets how near a deadline may be for a waiting execution to stay in memory. Putting it aside for a moment isn't
+    /// worth it, and a parked one is woken a few seconds late.
+    /// </summary>
+    public TimeSpan ParkAhead { get; init; } = TimeSpan.FromSeconds(10);
+
     /// <summary>Gets the wait after attempt number <paramref name="attempt"/> (0-based) failed.</summary>
     /// <param name="attempt">The attempt that just failed.</param>
     /// <returns>The delay.</returns>
