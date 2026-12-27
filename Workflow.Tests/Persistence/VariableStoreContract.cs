@@ -108,6 +108,7 @@ public abstract class VariableStoreContract
             [names[1]] = 12.5,
             [names[2]] = null,
             [names[3]] = new[] { 1, 2 },
+            ["long"] = new string('x', 10_000),
         });
         await this.Variables.SetVariablesAsync(scope, new Dictionary<string, object?>());
         await this.Variables.SetVariablesAsync(scope, new Dictionary<string, object?> { [names[1]] = 13 });
@@ -123,6 +124,7 @@ public abstract class VariableStoreContract
             JsonSerializer.Serialize("it's \\ \"new\" 🌸"), "13", "null", "[1,2]");
         entries.Select(e => e.ValueTypeName).Should().Equal(typeof(string).FullName, typeof(int).FullName, "null", typeof(int[]).FullName);
         (await this.Variables.GetVariableHistoryAsync(scope, names[0])).Select(v => v.Version).Should().Equal(1, 2, 3);
+        (await this.Variables.GetVariableAsync(scope, "long"))!.Value!.ToString().Should().Be(new string('x', 10_000));
     }
 
     [Fact]

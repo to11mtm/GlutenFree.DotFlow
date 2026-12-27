@@ -315,8 +315,8 @@ public abstract class ExecutionRecordContract
             Accepted.AddSeconds(i),
             Accepted.AddSeconds(i + 1),
             Inputs: i % 3 == 0 ? null : new Dictionary<string, object?> { ["in"] = $"it's {i} \\ \"größe\" 🌸" },
-            Outputs: new Dictionary<string, object?> { ["out"] = i, ["none"] = null },
-            Error: i % 2 == 0 ? null : $"it's {i}",
+            Outputs: new Dictionary<string, object?> { ["out"] = i, ["none"] = null, ["long"] = new string('x', i * 40) },
+            Error: i % 2 == 0 ? null : $"it's {i} " + new string('e', i * 40),
             Duration: TimeSpan.FromMilliseconds(i + 1),
             LoopId: i % 5 == 0 ? "loop" : null,
             LoopIteration: i % 5 == 0 ? i : null,
@@ -329,7 +329,10 @@ public abstract class ExecutionRecordContract
 
         // A store may change the order of the keys.
         static string Text(NodeExecutionRecord r) => JsonSerializer.Serialize(
-            r with { Metadata = r.Metadata?.OrderBy(m => m.Key).ToDictionary(m => m.Key, m => m.Value) });
+            r with { Outputs = Sorted(r.Outputs), Metadata = Sorted(r.Metadata) });
+
+        static Dictionary<string, object?>? Sorted(IReadOnlyDictionary<string, object?>? map)
+            => map?.OrderBy(m => m.Key, StringComparer.Ordinal).ToDictionary(m => m.Key, m => m.Value);
     }
 
     [Fact]
