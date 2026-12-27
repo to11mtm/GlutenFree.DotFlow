@@ -159,6 +159,9 @@ public sealed class ModuleAwareWorkflowValidator
 
                 // ⚠️ Check 2d (§10.1): {{nodeId.port}} to a node that isn't upstream of this one~
                 warnings.AddRange(NodeReferenceChecker.Check(workflow, node, module));
+
+                // Check 2e: {{…}} that can't be filled in, such as a Mustache template
+                warnings.AddRange(LiteralBraceChecker.Check(workflow, node, module));
             }
         }
 
@@ -167,6 +170,9 @@ public sealed class ModuleAwareWorkflowValidator
 
         // Check 4: a wait only at the top level
         errors.AddRange(WaitPlacementChecker.Check(workflow));
+
+        // Check 5: an address for an answer names a wait
+        errors.AddRange(SignalAddressChecker.Check(workflow));
 
         return ValidationResult.WithErrorsAndWarnings(errors, warnings);
     }

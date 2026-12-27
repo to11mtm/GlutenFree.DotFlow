@@ -267,7 +267,7 @@ Iterates over `collection`, running a downstream sub-graph (the **loop body**) o
 | Property / Input | Type | Required | Notes |
 |---|---|---|---|
 | `collection` | `IEnumerable` / `JsonElement[]` / JSON string | **yes** | Auto-coerced; single value wrapped to `[value]` |
-| `maxIterations` | `int` | optional, default `1000`; at least 1 (saving warns, running is blocked) | Safety bound — exceeds = fail |
+| `maxIterations` | `int` | optional, default `1000`; at least 1 (saving warns, running is blocked) | Safety bound — exactly this many items completes, one more fails after the last allowed one |
 | `continueOnError` | `bool` | optional, default `false` | Collect errors and continue vs short-circuit |
 
 | Output Port | Behaviour |
@@ -299,7 +299,7 @@ Like `foreach`, but iterates while a condition evaluates truthy (re-evaluated ea
 | Property / Input | Type | Required | Notes |
 |---|---|---|---|
 | `condition` | `bool` / `string` (expression) | **yes** | Re-evaluated before each iteration |
-| `maxIterations` | `int` | optional, default `1000`; at least 1 (saving warns, running is blocked) | Hard cap to prevent runaway loops |
+| `maxIterations` | `int` | optional, default `1000`; at least 1 (saving warns, running is blocked) | Hard cap to prevent runaway loops — the loop fails when the condition still holds after this many rounds |
 | `continueOnError` | `bool` | optional, default `false` | Same as `foreach` |
 
 | Output Port | Behaviour |
@@ -869,9 +869,10 @@ for the full model.
 | Utilities | `builtin.log` | Structured logging |
 | Utilities | `builtin.setvariable` / `builtin.getvariable` | Variable I/O |
 | Utilities | `builtin.delay` | Pause execution |
-| Utilities | `builtin.wait` | Wait for a deadline, for minutes or weeks, without using memory. Top level only. Answers from other systems follow ([plan 14](architecture/plans/14-durable-wait.md)) |
-| Utilities | `builtin.passthrough` | Identity / pipeline glue |
-| Utilities | `builtin.json.value` | Emit a configured JSON body (demos / tests / stubs) |
+| Utilities | `builtin.wait` | Wait for another system's answer or a deadline, for minutes or weeks, without using memory. Top level only ([how it works](architecture/changes/w6-signal-address.md)) |
+| Utilities | `builtin.signal-address` | Make the address at which another system answers a wait. Send it before the run waits |
+| Utilities | `builtin.passthrough` | Hands `input` on as `output`. `passOn`: `all` (default) also hands on the run's inputs and a loop's `item` / `index`, `inputOnly` doesn't ([details](architecture/changes/loop-limit-and-passthrough.md)) |
+| Utilities | `builtin.json.value` | Emit a configured JSON body (demos / tests / stubs); fills in `{{…}}`, also inside objects and lists ([how it works](architecture/changes/json-node-values.md)) |
 | Markers | `builtin.start` | Explicit workflow entry point |
 | Markers | `builtin.end` | Explicit workflow result |
 | Streaming | `builtin.stream.fromitems` | Array → item stream (enter a streaming region) |

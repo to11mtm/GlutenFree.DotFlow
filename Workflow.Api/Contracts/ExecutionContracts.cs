@@ -123,6 +123,9 @@ public record ExecutionDetailDto(
     /// <summary>Gets the name of the endpoint that is told when the run ends.</summary>
     public string? Callback { get; init; }
 
+    /// <summary>Gets what the run waits for, while its state is <c>Waiting</c>.</summary>
+    public IReadOnlyList<RunWaitDto>? Waits { get; init; }
+
     /// <summary>Projects an <see cref="Workflow.Persistence.Models.ExecutionRecord"/> into the DTO~ 📊.</summary>
     /// <param name="r">The execution record.</param>
     /// <returns>The DTO.</returns>
@@ -145,6 +148,12 @@ public record ExecutionDetailDto(
             Callback = r.Request?.Callback,
         };
 }
+
+/// <summary>A wait of a run that is put aside.</summary>
+/// <param name="NodeId">The waiting node.</param>
+/// <param name="Since">Since when.</param>
+/// <param name="Deadline">When it ends without an answer; null: never.</param>
+public sealed record RunWaitDto(string NodeId, DateTimeOffset Since, DateTimeOffset? Deadline);
 
 /// <summary>
 /// 🌸 Phase 3.5.0 — A persisted node-execution record projection (for the monitor's node inspector

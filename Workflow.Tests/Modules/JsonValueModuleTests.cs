@@ -64,6 +64,7 @@ public sealed class JsonValueModuleTests
         var json = _module.Schema.Properties.ToList().Should().ContainSingle(p => p.Name == "json").Subject;
         json.IsRequired.Should().BeTrue();
         json.SupportsTemplates.Should().BeTrue("so {{Variable.x}} / {{input.path}} can splice into the body~ 🔗");
+        json.DataType.Should().Be(typeof(object), "a property declared as text gets no references filled in inside objects");
     }
 
     // ── Execution ────────────────────────────────────────────────────────────────
@@ -101,6 +102,35 @@ public sealed class JsonValueModuleTests
         result.Success.Should().BeTrue();
         result.Outputs["value"].Should().BeOfType<JsonElement>()
             .Which.GetProperty("a").GetBoolean().Should().BeTrue();
+    }
+
+    public static TheoryData<object, string> ParsedValues => new()
+    {
+        { new Dictionary<string, object?> { ["Foo"] = new List<object?> { 1L, null, "x" } }, """{"Foo":[1,null,"x"]}""" },
+        { new List<object?> { true, 1.5 }, "[true,1.5]" },
+        { 42L, "42" },
+        { false, "false" },
+    };
+
+    [Theory]
+    [MemberData(nameof(ParsedValues))]
+    public async Task ParsedJson_AsTheEngineHandsItOver_IsValidAndEmitted(object json, string expected)
+    {
+        _module.ValidateConfiguration(new Dictionary<string, object?> { ["json"] = json }).IsValid.Should().BeTrue();
+
+        var result = await _module.ExecuteAsync(Context(json));
+
+        result.Success.Should().BeTrue(result.ErrorMessage);
+        result.Outputs["value"].Should().BeOfType<JsonElement>().Which.GetRawText().Should().Be(expected);
+    }
+
+    [Fact]
+    public async Task AValueThatJsonCannotHold_FailsTheNode()
+    {
+        var result = await _module.ExecuteAsync(Context(new Dictionary<string, object?> { ["ratio"] = double.NaN }));
+
+        result.Success.Should().BeFalse();
+        result.ErrorMessage.Should().Contain("can't be written as JSON");
     }
 
     [Fact]

@@ -73,26 +73,21 @@ public static class UpstreamReferences
         var found = new List<NonUpstreamReference>();
         foreach (Match token in TokenPattern.Matches(value))
         {
-            var match = PureReference.Match(token.Groups[1].Value.Trim());
-            if (!match.Success)
+            foreach (var (nodeId, port) in ReferencedPorts(doc, token.Groups[1].Value.Trim()))
             {
-                continue;
-            }
+                if (IsReservedRoot(nodeId)
+                    || doc.FindNode(nodeId) is null
+                    || nodeId == node.Id
+                    || found.Any(f => f.SourceNodeId == nodeId && f.SourcePort == port))
+                {
+                    continue;
+                }
 
-            var nodeId = match.Groups[1].Value;
-            var port = match.Groups[2].Value;
-            if (IsReservedRoot(nodeId)
-                || doc.FindNode(nodeId) is null
-                || nodeId == node.Id
-                || found.Any(f => f.SourceNodeId == nodeId && f.SourcePort == port))
-            {
-                continue;
-            }
-
-            upstream ??= VariableTokens.UpstreamOf(doc, node.Id);
-            if (!upstream.Contains(nodeId))
-            {
-                found.Add(new NonUpstreamReference(propertyName, token.Value, nodeId, port, FreeInputPort(doc, node, port)));
+                upstream ??= VariableTokens.UpstreamOf(doc, node.Id);
+                if (!upstream.Contains(nodeId))
+                {
+                    found.Add(new NonUpstreamReference(propertyName, token.Value, nodeId, port, FreeInputPort(doc, node, port)));
+                }
             }
         }
 
@@ -140,6 +135,24 @@ public static class UpstreamReferences
         string value,
         ModuleSchemaDto? setVariableSchema)
     {
+        var (command, name, rewritten) = ViaVariable(doc, node, reference, JsonValues.FromString(value), setVariableSchema);
+        return (command, name, JsonValues.ToText(rewritten));
+    }
+
+    /// <summary>The same for a value that can be an object or list with the token somewhere inside.</summary>
+    /// <param name="doc">The document.</param>
+    /// <param name="node">The referencing node.</param>
+    /// <param name="reference">The reference.</param>
+    /// <param name="value">The property's current value (may hold unapplied edits).</param>
+    /// <param name="setVariableSchema">The SetVariable module schema, when known.</param>
+    /// <returns>The command, the variable name, and the rewritten property value.</returns>
+    public static (IDesignerCommand Command, string VariableName, JsonElement RewrittenValue) ViaVariable(
+        DesignerDocument doc,
+        DesignerNode node,
+        NonUpstreamReference reference,
+        JsonElement value,
+        ModuleSchemaDto? setVariableSchema)
+    {
         ArgumentNullException.ThrowIfNull(doc);
         ArgumentNullException.ThrowIfNull(node);
         ArgumentNullException.ThrowIfNull(reference);
@@ -159,11 +172,11 @@ public static class UpstreamReferences
         };
         setter.Properties["name"] = JsonValues.FromString(variableName);
 
-        var rewritten = Rewrite(value, reference, variableName);
+        var rewritten = JsonValues.MapText(value, text => Rewrite(text, reference, variableName));
         var before = new Dictionary<string, JsonElement>(node.Properties);
         var after = new Dictionary<string, JsonElement>(node.Properties)
         {
-            [reference.PropertyName] = JsonValues.FromString(rewritten),
+            [reference.PropertyName] = rewritten,
         };
 
         var command = new CompositeCommand(
@@ -195,9 +208,26 @@ public static class UpstreamReferences
             return value;
         }
 
+        // Not the end of a longer name (`my-request-1`), but fine after a minus (`Variable.a-request-1.x`).
         var pattern = new Regex(
-            $@"(?<![A-Za-z0-9_.\-]){Regex.Escape(reference.SourceNodeId)}\.{Regex.Escape(reference.SourcePort)}(?![A-Za-z0-9_])");
+            $@"(?<![A-Za-z0-9_.])(?<!(?<![A-Za-z0-9_.])[A-Za-z_][A-Za-z0-9_\-]*-){Regex.Escape(reference.SourceNodeId)}\.{Regex.Escape(reference.SourcePort)}(?![A-Za-z0-9_])");
         return TokenPattern.Replace(value, t => pattern.Replace(t.Value, "Variable." + variableName));
+    }
+
+    /// <summary>
+    /// The node and port of a plain reference, or those in an expression whose node has a hyphen in its name (mirrors
+    /// the server's <c>NodeReferenceChecker</c>).
+    /// </summary>
+    private static IEnumerable<(string NodeId, string Port)> ReferencedPorts(DesignerDocument doc, string inner)
+    {
+        var match = PureReference.Match(inner);
+        return match.Success
+            ? [(match.Groups[1].Value, match.Groups[2].Value)]
+            : ReferenceTokens.In(inner)
+                .Select(t => t.HyphenatedNode(id => doc.FindNode(id) is not null))
+                .OfType<string>()
+                .Select(r => r.Split('.'))
+                .Select(parts => (parts[0], parts[1]));
     }
 
     private static bool IsReservedRoot(string root)

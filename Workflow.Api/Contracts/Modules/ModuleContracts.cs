@@ -59,6 +59,7 @@ public sealed record PortDefinitionDto(
 /// to decide where to offer the token picker and ƒx builder, so the affordance can never appear on
 /// a field the engine leaves literal~ 🔗.
 /// </param>
+/// <param name="TemplatesOffProperty">The Boolean property that turns this off while it is true, if there is one.</param>
 public sealed record ModulePropertyDefinitionDto(
     string Name,
     string DisplayName,
@@ -68,7 +69,8 @@ public sealed record ModulePropertyDefinitionDto(
     JsonElement? DefaultValue,
     string EditorType,
     IReadOnlyList<JsonElement>? AllowedValues,
-    bool SupportsTemplates = false)
+    bool SupportsTemplates = false,
+    string? TemplatesOffProperty = null)
 {
     /// <summary>Projects a <see cref="ModulePropertyDefinition"/> into its DTO~ ⚙️.</summary>
     /// <param name="property">The domain property definition.</param>
@@ -85,7 +87,8 @@ public sealed record ModulePropertyDefinitionDto(
             property.AllowedValues is { } allowed
                 ? allowed.Select(v => ModuleJson.ToElement(v) ?? default).ToList()
                 : null,
-            property.SupportsTemplates);
+            property.SupportsTemplates,
+            property.TemplatesOffProperty);
 }
 
 /// <summary>

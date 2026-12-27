@@ -214,6 +214,24 @@ public sealed class PostgresRunWaitStore : IRunWaitStore
             .ConfigureAwait(false);
     }
 
+    /// <inheritdoc/>
+    public async Task<IReadOnlyList<RunWait>> ListOpenAsync(Guid executionId, CancellationToken ct = default)
+    {
+        var id = executionId;
+        await using var db = _factory.Create();
+        var waits = await db.RunWaits
+            .Join(db.ExecutionOwners, w => w.ExecutionId, o => o.ExecutionId, (w, o) => new { Wait = w, o.Owner })
+            .Where(x => x.Wait.ExecutionId == id && x.Owner == IRunWaitStore.ParkedOwner && x.Wait.Open && x.Wait.AnsweredAt == null && x.Wait.TimedOutAt == null)
+            .Select(x => x.Wait)
+            .ToListAsync(token: ct)
+            .ConfigureAwait(false);
+        return waits
+            .Select(w => new RunWait(w.NodeId, w.Since!.Value, w.Deadline))
+            .OrderBy(w => w.Deadline ?? DateTimeOffset.MaxValue)
+            .ThenBy(w => w.NodeId, StringComparer.Ordinal)
+            .ToList();
+    }
+
     // The state of the run; null when there is none.
     private static Task<string?> LockRunAsync(WorkflowDataConnection db, Guid id, CancellationToken ct)
         => db.Executions.Where(e => e.Id == id).Select(e => (string?)e.State).AsPostgreSQL().ForUpdateHint().FirstOrDefaultAsync(token: ct);

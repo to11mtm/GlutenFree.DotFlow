@@ -66,6 +66,24 @@ public sealed record NodeCompletedEvent(Guid ExecutionId, string NodeId, double 
 /// <param name="Timestamp">When the node failed.</param>
 public sealed record NodeFailedEvent(Guid ExecutionId, string NodeId, string Error, double DurationMs, DateTimeOffset Timestamp);
 
+/// <summary>A node began to wait for an answer or a deadline. <see cref="NodeCompletedEvent"/> follows when the wait is over.</summary>
+/// <param name="ExecutionId">The parent execution id.</param>
+/// <param name="NodeId">The node id.</param>
+/// <param name="Timestamp">When the wait began.</param>
+public sealed record NodeWaitingEvent(Guid ExecutionId, string NodeId, DateTimeOffset Timestamp);
+
+/// <summary>An execution has nothing but waits left. It can take weeks until <see cref="ExecutionContinuedEvent"/>.</summary>
+/// <param name="ExecutionId">The execution id.</param>
+/// <param name="WorkflowId">The owning workflow id (null when unresolved).</param>
+/// <param name="Timestamp">When it was put aside.</param>
+public sealed record ExecutionWaitingEvent(Guid ExecutionId, Guid? WorkflowId, DateTimeOffset Timestamp);
+
+/// <summary>An execution goes on after a wait. It isn't a second start.</summary>
+/// <param name="ExecutionId">The execution id.</param>
+/// <param name="WorkflowId">The owning workflow id (null when unresolved).</param>
+/// <param name="Timestamp">When it went on.</param>
+public sealed record ExecutionContinuedEvent(Guid ExecutionId, Guid? WorkflowId, DateTimeOffset Timestamp);
+
 /// <summary>💫 A progress update for an execution.</summary>
 /// <param name="ExecutionId">The execution id.</param>
 /// <param name="Percentage">Completion percentage (0-100).</param>

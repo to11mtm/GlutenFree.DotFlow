@@ -43,6 +43,15 @@ public enum RealTimeEventKind
 
     /// <summary>Live or final stream-region item counts.</summary>
     StreamProgress = 9,
+
+    /// <summary>A node began to wait for an answer or a deadline.</summary>
+    NodeWaiting = 10,
+
+    /// <summary>An execution has only waits left and was put aside.</summary>
+    ExecutionWaiting = 11,
+
+    /// <summary>An execution goes on after a wait.</summary>
+    ExecutionContinued = 12,
 }
 
 /// <summary>

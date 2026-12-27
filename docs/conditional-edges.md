@@ -24,7 +24,7 @@ A condition uses the same expression language as `{{…}}` templates (sandboxed 
 | `value` | what travels on this edge: the source node's output on this port |
 | `value.status == 200` | a path into it |
 | `Variable.retries < 3` | a workflow variable (including `item` / `index` / `error` inside bodies) |
-| `fetch.count > 0` | another node's output: any node upstream of the source |
+| `fetch.count > 0`, `request-1.count > 0` | another node's output: any node upstream of the source |
 | `value.items.length > 0 && Variable.enabled` | combine with `&&`, `\|\|`, `!` |
 
 The result must be **true or false**. `value.status` on its own isn't a condition; `value.status == 200` is.

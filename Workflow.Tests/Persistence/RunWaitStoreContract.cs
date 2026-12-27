@@ -50,6 +50,24 @@ public abstract class RunWaitStoreContract
     }
 
     [Fact]
+    public async Task WhatAParkedRunWaitsFor_CanBeListed()
+    {
+        var run = await this.RunAsync();
+        (await this.Waits.ListOpenAsync(run)).Should().BeEmpty("it isn't parked");
+        var waits = new Dictionary<string, DateTimeOffset?> { ["never"] = null, ["late"] = Now.AddDays(3), ["soon"] = Now.AddDays(1) };
+        await this.Waits.TryParkAsync(new ParkedRun(run, A, 1, new byte[] { 9 }, waits, Now));
+
+        (await this.Waits.ListOpenAsync(run)).Should().Equal(
+            new RunWait("soon", Now, Now.AddDays(1)), new RunWait("late", Now, Now.AddDays(3)), new RunWait("never", Now, null));
+
+        await this.Waits.SignalAsync(run, "late", Yes, Now);
+        (await this.Waits.ListOpenAsync(run)).Select(w => w.NodeId).Should().Equal("soon", "never");
+        await this.Waits.TryWakeAsync(run, B);
+        (await this.Waits.ListOpenAsync(run)).Should().BeEmpty("it runs again");
+        (await this.Waits.ListOpenAsync(Guid.NewGuid())).Should().BeEmpty();
+    }
+
+    [Fact]
     public async Task OnlyTheOwnerOfARunningRun_CanParkIt()
     {
         var run = await this.RunAsync();

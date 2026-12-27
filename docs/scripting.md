@@ -206,9 +206,11 @@ Semantics:
 - **Reference tokens inside an expression** (`Variable.X`, `NodeId.Output`) are resolved
   first and injected as scope variables; dotted identifiers that are *not* workflow
   references (e.g. `Math.max`, `JSON.parse`) are left intact for the evaluator.
+- **A hyphen** is part of the name when a node is called that (`{{request-1.statusCode == 200}}`), and a minus
+  otherwise (`{{Variable.a-Variable.b}}`). Put spaces around a minus to be sure.
 - **Whole-template** expressions preserve the raw evaluated **type** (a `bool` stays a
   `bool`); **mixed** templates like `Total is {{Variable.Count + 1}}!` interpolate to a
-  string.
+  string ([how each value looks](variables.md#referencing-variables)).
 - **Failure is never silent** — a parse error, runtime error, unresolvable reference, or timeout
   becomes a binding error that names the offending expression and **fails the node**. Write
   `\{\{` when you want a literal `{{` in a template-enabled field.

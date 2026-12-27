@@ -40,6 +40,25 @@ public sealed class ClipboardTests
         conns[0].SourceNodeId.Should().Be(nodes[0].Id);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ACopiedAddress_AnswersTheCopiedWait_IfThereIsOne(bool withWait)
+    {
+        var doc = new DesignerDocument();
+        var address = new DesignerNode { Id = "address", ModuleId = SignalAddresses.ModuleId };
+        address.Properties[SignalAddresses.ForProperty] = JsonValues.FromString("wait");
+        doc.Nodes.Add(address);
+        doc.Nodes.Add(new DesignerNode { Id = "wait", ModuleId = "builtin.wait" });
+        var clip = new DesignerClipboard();
+
+        clip.Copy(doc, withWait ? new[] { "address", "wait" } : new[] { "address" });
+        var (nodes, _) = clip.BuildPaste(new HashSet<string> { "address", "wait" });
+
+        JsonValues.ToText(nodes[0].Properties[SignalAddresses.ForProperty]).Should().Be(withWait ? nodes[1].Id : "wait");
+        JsonValues.ToText(address.Properties[SignalAddresses.ForProperty]).Should().Be("wait", "the original stays");
+    }
+
     [Fact]
     public void BuildPaste_OffsetsPositions()
     {

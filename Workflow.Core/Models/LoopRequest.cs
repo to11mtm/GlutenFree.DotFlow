@@ -46,7 +46,8 @@ public sealed class LoopRequest
     public required string DonePort { get; init; }
 
     /// <summary>
-    /// Gets the maximum number of iterations before the loop fails with <c>LoopLimitExceeded</c>.
+    /// Gets the maximum number of iterations. A loop that needs exactly this many completes; it
+    /// fails when one more is due.
     /// Default is 1000~ 🔢.
     /// </summary>
     public int MaxIterations { get; init; } = 1000;

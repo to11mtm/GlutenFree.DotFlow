@@ -36,6 +36,9 @@ internal sealed record RealTimeClientEvent(Guid ExecutionId, Guid? WorkflowId, o
         NodeFailedEvent => RealTimeEventKind.NodeFailed,
         ExecutionProgressEvent => RealTimeEventKind.ExecutionProgress,
         StreamProgressEvent => RealTimeEventKind.StreamProgress,
+        NodeWaitingEvent => RealTimeEventKind.NodeWaiting,
+        ExecutionWaitingEvent => RealTimeEventKind.ExecutionWaiting,
+        ExecutionContinuedEvent => RealTimeEventKind.ExecutionContinued,
         _ => throw new InvalidOperationException($"Unknown client event {this.Payload.GetType().Name}."),
     };
 
@@ -53,6 +56,12 @@ internal sealed record RealTimeClientEvent(Guid ExecutionId, Guid? WorkflowId, o
             case ExecutionStateChanged e when e.NewState == ExecutionState.Running && e.OldState == ExecutionState.Pending:
                 return new(e.ExecutionId, null, new ExecutionStartedEvent(e.ExecutionId, null, e.Timestamp));
 
+            case ExecutionStateChanged e when e.NewState == ExecutionState.Waiting && e.OldState == ExecutionState.Running:
+                return new(e.ExecutionId, null, new ExecutionWaitingEvent(e.ExecutionId, null, e.Timestamp));
+
+            case ExecutionStateChanged e when e.NewState == ExecutionState.Running && e.OldState == ExecutionState.Waiting:
+                return new(e.ExecutionId, null, new ExecutionContinuedEvent(e.ExecutionId, null, e.Timestamp));
+
             case WorkflowCompleted e:
                 return new(e.ExecutionId, null, new ExecutionCompletedEvent(e.ExecutionId, null, e.Duration.TotalMilliseconds, now));
 
@@ -65,6 +74,9 @@ internal sealed record RealTimeClientEvent(Guid ExecutionId, Guid? WorkflowId, o
 
             case NodeStateChanged e when e.NewState == NodeExecutionState.Running:
                 return new(e.ExecutionId, null, new NodeStartedEvent(e.ExecutionId, e.NodeId, e.Timestamp));
+
+            case NodeStateChanged e when e.NewState == NodeExecutionState.Waiting:
+                return new(e.ExecutionId, null, new NodeWaitingEvent(e.ExecutionId, e.NodeId, e.Timestamp));
 
             case NodeExecutionCompleted e:
                 return new(e.ExecutionId, null, new NodeCompletedEvent(e.ExecutionId, e.NodeId, e.Duration.TotalMilliseconds, now));
@@ -108,6 +120,9 @@ internal sealed record RealTimeClientEvent(Guid ExecutionId, Guid? WorkflowId, o
             RealTimeEventKind.NodeFailed => JsonSerializer.Deserialize<NodeFailedEvent>(envelope.Json, Json),
             RealTimeEventKind.ExecutionProgress => JsonSerializer.Deserialize<ExecutionProgressEvent>(envelope.Json, Json),
             RealTimeEventKind.StreamProgress => JsonSerializer.Deserialize<StreamProgressEvent>(envelope.Json, Json),
+            RealTimeEventKind.NodeWaiting => JsonSerializer.Deserialize<NodeWaitingEvent>(envelope.Json, Json),
+            RealTimeEventKind.ExecutionWaiting => JsonSerializer.Deserialize<ExecutionWaitingEvent>(envelope.Json, Json),
+            RealTimeEventKind.ExecutionContinued => JsonSerializer.Deserialize<ExecutionContinuedEvent>(envelope.Json, Json),
             _ => null,
         };
 
@@ -126,6 +141,8 @@ internal sealed record RealTimeClientEvent(Guid ExecutionId, Guid? WorkflowId, o
             ExecutionCompletedEvent p => p with { WorkflowId = workflowId },
             ExecutionFailedEvent p => p with { WorkflowId = workflowId },
             ExecutionCancelledEvent p => p with { WorkflowId = workflowId },
+            ExecutionWaitingEvent p => p with { WorkflowId = workflowId },
+            ExecutionContinuedEvent p => p with { WorkflowId = workflowId },
             _ => this.Payload,
         },
     };
@@ -147,6 +164,9 @@ internal sealed record RealTimeClientEvent(Guid ExecutionId, Guid? WorkflowId, o
         NodeFailedEvent p => client.NodeFailed(p),
         ExecutionProgressEvent p => client.ExecutionProgress(p),
         StreamProgressEvent p => client.StreamProgress(p),
+        NodeWaitingEvent p => client.NodeWaiting(p),
+        ExecutionWaitingEvent p => client.ExecutionWaiting(p),
+        ExecutionContinuedEvent p => client.ExecutionContinued(p),
         _ => Task.CompletedTask,
     };
 

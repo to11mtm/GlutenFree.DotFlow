@@ -97,6 +97,9 @@ omitted; fetch them via `GET /api/v1/executions/{id}` when needed.
 | `NodeStarted` | `executionId`, `nodeId`, `timestamp` |
 | `NodeCompleted` | `executionId`, `nodeId`, `durationMs`, `timestamp` |
 | `NodeFailed` | `executionId`, `nodeId`, `error`, `durationMs`, `timestamp` |
+| `NodeWaiting` | `executionId`, `nodeId`, `timestamp`. The node waits for an answer or a deadline; `NodeCompleted` follows |
+| `ExecutionWaiting` | `executionId`, `workflowId?`, `timestamp`. Only waits are left, which can take weeks |
+| `ExecutionContinued` | `executionId`, `workflowId?`, `timestamp`. It goes on after a wait; not another start |
 | `ExecutionProgress` | `executionId`, `percentage`, `currentNode?`, `completedNodes`, `totalNodes`, `timestamp` |
 | `ExecutionSnapshot` | `executionId`, `state`, `progress`, `nodeStates`, `endTime?`, `error?` |
 

@@ -39,7 +39,9 @@ public sealed class SingleServerWaitTests : TestKit, IAsyncLifetime
     private readonly PassModule before = new("single.before");
     private readonly PassModule after = new("single.after");
     private readonly PassModule late = new("single.late");
+    private readonly PassModule other = new("single.other");
     private readonly HeldWaits waits;
+    private volatile SeenSupervisor? seen;
 
     public SingleServerWaitTests() => this.waits = new HeldWaits(() => this.store.RunWaits!);
 
@@ -205,6 +207,22 @@ public sealed class SingleServerWaitTests : TestKit, IAsyncLifetime
         await this.EventuallyAsync(async () => await this.Ownership.GetAsync(run) is null, "nothing is left of it");
     }
 
+    [Theory]
+    [InlineData("{ not json")]
+    [InlineData("""{"a":1,"a":2}""")]
+    [InlineData("""["\ud800"]""")]
+    public async Task AnAnswerThatNoRunCanUse_FailsTheRun(string answer)
+    {
+        // The endpoint refuses them. If one gets into the store, the run must not hang.
+        var supervisor = this.Supervisor();
+        var run = await this.ParkedAsync(supervisor, Approval("2d"));
+
+        await this.store.RunWaits!.SignalAsync(run, "wait", new ReversingProtector().Protect(Encoding.UTF8.GetBytes(answer)), DateTimeOffset.UtcNow);
+
+        await this.StateAsync(run, ExecutionState.Failed);
+        (await this.History.GetExecutionAsync(run))!.Error.Should().Contain("is not JSON that a run can use");
+    }
+
     [Fact]
     public async Task ARunWithoutAWait_HasNoRow()
     {
@@ -215,6 +233,82 @@ public sealed class SingleServerWaitTests : TestKit, IAsyncLifetime
         await this.StateAsync(run, ExecutionState.Running);
         (await this.Ownership.GetAsync(run)).Should().BeNull("nothing changes for it");
         await this.StateAsync(run, ExecutionState.Completed);
+    }
+
+    [Theory]
+    [InlineData("completed")]
+    [InlineData("cancelled")]
+    [InlineData("parked")]
+    [InlineData("woken")]
+    [InlineData("cancelled while parked")]
+    [InlineData("cancelled after waking")]
+    public async Task ARunThatLeftMemory_LeavesNothingBehind_AndOthersAreStillFound(string how)
+    {
+        this.other.DelayMs = 60_000;
+        var supervisor = this.Supervisor();
+        var other = await this.StartAsync(supervisor, FindingDefs.Definition(new[] { FindingDefs.Node("other", this.other.ModuleId) }));
+        this.before.DelayMs = how == "cancelled" ? 60_000 : 500;
+        var run = await this.StartAsync(supervisor, how is "completed" or "cancelled"
+            ? FindingDefs.Definition(new[] { FindingDefs.Node("before", this.before.ModuleId) })
+            : Approval("2d"));
+        this.seen!.Remembered.Should().Be((2, 2, 2, 0));
+
+        if (how == "completed")
+        {
+            await this.StateAsync(run, ExecutionState.Completed);
+        }
+        else if (how == "cancelled")
+        {
+            supervisor.Tell(new CancelExecution(run, "ann"));
+            await this.StateAsync(run, ExecutionState.Cancelled);
+        }
+        else
+        {
+            await this.StateAsync(run, ExecutionState.Waiting);
+            await this.EventuallyAsync(() => this.seen.Remembered == (1, 1, 1, 0), "a parked run isn't remembered");
+        }
+
+        if (how is "woken" or "cancelled after waking")
+        {
+            this.after.DelayMs = how == "woken" ? 500 : 60_000;
+            await this.AnswerAsync(run);
+            await this.EventuallyAsync(() => this.after.Calls == 1, "it goes on");
+            this.seen.Remembered.Should().Be((2, 2, 2, 0));
+        }
+
+        if (how.StartsWith("cancelled ", StringComparison.Ordinal))
+        {
+            supervisor.Tell(new CancelExecution(run, "ann"));
+            await this.StateAsync(run, ExecutionState.Cancelled);
+        }
+        else if (how == "woken")
+        {
+            await this.StateAsync(run, ExecutionState.Completed);
+        }
+
+        await this.EventuallyAsync(() => this.seen.Remembered == (1, 1, 1, 0), "only the other run is left");
+        (await supervisor.Ask<WorkflowStatusResponse>(new GetWorkflowStatus(other), Soon)).State.Should().Be(ExecutionState.Running);
+        supervisor.Tell(new CancelExecution(other, "ann"));
+        await this.EventuallyAsync(() => this.seen.Remembered == (0, 0, 0, 0), "nothing is left");
+    }
+
+    [Fact]
+    public async Task ASupervisorThatRestarts_KnowsItsExecutorsAgain_AndLetsGoOfThem()
+    {
+        this.before.DelayMs = 60_000;
+        var supervisor = this.Supervisor();
+        var run = await this.StartAsync(supervisor, FindingDefs.Definition(new[] { FindingDefs.Node("before", this.before.ModuleId) }));
+        await this.EventuallyAsync(() => this.before.Calls == 1, "it runs");
+        var first = this.seen;
+
+        // The restart cancels the run. Its executor outlives the first instance, so the second one hears that it stopped.
+        await this.EventFilter.Warning(contains: "unknown actor").ExpectAsync(0, async () =>
+        {
+            supervisor.Tell(SeenSupervisor.Crash);
+            await this.EventuallyAsync(() => !ReferenceEquals(this.seen, first), "it restarted");
+            await this.StateAsync(run, ExecutionState.Cancelled);
+            await this.EventuallyAsync(() => !Children(supervisor).Any() && this.seen!.Remembered == (0, 0, 0, 0), "nothing is left");
+        });
     }
 
     private static IEnumerable<IActorRef> Children(IActorRef actor) => ((ActorRefWithCell)actor).Children;
@@ -235,7 +329,7 @@ public sealed class SingleServerWaitTests : TestKit, IAsyncLifetime
 
     private IActorRef Supervisor()
     {
-        var services = FindingDefs.Services(new IWorkflowModule[] { this.before, this.after, this.late, new WaitModule() }, s =>
+        var services = FindingDefs.Services(new IWorkflowModule[] { this.before, this.after, this.late, this.other, new WaitModule() }, s =>
         {
             s.AddSingleton<WorkflowValidator>();
             s.AddSingleton(this.History);
@@ -249,7 +343,8 @@ public sealed class SingleServerWaitTests : TestKit, IAsyncLifetime
                 Options = new ExecutionPlacementOptions { WakeScanInterval = TimeSpan.FromMilliseconds(300), RetryDelay = TimeSpan.FromMilliseconds(50) },
             });
         });
-        return this.Sys.ActorOf(WorkflowSupervisor.Props(services));
+        Action<SeenSupervisor> show = s => this.seen = s;
+        return this.Sys.ActorOf(Props.Create(() => new SeenSupervisor(services, show)));
     }
 
     private async Task<Guid> StartAsync(IActorRef supervisor, WorkflowDefinition definition)
@@ -272,6 +367,19 @@ public sealed class SingleServerWaitTests : TestKit, IAsyncLifetime
 
     private Task EventuallyAsync(Func<Task<bool>> condition, string because)
         => this.AwaitConditionAsync(condition, Soon, TimeSpan.FromMilliseconds(50), because);
+
+    // The real supervisor, which shows itself to the test and can be made to fail.
+    private sealed class SeenSupervisor : WorkflowSupervisor
+    {
+        public const string Crash = "crash";
+
+        public SeenSupervisor(IServiceProvider services, Action<SeenSupervisor> show)
+            : base(services)
+        {
+            this.Receive<string>(s => s == Crash, _ => throw new InvalidOperationException("the test wants a restart"));
+            show(this);
+        }
+    }
 
     // The real store, with moments that can be held open.
     private sealed class HeldWaits(Func<IRunWaitStore> inner) : IRunWaitStore
@@ -320,6 +428,8 @@ public sealed class SingleServerWaitTests : TestKit, IAsyncLifetime
 
         public async Task<IReadOnlyList<Guid>> FindDueAsync(DateTimeOffset now, int limit, CancellationToken ct = default)
             => this.ScanIsBlind ? Array.Empty<Guid>() : await inner().FindDueAsync(now, limit, ct);
+
+        public Task<IReadOnlyList<RunWait>> ListOpenAsync(Guid executionId, CancellationToken ct = default) => inner().ListOpenAsync(executionId, ct);
 
         private static TaskCompletionSource Hold(Action<Func<Task>> set, out Task held)
         {

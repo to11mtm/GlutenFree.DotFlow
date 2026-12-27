@@ -72,6 +72,9 @@ public sealed class RecordingHubContext : IHubContext<WorkflowHub, IWorkflowHubC
         NodeFailedEvent e => e.ExecutionId,
         ExecutionProgressEvent e => e.ExecutionId,
         StreamProgressEvent e => e.ExecutionId,
+        NodeWaitingEvent e => e.ExecutionId,
+        ExecutionWaitingEvent e => e.ExecutionId,
+        ExecutionContinuedEvent e => e.ExecutionId,
         _ => Guid.Empty,
     };
 
@@ -103,6 +106,12 @@ public sealed class RecordingHubContext : IHubContext<WorkflowHub, IWorkflowHubC
         public Task ExecutionProgress(ExecutionProgressEvent e) => this.Add(nameof(ExecutionProgress), e);
 
         public Task StreamProgress(StreamProgressEvent e) => this.Add(nameof(StreamProgress), e);
+
+        public Task NodeWaiting(NodeWaitingEvent e) => this.Add(nameof(NodeWaiting), e);
+
+        public Task ExecutionWaiting(ExecutionWaitingEvent e) => this.Add(nameof(ExecutionWaiting), e);
+
+        public Task ExecutionContinued(ExecutionContinuedEvent e) => this.Add(nameof(ExecutionContinued), e);
 
         public Task ExecutionSnapshot(ExecutionSnapshotEvent e) => throw new NotSupportedException();
 
