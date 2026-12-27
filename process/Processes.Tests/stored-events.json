@@ -1,0 +1,15 @@
+[
+  {"name":"created","json":{"at":"2027-01-14T09:00:00+00:00","asker":{"provider":"local","id":"sam"},"type":"release-approval","typeVersion":3,"rules":{"first":{"who":{"people":[{"provider":"local","id":"anna"}],"groups":[{"provider":"ad","id":"release-approvers"}]},"need":2,"within":"2.00:00:00"},"outcomes":[{"key":"approve","agrees":true,"needsReason":false},{"key":"reject","agrees":false,"needsReason":true}],"notTheAsker":true,"afterRejection":{"do":"ask-others","levels":[{"who":{"people":[{"provider":"local","id":"priya"}],"groups":[]},"need":1,"within":"2.00:00:00"}]},"late":{"alsoAsk":{"people":[{"provider":"local","id":"tom"}],"groups":[]},"remindEvery":"12:00:00"},"sameSubject":{"rule":"inOrder","waitForTheWork":true,"stopAfterRejection":true},"refreshEvery":"7.00:00:00","recheckAnswers":true},"subject":"web-shop","order":18,"content":"sha256:00"}},
+  {"name":"opened","json":{"at":"2027-01-14T09:00:00+00:00"}},
+  {"name":"answered","json":{"at":"2027-01-14T09:00:00+00:00","by":{"provider":"local","id":"priya"},"for":{"provider":"local","id":"anna"},"outcome":"approve","comment":"Fine","verified":false}},
+  {"name":"commented","json":{"at":"2027-01-14T09:00:00+00:00","by":{"provider":"local","id":"tom"},"text":"Größe geprüft"}},
+  {"name":"handed-over","json":{"at":"2027-01-14T09:00:00+00:00","by":{"provider":"local","id":"priya"},"from":{"provider":"local","id":"anna"},"to":{"provider":"local","id":"tom"}}},
+  {"name":"escalated","json":{"at":"2027-01-14T09:00:00+00:00","round":2}},
+  {"name":"people-refreshed","json":{"at":"2027-01-14T09:00:00+00:00","reason":"personLeft","by":null,"typeVersion":4,"rules":{"first":{"who":{"people":[{"provider":"local","id":"anna"}],"groups":[{"provider":"ad","id":"release-approvers"}]},"need":2,"within":"2.00:00:00"},"outcomes":[{"key":"approve","agrees":true,"needsReason":false},{"key":"reject","agrees":false,"needsReason":true}],"notTheAsker":true,"afterRejection":{"do":"ask-others","levels":[{"who":{"people":[{"provider":"local","id":"priya"}],"groups":[]},"need":1,"within":"2.00:00:00"}]},"late":{"alsoAsk":{"people":[{"provider":"local","id":"tom"}],"groups":[]},"remindEvery":"12:00:00"},"sameSubject":{"rule":"inOrder","waitForTheWork":true,"stopAfterRejection":true},"refreshEvery":"7.00:00:00","recheckAnswers":true},"dropped":[{"provider":"local","id":"anna"}]}},
+  {"name":"also-asked","json":{"at":"2027-01-14T09:00:00+00:00","who":{"people":[{"provider":"local","id":"tom"}],"groups":[]}}},
+  {"name":"reminded","json":{"at":"2027-01-14T09:00:00+00:00"}},
+  {"name":"decided","json":{"at":"2027-01-14T09:00:00+00:00","outcome":"approve","agrees":true}},
+  {"name":"work-finished","json":{"at":"2027-01-14T09:00:00+00:00"}},
+  {"name":"withdrawn","json":{"at":"2027-01-14T09:00:00+00:00","by":null,"reason":"not needed"}},
+  {"name":"replaced","json":{"at":"2027-01-14T09:00:00+00:00","newer":"11111111-2222-3333-4444-555555555555"}}
+]

@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+    <PropertyGroup>
+        <Description>The rules of tasks: who may decide, when enough people did, and what follows. No database and no clock.</Description>
+    </PropertyGroup>
+
+</Project>

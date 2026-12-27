@@ -3,6 +3,8 @@
     <PropertyGroup>
         <IsPackable>false</IsPackable>
         <IsTestProject>true</IsTestProject>
+        <!-- Random tests don't need secure numbers, and a test reads better with First and Last. -->
+        <NoWarn>$(NoWarn);CA5394;CA1826</NoWarn>
     </PropertyGroup>
 
     <ItemGroup>
@@ -19,6 +21,11 @@
     </ItemGroup>
 
     <ItemGroup>
+        <Content Include="stored-events.json" CopyToOutputDirectory="PreserveNewest" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <ProjectReference Include="..\Processes.Core\Processes.Core.csproj" />
         <ProjectReference Include="..\Processes.Templates\Processes.Templates.csproj" />
     </ItemGroup>
 
