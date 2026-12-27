@@ -565,7 +565,6 @@ Found while writing this page, on 2026-12-27, and not fixed yet. All but the las
 
 | Problem | Effect |
 | --- | --- |
-| NATS looks for global variables under the wrong prefix (`global..`) | Runs and lists don't see global variables. Reading one by name works |
 | NATS refuses keys with spaces or letters such as `ö` | Node records of nodes with such ids are lost |
 | Two writes of one variable at the same time, in SQLite and Postgres | In a workflow or run, one can fail because both chose the same version. Global ones both go through, with the same version number |
 | In NATS, a variable's version number stops at 65 | Later versions all have that number |

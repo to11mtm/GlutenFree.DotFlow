@@ -21,5 +21,6 @@ when things fail.
 | Stores | Ids in SQLite ignore case, and writes at the same time no longer fail | [sql-store-ids-and-races.md](sql-store-ids-and-races.md) |
 | Stores | On Postgres, a run that fails with a long error ends | [long-errors.md](long-errors.md) |
 | Stores | With NATS, encryption keys and settings survive a restart | [nats-blobs.md](nats-blobs.md) |
+| Stores | With NATS, runs see global variables | [nats-global-variables.md](nats-global-variables.md) |
 | Engine | Throughput stays level under steady load | [steady-load.md](steady-load.md) |
 | Fixes | Loops may use their whole limit, and pass-through stops repeating history | [loop-limit-and-passthrough.md](loop-limit-and-passthrough.md) |
