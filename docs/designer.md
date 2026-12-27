@@ -31,7 +31,11 @@ through the public REST endpoints + the SignalR hub — no server-side designer 
 ## Authentication
 
 Open **⚙ Settings** and paste a JWT (or an API key). "Remember on this device" persists it
-to `localStorage`. **Test connection** pings `GET /api/v1/status`. When the API runs with
+to `localStorage`; it is read back when the app starts, so a reload or a direct link to any page
+sends it from the first request on. Without the tick a new credential lasts until the next reload,
+and one saved earlier is used again after it; **Clear** forgets both. The live hub accepts only a
+JWT: with an API key the monitor polls instead of showing live events.
+**Test connection** pings `GET /api/v1/status`. When the API runs with
 `Api:Auth:Require=false` (dev default) the designer works anonymously.
 
 ## Workflow list (S1)

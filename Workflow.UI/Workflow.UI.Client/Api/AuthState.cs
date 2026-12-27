@@ -8,8 +8,8 @@ using System;
 
 /// <summary>
 /// 🔐 Phase 3.3.a.0 — Holds the caller's credential (JWT bearer or API key) for the session
-/// (D9). Framework-free: persistence to <c>localStorage</c> is done by the settings component,
-/// not here. The <see cref="AuthMessageHandler"/> and <see cref="RealTimeClient"/> read from it~ ✨.
+/// (D9). Framework-free: <c>SavedCredential</c> reads it from <c>localStorage</c> at startup and the
+/// settings page writes it there, not this class. The <see cref="AuthMessageHandler"/> and <see cref="RealTimeClient"/> read from it~ ✨.
 /// </summary>
 public sealed class AuthState
 {
