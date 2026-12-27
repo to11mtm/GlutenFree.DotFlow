@@ -275,6 +275,7 @@
             @foreach (var prop in schema.Properties.Where(p => !StreamingStageProperties.Contains(p.Name)))
             {
                 <PropertyEditor Property="prop"
+                                TemplatesOff="@(!IsExpanded(prop))"
                                 Choices="@ChoicesFor(prop.Name)"
                                 Value="@ValueFor(prop.Name)"
                                 CodeLanguage="@CodeLanguageFor()"
@@ -290,6 +291,8 @@
                                 NonUpstreamMessage="r => r.Message(Document)"
                                 WireItIn="WireItIn"
                                 ViaVariable="r => ViaVariable(prop.Name, r)"
+                                @key="(SelectedNode.Id, prop.Name)"
+                                @ref="editors[prop.Name]"
                                 Focused="name => lastFocusedProperty = name"
                                 ValueChanged="v => OnValueChanged(prop.Name, v)" />
             }
@@ -312,6 +315,7 @@
                     @foreach (var prop in StreamingStageKnobs)
                     {
                         <PropertyEditor Property="prop"
+                                TemplatesOff="@(!IsExpanded(prop))"
                                         Choices="@ChoicesFor(prop.Name)"
                                         Value="@ValueFor(prop.Name)"
                                         CodeLanguage="@CodeLanguageFor()"
@@ -327,7 +331,9 @@
                                         NonUpstreamMessage="r => r.Message(Document)"
                                         WireItIn="WireItIn"
                                         ViaVariable="r => ViaVariable(prop.Name, r)"
-                                        Focused="name => lastFocusedProperty = name"
+                                        @key="(SelectedNode.Id, prop.Name)"
+                                @ref="editors[prop.Name]"
+                                Focused="name => lastFocusedProperty = name"
                                         ValueChanged="v => OnValueChanged(prop.Name, v)" />
                     }
 
@@ -495,6 +501,7 @@
                             @foreach (var prop in modalSchema.Properties)
                             {
                                 <PropertyEditor Property="prop"
+                                TemplatesOff="@(!IsExpanded(prop))"
                                                 Choices="@ChoicesFor(prop.Name)"
                                                 Value="@ValueFor(prop.Name)"
                                                 CodeLanguage="@CodeLanguageFor()"
@@ -708,6 +715,18 @@
             ? VariableTokens.OptionsFor(this.Document, node.Id, this.GlobalVariableNames)
             : null;
 
+    /// <summary>The text of a property that references are filled into, with this panel's unapplied edits; empty when they aren't.</summary>
+    private string TemplateTextFor(string propertyName)
+        => this.SelectedNode?.Schema?.Properties?.FirstOrDefault(p => p.Name == propertyName) is { } property && this.IsExpanded(property)
+            ? TemplateFields.TextOf(property, this.ValueFor(propertyName))
+            : string.Empty;
+
+    /// <summary>Whether references in a property are filled in, with this panel's unapplied edits.</summary>
+    private bool IsExpanded(ModulePropertyDefinitionDto property) => TemplateFields.IsExpanded(property, this.ValueFor);
+
+    /// <summary>The editors in the panel by property, to put a token at the cursor.</summary>
+    private readonly Dictionary<string, PropertyEditor> editors = new();
+
     /// <summary>🧭 V7 — whether a property's current value holds a binding that can't resolve~.</summary>
     private bool IsUnresolvable(string propertyName)
         => this.SelectedNode is { } node
@@ -715,7 +734,7 @@
                this.Document,
                node,
                propertyName,
-               JsonValues.ToText(this.ValueFor(propertyName)),
+               this.TemplateTextFor(propertyName),
                this.GlobalVariableNames);
 
     /// <summary>🧹 V7.4 — whether escaping the whole value is safe (nothing in it resolves)~.</summary>
@@ -725,7 +744,7 @@
                this.Document,
                node,
                propertyName,
-               JsonValues.ToText(this.ValueFor(propertyName)),
+               this.TemplateTextFor(propertyName),
                this.GlobalVariableNames);
 
     /// <summary>
@@ -738,8 +757,7 @@
     /// <summary>🧬 §10.1 — references in a property to nodes that aren't upstream of the selected node~.</summary>
     private IReadOnlyList<UpstreamReferences.NonUpstreamReference>? NonUpstreamFor(string propertyName)
         => this.SelectedNode is { } node
-           && node.Schema?.Properties?.FirstOrDefault(p => p.Name == propertyName) is { SupportsTemplates: true }
-            ? UpstreamReferences.Find(this.Document, node, propertyName, JsonValues.ToText(this.ValueFor(propertyName)))
+            ? UpstreamReferences.Find(this.Document, node, propertyName, this.TemplateTextFor(propertyName))
             : null;
 
     /// <summary>🧬 §10.1 — "wire it in": one undoable connection; the token then resolves as written~.</summary>
@@ -764,23 +782,22 @@
 
         var schema = this.SchemaFor is null ? null : await this.SchemaFor(UpstreamReferences.SetVariableModuleId);
         var (command, _, rewritten) = UpstreamReferences.ViaVariable(
-            this.Document, node, reference, JsonValues.ToText(this.ValueFor(propertyName)), schema);
+            this.Document, node, reference, this.ValueFor(propertyName), schema);
         this.Commands.Execute(command);
-        this.OnValueChanged(propertyName, JsonValues.FromString(rewritten));
+        this.OnValueChanged(propertyName, rewritten);
     }
 
     /// <summary>🔀 §10.2 — the {{Variable.x}} / wired-port name clashes in a property's current value~.</summary>
     private IReadOnlyList<VariableLint.VariableClash>? ClashesFor(string propertyName)
         => this.SelectedNode is { } node
-           && node.Schema?.Properties?.FirstOrDefault(p => p.Name == propertyName) is { SupportsTemplates: true }
-            ? VariableLint.Clashes(this.Document, node, propertyName, JsonValues.ToText(this.ValueFor(propertyName)), this.GlobalVariableNames)
+            ? VariableLint.Clashes(this.Document, node, propertyName, this.TemplateTextFor(propertyName), this.GlobalVariableNames)
             : null;
 
     /// <summary>🔀 §10.2 — "use the incoming value": rewrite the token in the edit buffer (applied with the rest)~.</summary>
     private void UseIncomingValue(string propertyName, VariableLint.VariableClash clash)
         => this.OnValueChanged(
             propertyName,
-            JsonValues.FromString(VariableLint.UseIncomingValue(JsonValues.ToText(this.ValueFor(propertyName)), clash)));
+            JsonValues.MapText(this.ValueFor(propertyName), text => VariableLint.UseIncomingValue(text, clash)));
 
     /// <summary>🔀 §10.2 — "keep the variable": remember the choice on the node, undoably~.</summary>
     private void KeepVariable(VariableLint.VariableClash clash)
@@ -815,10 +832,7 @@
         this.Commands.Execute(WorkflowVariables.RenameWithReferences(this.Document, oldName, trimmed));
         foreach (var (key, value) in this.buffer.ToList())
         {
-            if (value.ValueKind == JsonValueKind.String)
-            {
-                this.buffer[key] = JsonValues.FromString(WorkflowVariables.RenameReferences(value.GetString() ?? string.Empty, oldName, trimmed));
-            }
+            this.buffer[key] = JsonValues.MapText(value, text => WorkflowVariables.RenameReferences(text, oldName, trimmed));
         }
 
         // A plain callback (it returns the error), so the panel re-renders itself~
@@ -1025,10 +1039,11 @@
     private async Task InsertHintToken(string token)
     {
         if (this.lastFocusedProperty is { } prop
-            && this.SelectedNode?.Schema?.Properties.Any(p => p.Name == prop && p.SupportsTemplates) == true)
+            && this.SelectedNode?.Schema?.Properties.Any(p => p.Name == prop && this.IsExpanded(p)) == true
+            && this.editors.TryGetValue(prop, out var editor)
+            && editor is not null)
         {
-            var current = JsonValues.ToText(this.ValueFor(prop));
-            this.OnValueChanged(prop, JsonValues.FromString(string.IsNullOrEmpty(current) ? token : current + token));
+            await editor.InsertAsync(token);
             return;
         }
 

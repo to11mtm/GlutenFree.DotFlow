@@ -140,4 +140,5 @@ public sealed record ModulePropertyDefinitionDto(
     JsonElement? DefaultValue,
     string EditorType,
     List<JsonElement>? AllowedValues,
-    bool SupportsTemplates = false);
+    bool SupportsTemplates = false,
+    string? TemplatesOffProperty = null);

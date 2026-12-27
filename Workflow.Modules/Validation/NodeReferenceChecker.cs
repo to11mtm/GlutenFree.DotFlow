@@ -7,10 +7,10 @@ namespace Workflow.Modules.Validation;
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Text.Json;
 using System.Text.RegularExpressions;
 using Workflow.Core.Models;
 using Workflow.Modules.Abstractions;
+using Workflow.Modules.Binding;
 
 /// <summary>
 /// 🧬 §10.1 — save-time warning for a <c>{{nodeId.port}}</c> whose node exists but isn't an
@@ -40,26 +40,12 @@ public static class NodeReferenceChecker
         ArgumentNullException.ThrowIfNull(node);
         ArgumentNullException.ThrowIfNull(module);
 
-        var templated = module.Schema.Properties
-            .Where(p => p.SupportsTemplates)
-            .Select(p => p.Name)
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
-        if (templated.Count == 0)
-        {
-            yield break;
-        }
-
         var nodeIds = workflow.Nodes.Select(n => n.Id).ToHashSet(StringComparer.Ordinal);
         HashSet<string>? ancestors = null;
         var reported = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var (propertyName, value) in node.Properties)
+        foreach (var (propertyName, text) in TemplateText.Of(node, module.Schema.Properties))
         {
-            if (!templated.Contains(propertyName) || value.ValueKind != JsonValueKind.String)
-            {
-                continue;
-            }
-
-            foreach (Match token in TokenPattern.Matches(value.GetString() ?? string.Empty))
+            foreach (Match token in TokenPattern.Matches(text))
             {
                 var match = PureReference.Match(token.Groups[1].Value.Trim());
                 if (!match.Success)

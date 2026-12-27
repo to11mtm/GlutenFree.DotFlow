@@ -157,6 +157,13 @@ public record ModulePropertyDefinition(
     bool SupportsTemplates = false)
 {
     /// <summary>
+    /// Gets the name of a Boolean property of the same module that turns <see cref="SupportsTemplates"/> off
+    /// for this property while it is true: the value then stays exactly as written. Null: there is no such switch.
+    /// </summary>
+    /// <remarks>Not a constructor parameter, so modules built against an older version keep loading.</remarks>
+    public string? TemplatesOffProperty { get; init; }
+
+    /// <summary>
     /// Creates a property definition with name as display name.
     /// </summary>
     /// <param name="name">The property name (also used as display name).</param>

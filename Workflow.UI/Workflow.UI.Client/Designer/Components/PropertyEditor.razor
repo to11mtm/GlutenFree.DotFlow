@@ -75,10 +75,14 @@
             break;
 
         case "Json":
-            <CodeEditor Value="@JsonText" Language="json" ValueChanged="OnJsonEditorChange" />
+            <CodeEditor @key="jsonEditorVersion" @ref="jsonEditor" Value="@JsonText" Language="json" ValueChanged="OnJsonEditorChange" />
             @if (jsonInvalid)
             {
                 <div class="df-field-error">⚠ invalid JSON</div>
+            }
+            @if (noPlaceForToken)
+            {
+                <div class="df-field-error" data-testid="token-place-@Property.Name">Put the cursor where a value goes, then insert again.</div>
             }
             break;
 
@@ -100,7 +104,7 @@
     @if (SupportsTokens)
     {
         <div class="df-token-row">
-            @if (VariableTokens.ContainsToken(JsonValues.ToText(Value)))
+            @if (VariableTokens.ContainsToken(TemplateFields.TextOf(Property, Value)))
             {
                 @if (UnresolvableBinding)
                 {
@@ -372,7 +376,7 @@
 
     private Task EscapeLiteralBraces()
         => this.ValueChanged.InvokeAsync(
-            JsonValues.FromString(VariableLint.EscapeBraces(JsonValues.ToText(this.Value))));
+            JsonValues.MapText(this.Value, VariableLint.EscapeBraces));
 
     /// <summary>
     /// Whether to offer the <c>{{x}}</c> picker and ƒx builder on this field.
@@ -383,7 +387,57 @@
     /// invite a binding into a field the engine leaves literal — which is exactly what Round 2
     /// shipped by accident.
     /// </remarks>
-    private bool SupportsTokens => this.Property.SupportsTemplates;
+    private bool SupportsTokens => this.Property.SupportsTemplates && !this.TemplatesOff;
+
+    /// <summary>Whether another setting of the node keeps this field as written, so nothing is filled in.</summary>
+    [Parameter]
+    public bool TemplatesOff { get; set; }
+
+    // A JSON editor doesn't follow its value once Monaco has taken over. So a value that didn't come from
+    // the editor (an undo, "escape as literal", a renamed variable) gets a new editor.
+    private CodeEditor? jsonEditor;
+    private int jsonEditorVersion;
+    private string? jsonEditorText;
+    private bool noPlaceForToken;
+
+    /// <inheritdoc/>
+    protected override void OnParametersSet()
+    {
+        if (this.Property.EditorType != "Json" || this.JsonText == this.jsonEditorText)
+        {
+            return;
+        }
+
+        if (this.jsonEditorText is not null)
+        {
+            this.jsonEditorVersion++;
+            this.jsonInvalid = false;
+            this.noPlaceForToken = false;
+        }
+
+        this.jsonEditorText = this.JsonText;
+    }
+
+    /// <summary>Whether a token has to go to the cursor of the JSON editor, and not to the end of a text.</summary>
+    private bool InsertsAtCursor
+        => this.Property.EditorType == "Json"
+           && TemplateFields.ExpandsInside(this.Property)
+           && (this.jsonInvalid || this.Value.ValueKind is JsonValueKind.Object or JsonValueKind.Array);
+
+    /// <summary>Puts a token into the field: at the cursor of a JSON object or list, else at the end of the text.</summary>
+    /// <param name="token">The token.</param>
+    /// <returns>A task.</returns>
+    public async Task InsertAsync(string token)
+    {
+        if (!this.InsertsAtCursor)
+        {
+            await this.ValueChanged.InvokeAsync(JsonValues.FromString(JsonValues.ToText(this.Value) + token));
+            return;
+        }
+
+        this.noPlaceForToken = this.jsonEditor is null || !await this.jsonEditor.InsertJsonTokenAsync(token);
+        this.StateHasChanged();
+    }
 
     // ƒx G8 — expression builder modal state.
     private bool builderOpen;
@@ -394,7 +448,7 @@
 
     private void OpenBuilder()
     {
-        this.builderText = JsonValues.ToText(this.Value);
+        this.builderText = this.InsertsAtCursor ? string.Empty : JsonValues.ToText(this.Value);
         this.builderToken = string.Empty;
         this.builderOp = ExpressionBuilder.NoOperator;
         this.builderValue = null;
@@ -415,15 +469,18 @@
     private Task ApplyBuilder()
     {
         this.builderOpen = false;
+        if (this.InsertsAtCursor)
+        {
+            return string.IsNullOrEmpty(this.builderText) ? Task.CompletedTask : this.InsertAsync(this.builderText);
+        }
+
         return this.ValueChanged.InvokeAsync(JsonValues.FromString(this.builderText));
     }
 
     private Task InsertToken(VariableTokens.TokenOption option)
     {
         this.tokenPickerOpen = false;
-        var current = JsonValues.ToText(this.Value);
-        var next = string.IsNullOrEmpty(current) ? option.Token : current + option.Token;
-        return this.ValueChanged.InvokeAsync(JsonValues.FromString(next));
+        return this.InsertAsync(option.Token);
     }
 
     /// <summary>The current value.</summary>
@@ -507,6 +564,13 @@
     {
         var parsed = JsonValues.TryParseJson(value);
         this.jsonInvalid = parsed is null;
-        return parsed is null ? Task.CompletedTask : this.ValueChanged.InvokeAsync(parsed.Value);
+        this.noPlaceForToken = false;
+        if (parsed is null)
+        {
+            return Task.CompletedTask;
+        }
+
+        this.jsonEditorText = parsed.Value.GetRawText();
+        return this.ValueChanged.InvokeAsync(parsed.Value);
     }
 }

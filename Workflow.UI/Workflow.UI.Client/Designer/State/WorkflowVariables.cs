@@ -246,7 +246,7 @@ public static class WorkflowVariables
         var pattern = ReferenceRegexFor(name);
         return document.Nodes
             .Where(node => node.Properties.Values.Any(value =>
-                value.ValueKind == JsonValueKind.String && pattern.IsMatch(value.GetString() ?? string.Empty)))
+                pattern.IsMatch(JsonValues.AllText(value))))
             .Select(node => node.Id)
             .Distinct(StringComparer.Ordinal)
             .ToList();
@@ -289,16 +289,7 @@ public static class WorkflowVariables
             var after = new Dictionary<string, JsonElement>(node.Properties);
             foreach (var (key, value) in before)
             {
-                if (value.ValueKind != JsonValueKind.String)
-                {
-                    continue;
-                }
-
-                var rewritten = RenameReferences(value.GetString() ?? string.Empty, oldName, newName);
-                if (!string.Equals(rewritten, value.GetString(), StringComparison.Ordinal))
-                {
-                    after[key] = JsonValues.FromString(rewritten);
-                }
+                after[key] = JsonValues.MapText(value, text => RenameReferences(text, oldName, newName));
             }
 
             rewrites.Add(new Commands.EditNodePropertiesCommand(nodeId, before, after));
