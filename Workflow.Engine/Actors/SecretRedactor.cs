@@ -15,6 +15,7 @@ using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Workflow.Core.Models;
 using Workflow.Modules.Abstractions;
+using Workflow.Modules.Binding;
 using Workflow.Modules.Builtin.Flow;
 
 /// <summary>
@@ -114,15 +115,20 @@ public sealed partial class SecretRedactor
     /// <remarks>The previous value stays hidden too — it may already be sitting in earlier records.</remarks>
     public SecretRedactor With(string name, object? value)
     {
-        if (!this.names.Contains(name) || TextOf(value) is not { Length: > 0 } text)
+        if (!this.names.Contains(name))
         {
             return this;
         }
 
-        var key = $"{name}\u0000{text}";
-        return this.values.ContainsKey(key)
+        var added = FormsOf(value)
+            .Where(text => text.Length > 0)
+            .Distinct(StringComparer.Ordinal)
+            .Select(text => KeyValuePair.Create($"{name}\u0000{text}", text))
+            .Where(form => !this.values.ContainsKey(form.Key))
+            .ToList();
+        return added.Count == 0
             ? this
-            : new SecretRedactor(this.names, this.values.SetItem(key, text), this.hidesAddresses);
+            : new SecretRedactor(this.names, this.values.SetItems(added), this.hidesAddresses);
     }
 
     /// <summary>Whether a key names a secret variable.</summary>
@@ -216,6 +222,39 @@ public sealed partial class SecretRedactor
 
     [GeneratedRegex(ISignalAddresses.TokenPrefix + "[A-Za-z0-9_-]*", RegexOptions.CultureInvariant)]
     private static partial Regex AddressToken();
+
+    /// <summary>
+    /// Every way a value can look in a text: as it is, as a reference inside a longer text writes it, and as a part of an
+    /// object written there (<see cref="ValueText"/>).
+    /// </summary>
+    private static IEnumerable<string> FormsOf(object? value)
+    {
+        if (TextOf(value) is not { } text)
+        {
+            yield break;
+        }
+
+        yield return text;
+
+        string? written = null;
+        try
+        {
+            written = ValueText.Of(value);
+        }
+        catch (InvalidOperationException)
+        {
+            // It can't be put into a text either.
+        }
+
+        if (written is not null)
+        {
+            yield return written;
+            if (value is string or JsonElement { ValueKind: JsonValueKind.String })
+            {
+                yield return ValueText.InsideJson(written);
+            }
+        }
+    }
 
     private static string? TextOf(object? value) => value switch
     {

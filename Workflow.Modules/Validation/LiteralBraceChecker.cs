@@ -18,7 +18,8 @@ using Workflow.Modules.Binding;
 /// </summary>
 /// <remarks>
 /// Only what is certain from the workflow alone. An unknown <c>{{Variable.x}}</c> isn't reported: it can be a global
-/// variable or a run input. Expressions aren't evaluated here.
+/// variable or a run input. Expressions aren't evaluated here; in them, only a name such as <c>request-1.body</c> is
+/// certain to mean a node.
 /// </remarks>
 public static class LiteralBraceChecker
 {
@@ -87,8 +88,10 @@ public static class LiteralBraceChecker
         }
 
         var reference = NodeReference.Match(expression);
-        return !reference.Success
-               || ReservedRoots.Contains(reference.Groups[1].Value)
-               || workflow.Nodes.Any(n => string.Equals(n.Id, reference.Groups[1].Value, StringComparison.OrdinalIgnoreCase));
+        return reference.Success
+            ? ReservedRoots.Contains(reference.Groups[1].Value) || IsNode(reference.Groups[1].Value)
+            : ReferenceTokens.In(expression).All(t => !t.MustBeName || t.HyphenatedNode(IsNode) is not null);
+
+        bool IsNode(string id) => workflow.Nodes.Any(n => string.Equals(n.Id, id, StringComparison.OrdinalIgnoreCase));
     }
 }

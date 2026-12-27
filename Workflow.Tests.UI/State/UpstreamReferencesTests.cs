@@ -54,6 +54,51 @@ public class UpstreamReferencesTests
         issues[0].Message.Should().Contain("reads 'B', which isn't upstream of this node");
     }
 
+    /// <summary>As <see cref="Doc"/>, with ids as the designer gives them: request-1 is upstream of sink, request-2 isn't.</summary>
+    private static DesignerDocument HyphenatedDoc(string value)
+    {
+        var doc = Doc(value, "input", "extra");
+        doc.Variables["n"] = JsonDocument.Parse("""{ "name": "n", "type": 0, "initialValue": 1 }""").RootElement.Clone();
+        doc.Nodes.Add(new DesignerNode { Id = "request-1", ModuleId = "m", Name = "R1" });
+        doc.Nodes.Add(new DesignerNode { Id = "request-2", ModuleId = "m", Name = "R2" });
+        doc.Connections.Add(new DesignerConnection { SourceNodeId = "request-1", SourcePortName = "output", TargetNodeId = "a", TargetPortName = "input" });
+        return doc;
+    }
+
+    [Theory]
+    [InlineData("{{request-1.statusCode == 200}}", null)]
+    [InlineData("{{Variable.n-request-1.count}} {{Variable.n-Variable.n}} {{Variable.n-1.5}}", null)]
+    [InlineData("{{Variable.n + 'request-2.output'}}", null)]
+    [InlineData("{{request-2.output == 200}}", "reads 'R2', which isn't upstream")]
+    [InlineData("{{request-9.output == 200}}", "refers to node 'request-9', which isn't in this workflow")]
+    public void AHyphenatedNodeInAnExpression_IsCheckedToo(string value, string? message)
+    {
+        var issues = VariableLint.Validate(HyphenatedDoc(value));
+
+        if (message is null)
+        {
+            issues.Should().BeEmpty();
+        }
+        else
+        {
+            issues.Should().ContainSingle().Which.Message.Should().Contain(message);
+        }
+    }
+
+    [Theory]
+    [InlineData("{{request-2.output == 200}}", "{{Variable.request_2_output == 200}}")]
+    [InlineData("{{Variable.n-request-2.output}}", "{{Variable.n-Variable.request_2_output}}")]
+    [InlineData("{{request-2.output > 1 && my-request-2.output}}", "{{Variable.request_2_output > 1 && my-request-2.output}}")]
+    public void TheFixes_WorkInAnExpression(string value, string expected)
+    {
+        var doc = HyphenatedDoc(value);
+        var sink = doc.FindNode("sink")!;
+        var reference = UpstreamReferences.Find(doc, sink, "p", value).Should().ContainSingle().Subject;
+
+        (reference.SourceNodeId, reference.SourcePort, reference.WirePort).Should().Be(("request-2", "output", "extra"));
+        UpstreamReferences.ViaVariable(doc, sink, reference, value, null).RewrittenValue.Should().Be(expected);
+    }
+
     [Fact]
     public void AnAncestorAcrossABodyBoundary_IsClean()
     {
