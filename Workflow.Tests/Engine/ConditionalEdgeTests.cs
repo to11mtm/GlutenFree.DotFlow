@@ -101,6 +101,32 @@ public sealed class ConditionalEdgeTests : TestKit
         (a.Calls, b.Calls, c.Calls).Should().Be((1, 1, 0));
     }
 
+    [Fact]
+    public void AConditionCanReadANode_WithTheIdTheDesignerGives()
+    {
+        var a = new PassModule("ce.a");
+        var b = new PassModule("ce.b");
+        var definition = FindingDefs.Definition(
+            nodes: new[]
+            {
+                FindingDefs.Node("request-1", "ce.fetch"),
+                FindingDefs.Node("src-1", "ce.src"),
+                FindingDefs.Node("a", "ce.a"),
+                FindingDefs.Node("b", "ce.b"),
+            },
+            connections: new[]
+            {
+                Edge("request-1", "count", "src-1"),
+                Edge("src-1", "res", "a", "request-1.count == 3 && src-1.res == 10"),
+                Edge("src-1", "res", "b", "value-request-1.count != 7"),
+            });
+
+        var terminal = this.Run(definition, new OutputModule("ce.fetch", new Dictionary<string, object?> { ["count"] = 3 }), Source(10), a, b);
+
+        terminal.Should().BeOfType<WorkflowCompleted>(because: "{0}", (terminal as WorkflowFailed)?.Error.Message);
+        (a.Calls, b.Calls).Should().Be((1, 0));
+    }
+
     [Theory]
     [InlineData(0, 200)] // the false edge is decided first
     [InlineData(200, 0)] // the false edge is decided LAST — the old join-skip race

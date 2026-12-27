@@ -334,12 +334,16 @@ public static class VariableLint
     /// <param name="Token">The literal token text.</param>
     /// <param name="Kind">Whether it names a variable or a node output.</param>
     /// <param name="Name">The variable name, or the node id.</param>
-    private sealed record Reference(string PropertyName, string Token, ReferenceKind Kind, string Name);
+    /// <param name="InExpression">For <see cref="ReferenceKind.InExpression"/>: what was found.</param>
+    private sealed record Reference(string PropertyName, string Token, ReferenceKind Kind, string Name, ReferenceToken? InExpression = null);
 
     private enum ReferenceKind
     {
         Variable,
         NodeOutput,
+
+        /// <summary>A name with a hyphen in an expression: a node, or a subtraction.</summary>
+        InExpression,
 
         /// <summary>Nothing that could resolve, such as a tag of a Mustache template.</summary>
         OtherTemplate,
@@ -360,6 +364,17 @@ public static class VariableLint
                 + @"fail at run time. If you meant a literal '{{', escape it as '\{\{'.",
                 node.Id);
             yield break;
+        }
+
+        if (reference.InExpression is { } token)
+        {
+            var named = token.HyphenatedNode(id => doc.FindNode(id) is not null) ?? (token.MustBeName ? token.Readings[0] : null);
+            if (named is null)
+            {
+                yield break;
+            }
+
+            reference = reference with { Kind = ReferenceKind.NodeOutput, Name = ReferenceToken.RootOf(named) };
         }
 
         if (reference.Kind == ReferenceKind.NodeOutput)
@@ -545,7 +560,13 @@ public static class VariableLint
 
             // An expression: the binder resolves Variable./nodeId. tokens inside it and leaves
             // everything else (Math.max, JSON.parse) for the evaluator — so only judge the
-            // Variable. ones here.
+            // Variable. ones here, and nodes with a hyphen in their name (request-1.body).
+            foreach (var hyphenated in ReferenceTokens.In(inner).Where(t => t.Readings[0].Contains('-', StringComparison.Ordinal)))
+            {
+                yield return new Reference(
+                    propertyName, match.Value, ReferenceKind.InExpression, ReferenceToken.RootOf(hyphenated.Readings[0]), hyphenated);
+            }
+
             foreach (Match variable in VariableTokenPattern.Matches(inner))
             {
                 yield return new Reference(

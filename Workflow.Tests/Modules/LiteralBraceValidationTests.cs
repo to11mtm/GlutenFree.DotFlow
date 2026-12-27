@@ -45,6 +45,7 @@ public sealed class LiteralBraceValidationTests
     [InlineData("{{/items}}")]
     [InlineData("{{> footer}}")]
     [InlineData("{{user.name}}")]
+    [InlineData("{{request-9.statusCode == 200}}")]
     public void ATemplateForAnotherSystem_WarnsWhenSaved(string text)
     {
         var warning = Warnings(new { mail = new[] { new { text } } }).Should().ContainSingle().Subject;
@@ -57,6 +58,7 @@ public sealed class LiteralBraceValidationTests
     [Theory]
     [InlineData("{{input}} {{input.a}} {{up.output.x}} {{Variable.maybeGlobal}}")]
     [InlineData("{{Variable.count > 5}} {{true}} {{/a/.test(Variable.x)}} {{Math.max(1, 2)}}")]
+    [InlineData("{{Variable.a-Variable.b}} {{Variable.a-1.5}} {{'request-9.x' + Variable.a}}")]
     [InlineData(@"\{\{name}}")]
     public void WhatCanBeFilledInOrIsEscaped_DoesNotWarn(string text)
         => Warnings(new { text }, new Dictionary<string, string> { ["X-A"] = text }).Should().BeEmpty();

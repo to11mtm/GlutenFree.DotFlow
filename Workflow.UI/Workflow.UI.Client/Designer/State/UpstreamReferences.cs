@@ -73,26 +73,21 @@ public static class UpstreamReferences
         var found = new List<NonUpstreamReference>();
         foreach (Match token in TokenPattern.Matches(value))
         {
-            var match = PureReference.Match(token.Groups[1].Value.Trim());
-            if (!match.Success)
+            foreach (var (nodeId, port) in ReferencedPorts(doc, token.Groups[1].Value.Trim()))
             {
-                continue;
-            }
+                if (IsReservedRoot(nodeId)
+                    || doc.FindNode(nodeId) is null
+                    || nodeId == node.Id
+                    || found.Any(f => f.SourceNodeId == nodeId && f.SourcePort == port))
+                {
+                    continue;
+                }
 
-            var nodeId = match.Groups[1].Value;
-            var port = match.Groups[2].Value;
-            if (IsReservedRoot(nodeId)
-                || doc.FindNode(nodeId) is null
-                || nodeId == node.Id
-                || found.Any(f => f.SourceNodeId == nodeId && f.SourcePort == port))
-            {
-                continue;
-            }
-
-            upstream ??= VariableTokens.UpstreamOf(doc, node.Id);
-            if (!upstream.Contains(nodeId))
-            {
-                found.Add(new NonUpstreamReference(propertyName, token.Value, nodeId, port, FreeInputPort(doc, node, port)));
+                upstream ??= VariableTokens.UpstreamOf(doc, node.Id);
+                if (!upstream.Contains(nodeId))
+                {
+                    found.Add(new NonUpstreamReference(propertyName, token.Value, nodeId, port, FreeInputPort(doc, node, port)));
+                }
             }
         }
 
@@ -213,9 +208,26 @@ public static class UpstreamReferences
             return value;
         }
 
+        // Not the end of a longer name (`my-request-1`), but fine after a minus (`Variable.a-request-1.x`).
         var pattern = new Regex(
-            $@"(?<![A-Za-z0-9_.\-]){Regex.Escape(reference.SourceNodeId)}\.{Regex.Escape(reference.SourcePort)}(?![A-Za-z0-9_])");
+            $@"(?<![A-Za-z0-9_.])(?<!(?<![A-Za-z0-9_.])[A-Za-z_][A-Za-z0-9_\-]*-){Regex.Escape(reference.SourceNodeId)}\.{Regex.Escape(reference.SourcePort)}(?![A-Za-z0-9_])");
         return TokenPattern.Replace(value, t => pattern.Replace(t.Value, "Variable." + variableName));
+    }
+
+    /// <summary>
+    /// The node and port of a plain reference, or those in an expression whose node has a hyphen in its name (mirrors
+    /// the server's <c>NodeReferenceChecker</c>).
+    /// </summary>
+    private static IEnumerable<(string NodeId, string Port)> ReferencedPorts(DesignerDocument doc, string inner)
+    {
+        var match = PureReference.Match(inner);
+        return match.Success
+            ? [(match.Groups[1].Value, match.Groups[2].Value)]
+            : ReferenceTokens.In(inner)
+                .Select(t => t.HyphenatedNode(id => doc.FindNode(id) is not null))
+                .OfType<string>()
+                .Select(r => r.Split('.'))
+                .Select(parts => (parts[0], parts[1]));
     }
 
     private static bool IsReservedRoot(string root)

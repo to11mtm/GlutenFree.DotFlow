@@ -79,6 +79,24 @@ public sealed class EdgeConditionsTests : TestContext
             .Which.Should().Match<GraphIssue>(i => i.Severity == IssueSeverity.Error && i.Message.Contains("'ghost'"));
     }
 
+    [Theory]
+    [InlineData("request-1.statusCode == 200", null)]
+    [InlineData("value-request-1.count > 0 && value-Variable.x > 0 && value-1.5 > 0", null)]
+    [InlineData("value.name == 'request-9.ok'", null)]
+    [InlineData("request-9.statusCode == 200", "'request-9'")]
+    [InlineData("value-ghost.count > 0", "'ghost'")]
+    public void AHyphenInACondition_IsPartOfANodesName_OrAMinus(string condition, string? missing)
+    {
+        var doc = Doc();
+        doc.Nodes.Add(new DesignerNode { Id = "request-1", ModuleId = "m", Name = "R1" });
+        doc.Connections.Add(Edge("a", condition));
+
+        var messages = EdgeConditions.Validate(doc).Select(i => i.Message).ToList();
+
+        messages.Should().HaveCount(missing is null ? 0 : 1);
+        string.Concat(messages).Should().Contain(missing ?? string.Empty);
+    }
+
     [Fact]
     public void AConditionOnAConstructsEdge_IsFlaggedAsIgnored()
     {
