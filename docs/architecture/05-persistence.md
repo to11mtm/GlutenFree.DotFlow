@@ -273,7 +273,7 @@ Each of these writes names the state it expects (`onlyFrom`) or checks the owner
 | Ownership and checkpoints | ● one machine | ● | | | history part | With `Cluster:Enabled` the server doesn't start |
 | Run waits | ● | ● | | | history part | The workflow starts, and the wait node fails and says why. So does the node that makes signal addresses |
 | Variables | ● | ● | ● up to 64 versions | throws | variables part | – |
-| Blobs | ● | ● | ● [not used by the API](#8-known-problems) | ● | blobs part | In memory; the server warns that the keys will be lost, and spill to `Blob` is refused |
+| Blobs | ● | ● | ● | ● | blobs part | In memory; the server warns that the keys will be lost, and spill to `Blob` is refused |
 | Presigned blob URLs | | | | ● | blobs part | Throws `NotSupportedException` |
 | Webhooks | ● | ● | | | first part that has them | In memory |
 | Locks | ● | ● | | | first part that has them | Held in this process only: a second server on the same store would fail the first one's runs |
@@ -565,7 +565,6 @@ Found while writing this page, on 2026-12-27, and not fixed yet. All but the las
 
 | Problem | Effect |
 | --- | --- |
-| NATS creates its blob store in `InitializeAsync`, but the API looks for it earlier | With NATS, blobs are in memory: Data Protection keys, settings and script libraries are lost at a restart. Keep the keys in a folder |
 | NATS looks for global variables under the wrong prefix (`global..`) | Runs and lists don't see global variables. Reading one by name works |
 | NATS refuses keys with spaces or letters such as `ö` | Node records of nodes with such ids are lost |
 | Two writes of one variable at the same time, in SQLite and Postgres | In a workflow or run, one can fail because both chose the same version. Global ones both go through, with the same version number |

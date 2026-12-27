@@ -316,7 +316,7 @@ part of a composite, for PostgreSQL), and is in memory otherwise.
 | --- | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: | --- |
 | SQLite | ● | ● | ● | ● | ● | ● | ● | ● | Default. `appsettings.json` uses `:memory:`. Connection strings are encrypted with Data Protection. |
 | PostgreSQL | ● | ● | ● | ● | ● | ● | ● | ● | FluentMigrator schema, linq2db entities. Connection strings are encrypted with Data Protection. |
-| NATS | ● | ● | | ● | ● | ● | | | JetStream KV for documents, Object Store for blobs. The API doesn't use its blob store yet ([known problems](05-persistence.md#8-known-problems)). |
+| NATS | ● | ● | | ● | ● | ● | | | JetStream KV for documents, Object Store for blobs. |
 | S3 | | | | | | ● | | | Integration-tested against MinIO. Not in `Workflow.sln`, and the API can't select it yet. |
 | Composite | per store | with workflows | with workflows | per store | per store | per store | first provider that has it | the PostgreSQL part, if any | Sample config: Postgres for workflows and history, NATS for variables. |
 

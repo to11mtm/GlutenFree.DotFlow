@@ -212,7 +212,7 @@ Spill is configured under `Streaming:Spill` (`SpillOptions`). `AddStreamingSpill
 | --- | --- | --- | --- |
 | `None` (default) | none registered | — | `spill: true` fails the node |
 | `Sqlite` | `SqliteSpillStore` | `SqlitePath` | recommended local option |
-| `Blob` | `BlobStoreSpillStore` | a persistence provider with an `IBlobStore` | Postgres (or S3 when it's wired; NATS doesn't work yet, see [known problems](05-persistence.md#8-known-problems)); for hosts with little local disk |
+| `Blob` | `BlobStoreSpillStore` | a persistence provider with an `IBlobStore` | Postgres, NATS (or S3 when it's wired); for hosts with little local disk |
 | `Directory` | `DirectorySpillStore` | `DirectoryPath` | explicit opt-in |
 
 | Setting | Default | Purpose |

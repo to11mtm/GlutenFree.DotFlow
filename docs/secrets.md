@@ -25,7 +25,7 @@ Choose with `DataProtection:KeyStorage`:
 
 | Option | Where the keys live | Safe for |
 | --- | --- | --- |
-| **`PersistenceStore`** *(default)* | One key ring in the configured persistence store's blobs (`settings/dataprotection-keys.xml`), shared by every server | restarts, containers, several servers, as long as blobs are durable: SQLite with a file, or Postgres |
+| **`PersistenceStore`** *(default)* | One key ring in the configured persistence store's blobs (`settings/dataprotection-keys.xml`), shared by every server | restarts, containers, several servers, as long as blobs are durable: SQLite with a file, Postgres, or NATS with JetStream on disk |
 | **`Folder`** | `DataProtection:KeysPath`, e.g. a mounted volume | restarts, and several servers if they share the folder |
 | **`Default`** ⚠️ | ASP.NET's own default: the user profile, or `~/.aspnet/DataProtection-Keys` | a single machine whose profile survives. **Dangerous** in containers or with more than one server: keys can vanish on a restart, or differ between servers |
 
@@ -38,8 +38,8 @@ Choose with `DataProtection:KeyStorage`:
 - The server logs a warning at startup, and `GET /api/v1/status` reports
   `dataProtection: { keyStorage, location, warning }`, when the setup can lose keys. That happens
   with `Default`, or with `PersistenceStore` when the persistence store keeps blobs in memory.
-- **NATS, or `composite` without a `Blobs` part:** blobs are in memory at present, so use `Folder`
-  ([known problems](architecture/05-persistence.md#8-known-problems)).
+- **`composite` without a `Blobs` part** keeps blobs in memory: add the part, or use `Folder`.
+- **NATS** has no lock across servers. Start one server first, so that it creates the first key, and the others after it.
 - `Folder` without `KeysPath` refuses to start.
 - **Upgrading:** the first time `PersistenceStore` is used, DotFlow imports the keys from ASP.NET's
   default folder on that machine. Connection strings encrypted before the switch stay readable.
