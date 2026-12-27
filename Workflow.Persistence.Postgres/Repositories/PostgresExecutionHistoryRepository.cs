@@ -22,8 +22,9 @@ public sealed class PostgresExecutionHistoryRepository : IExecutionHistoryReposi
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
-    // More writers than one, because a commit takes a while. Few, because each uses a connection, and without them every record did.
-    private static readonly WriteQueueLimits NodeWrites = new(Writers: 4);
+    // Measured with 128 runs at once: 4 fall behind, so that runs are saved later than they were without the queue, and 16 are no faster.
+    // Each uses a connection.
+    private static readonly WriteQueueLimits NodeWrites = new(Writers: 8);
 
     // Everything but the inputs and outputs, which can be megabytes for each run.
     private static readonly System.Linq.Expressions.Expression<Func<ExecutionEntity, ExecutionEntity>> WithoutValues = e => new ExecutionEntity
