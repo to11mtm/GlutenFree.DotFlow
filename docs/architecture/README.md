@@ -8,8 +8,8 @@ What recent feature branches added, one page per step: [change pages](changes/RE
 
 How fast it is, what limits it and what to do about it: [performance analysis](performance-analysis.md).
 
-Everything here was written from the source at commit `7b8011e` (branch `feature/FSL`). The overview (00) has been
-updated since, and its header says for what. Each page
+Pages 01 to 04 were written from the source at commit `7b8011e` (branch `feature/FSL`), and 05 at `a9b00d7`. The overview (00) has
+been updated since, and its header says for what. Each page
 names its source files at the top. When code and docs disagree, trust the code, then fix the page.
 
 | # | Page | Read it when you want to know… |
@@ -19,6 +19,7 @@ names its source files at the top. When code and docs disagree, trust the code, 
 | 02 | [Data binding & variables](02-data-binding-and-variables.md) | how a value gets from one node into the next module, and where variables come from |
 | 03 | [Streaming & spill](03-streaming-and-spill.md) | how streaming regions run with backpressure, and how spill-to-disk works |
 | 04 | [Modules, plugins & scripting](04-modules-plugins-and-scripting.md) | the module contract, `.wfmod` packages, loading, hot reload, script sandboxes, Roslyn |
+| 05 | [Persistence and the stores](05-persistence.md) | what each store is for, what a run writes and in which order, what each provider supports, the schema and how to change it |
 
 Diagrams are Mermaid, so they render on GitHub and in most IDE Markdown previews. `overview.html`
 is a standalone page with hand-drawn SVG. Open it in a browser.

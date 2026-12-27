@@ -200,6 +200,20 @@ public abstract class ExecutionRecordContract
     }
 
     [Fact]
+    public async Task An_error_of_any_length_can_be_recorded()
+    {
+        // A store that refuses it leaves the run unfinished: the executor can only write the same end again.
+        var error = new string('x', 100_000) + " the end";
+        var run = await this.AcceptAsync();
+        await this.History.RecordNodeExecutionAsync(new NodeExecutionRecord(run.ExecutionId, "n", NodeExecutionState.Failed, Accepted, Error: error));
+
+        (await this.History.EndExecutionAsync(run.ExecutionId, ExecutionState.Failed, Accepted, error)).Should().Be(EndExecutionResult.Ended);
+
+        (await this.History.GetExecutionAsync(run.ExecutionId))!.Error.Should().Be(error);
+        (await this.History.GetNodeExecutionsAsync(run.ExecutionId)).Single().Error.Should().Be(error);
+    }
+
+    [Fact]
     public async Task Of_many_requests_with_one_key_one_is_accepted()
     {
         var key = new RequestKey("ann", $"order {Guid.NewGuid()}", "salt", "hash");
