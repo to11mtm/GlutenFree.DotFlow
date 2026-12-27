@@ -1,0 +1,11 @@
+{"kind":"machine","command":"api --store postgres --out benchmarks/results/2026-12-27","smoke":false,"at":"2026-12-27T02:06:33.5779282\u002B00:00","commit":"d3da03b","cpu":"AMD64 Family 25 Model 97 Stepping 2, AuthenticAMD","logicalProcessors":32,"memoryGb":63.2,"os":"Microsoft Windows 10.0.22631","runtime":".NET 10.0.11","serverGc":true,"build":"Release"}
+{"kind":"result","scenario":"api","name":"execute/sync, chain1, postgres","calls":200,"p50Ms":61.873,"p95Ms":63.092,"maxMs":63.584,"allocatedKbPerCall":779.421,"statementsPerCall":13.045}
+{"kind":"result","scenario":"api","name":"execute, chain1, postgres","calls":200,"p50Ms":2.533,"p95Ms":3.049,"maxMs":6.381,"allocatedKbPerCall":735.544,"statementsPerCall":12.015}
+{"kind":"result","scenario":"api","name":"execute/sync, chain10, postgres","calls":200,"p50Ms":61.936,"p95Ms":63.222,"maxMs":66.808,"allocatedKbPerCall":1409.475,"statementsPerCall":22.04}
+{"kind":"result","scenario":"api","name":"execute, chain10, postgres","calls":200,"p50Ms":2.924,"p95Ms":3.521,"maxMs":8.209,"allocatedKbPerCall":1371.417,"statementsPerCall":21.01}
+{"kind":"result","scenario":"api","name":"execute, 32 at once, chain10, postgres","runs":2000,"acceptedPerSecond":1241.062,"runsPerSecond":1216.677,"statementsPerRun":20.112}
+{"kind":"result","scenario":"api","name":"status of a loop over 200, postgres","calls":30,"p50Ms":0.934,"p95Ms":1.181,"maxMs":1.247,"allocatedKbPerCall":212.969,"statementsPerCall":2.067,"responseKb":0.309}
+{"kind":"result","scenario":"api","name":"nodes of a loop over 200, postgres","calls":30,"p50Ms":4.078,"p95Ms":4.844,"maxMs":4.905,"allocatedKbPerCall":1936.364,"statementsPerCall":5.667,"responseKb":98.079}
+{"kind":"result","scenario":"api","name":"list of 50 runs, postgres","calls":30,"p50Ms":2.208,"p95Ms":3.278,"maxMs":4.464,"allocatedKbPerCall":235.536,"statementsPerCall":4.633,"responseKb":14.118}
+{"kind":"result","scenario":"api","name":"workflow, chain10, postgres","calls":30,"p50Ms":0.961,"p95Ms":1.198,"maxMs":1.297,"allocatedKbPerCall":133.083,"statementsPerCall":2.167,"responseKb":3.216}
+{"kind":"result","scenario":"api","name":"idle, postgres","seconds":60,"statementsPerMinute":51,"cpuMsPerSecond":1.042}

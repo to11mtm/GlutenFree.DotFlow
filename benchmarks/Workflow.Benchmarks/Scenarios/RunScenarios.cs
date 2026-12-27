@@ -49,7 +49,7 @@ internal static class RunScenarios
     {
         foreach (var kind in options.List("store", "postgres"))
         {
-            foreach (var grace in options.Numbers("grace", "60,0", "1"))
+            foreach (var grace in options.Numbers("stay", "60,0", "1"))
             {
                 await using var store = await Store.OpenAsync(kind);
                 await using var host = await Host.StartAsync(store, Settings(options) with { Grace = TimeSpan.FromSeconds(grace) });

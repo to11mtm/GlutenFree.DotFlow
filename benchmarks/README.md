@@ -1,7 +1,7 @@
 # Benchmarks
 
-What we can measure about the speed and the growth of DotFlow, and how to do it again. The findings of the last full run belong in
-`docs/architecture/performance-analysis.md`. This page is about the tool.
+What we can measure about the speed and the growth of DotFlow, and how to do it again. The findings of the last full run are in the
+[performance analysis](../docs/architecture/performance-analysis.md). This page is about the tool.
 
 There are three types of benchmark:
 
@@ -35,7 +35,7 @@ dotnet run -c Release --project benchmarks/Workflow.Benchmarks -- concurrency --
 # All of them, about 100 minutes
 benchmarks/run-all.ps1 -Out benchmark-results/before
 
-# Does the tool still work? A few minutes, and the numbers mean nothing
+# Does the tool still work? Some minutes, and the numbers mean nothing
 benchmarks/run-all.ps1 -Smoke
 ```
 
@@ -48,8 +48,11 @@ what the engine logs. The first line of each file names the machine, the runtime
 | --- | --- | --- | --- |
 | `shapes` | One run at a time: 1, 10 and 100 nodes in a row, 100 side by side, a loop over 1,000 items | all | `--shape`, `--runs`, `--rounds` |
 | `concurrency` | 1, 8, 32 and 128 runs at once | all | `--at-once`, `--shape` |
+| `sustained` | The same load for minutes, one result every 10 seconds. It shows what builds up, which short runs can't | all | `--seconds`, `--stay 60,0` (seconds that finished executors stay), `--at-once` |
 | `payload` | An output of 1 KB, 100 KB and 5 MB handed through 10 nodes, and what it takes up in the database | none, sqlite, postgres | `--bytes` |
 | `echo` | `builtin.passthrough` in a row. It repeats everything it was given, so its records grow with every step | none, sqlite | `--nodes` (16 is a lot) |
+| `loop-limit` | Not about speed: does a loop with exactly `maxIterations` items finish? | none | |
+| `wal` | Not about speed: is write-ahead logging accepted by a file and by the in-memory databases of the tests? | sqlite | |
 | `logging` | The same runs with Akka's log level at OFF, ERROR and INFO. INFO is what the API host has | none | `--level` |
 | `phases` | Where the time of one run goes, step by step. With Postgres also every statement and its mean time | sqlite, postgres | `--shape` |
 | `growth` | What a finished run leaves behind: memory with and without the snapshot store, the grace period, the database | none, postgres | `--runs` |
@@ -65,7 +68,14 @@ what the engine logs. The first line of each file names the machine, the runtime
 Options for all whole-run scenarios: `--store none,sqlite,sqlite-wal,postgres`, `--log INFO`, `--grace 0` (seconds that a finished executor stays),
 `--no-snapshots`, `--smoke`, `--out`.
 
-`sqlite-wal` is SQLite with write-ahead logging. The product doesn't switch that on; the store is there to show the difference.
+Some stores are experiments. They show what a change could bring, and the product doesn't do any of it:
+
+| Store | What is different |
+| --- | --- |
+| `sqlite-wal` | Write-ahead logging |
+| `sqlite-serial`, `sqlite-wal-serial` | The writes of the history go one at a time (in `TimedStores.cs`) |
+| `sqlite-wal-serial-batch`, `postgres-batch` | Node records of all runs are saved together (in `NodeBatches.cs`) |
+| `postgres-async` | Commits don't wait for the disk |
 
 ## What the numbers mean
 
@@ -83,6 +93,16 @@ Options for all whole-run scenarios: `--store none,sqlite,sqlite-wal,postgres`, 
 
 Before measuring, every scenario warms up. The engine is wired as in the API host, with the same registrations, a server garbage collector and
 the 60 seconds that finished executors stay. One thing differs: Akka logs only errors. Use `--log INFO` for what the API host does.
+
+## Results we keep
+
+Full runs are in `benchmarks/results/<date>`, so a later one can be compared with them.
+
+| Folder | What | Report |
+| --- | --- | --- |
+| [2026-12-27](results/2026-12-27) | All scenarios, after W5 (`d3da03b`, `a93c1a7`), Ryzen 9 7945HX | [Performance analysis](../docs/architecture/performance-analysis.md) |
+
+If a result is there more than once, `compare` takes the last one. Numbers from another machine can't be compared; repeat the old commit there.
 
 ## Compare two versions
 

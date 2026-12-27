@@ -12,7 +12,7 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 $exe = "$root/benchmarks/Workflow.Benchmarks/bin/Release/net10.0/Workflow.Benchmarks.dll"
 $extra = if ($Smoke) { @('--smoke') } else { @() }
-foreach ($scenario in 'shapes', 'concurrency', 'payload', 'echo', 'logging', 'phases', 'growth', 'cluster', 'checkpoints', 'parked', 'due', 'history', 'variables', 'api') {
+foreach ($scenario in 'shapes', 'concurrency', 'sustained', 'payload', 'echo', 'loop-limit', 'wal', 'logging', 'phases', 'growth', 'cluster', 'checkpoints', 'parked', 'due', 'history', 'variables', 'api') {
     dotnet $exe $scenario --out $Out @extra 1>$null
     if ($LASTEXITCODE -ne 0) { Write-Warning "$scenario failed; going on with the next one" }
 }
