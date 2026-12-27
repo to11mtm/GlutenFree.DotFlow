@@ -1,7 +1,8 @@
 # Plan 11: business processes, options
 
 **Status:** proposal, 2026-12-19. Direction from the owner the same day: probably cover **both** cases, automations with an
-approval and long processes between people. The rest is undecided, and nothing is built. Code facts are from `feature/FSL` @ `98b1e69` and
+approval and long processes between people. **Steps 1 and 2 of the [order](#order) are built since** (2026-12-27, plans 13 and 14); the rest
+is undecided. The descriptions of what DotFlow lacks are from before that. Code facts are from `feature/FSL` @ `98b1e69` and
 `feature/phase-4.4-shared-stores` @ `6cd720d` (not merged yet), by reading the code, not by running it.
 
 **Question:** should DotFlow itself become a workflow engine for business processes, usable by business analysts (BAs), QAs
@@ -49,8 +50,8 @@ It builds on the checkpoints of the clustering branch, with four changes:
 
 | Step | What | Gives |
 | :-: | --- | --- |
-| 1 | Merge the clustering branches; P1 to P6 [below](#dotflow-changes-worth-making-either-way). Design: [plan 13](13-run-groundwork.md) | Runs that can be explained and linked |
-| 2 | The wait node (limited A3) | Automations can wait for any system that can send a signal |
+| 1 ✅ | Merge the clustering branches; P1 to P6 [below](#dotflow-changes-worth-making-either-way). Design: [plan 13](13-run-groundwork.md) | Runs that can be explained and linked |
+| 2 ✅ | The wait node (limited A3). Design: [plan 14](14-durable-wait.md); more ways to answer: [plan 15](15-answer-triggers.md) | Automations can wait for any system that can send a signal |
 | 3 | Task service (plan 12, milestone 1) | **Case 1 complete:** approvals with inbox and audit |
 | 4 | Process core and the rest (plan 12, milestones 2 to 7) | **Case 2** |
 

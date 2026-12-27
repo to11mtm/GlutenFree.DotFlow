@@ -1,7 +1,8 @@
 # Plan 12: a business process solution on top of DotFlow
 
 **Status:** proposal, 2026-12-19. This is the process half of [plan 11](11-business-process-options.md), which has the
-comparison, the overall order and the DotFlow half. "The process solution" is a placeholder name.
+comparison, the overall order and the DotFlow half. **What it needs from DotFlow (P1 to P5 and the wait node) is built since** (2026-12-27);
+of this plan itself, nothing is. "The process solution" is a placeholder name.
 
 ## Goal
 

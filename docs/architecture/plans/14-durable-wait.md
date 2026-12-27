@@ -146,7 +146,8 @@ A run can wait for weeks, so its checkpoint can be older than the server that re
   the same after a run was continued elsewhere.
 - **The server must be told its own address** (`Signals:PublicUrl`). Guessing it from a request would let a caller choose where answers go.
 - **An answer that a run couldn't use is refused** at the endpoint, where the sender still hears of it.
-- **A gap:** the HTTP Request node can send the address in its URL only. Its body doesn't fill in `{{…}}`; a script can send it in a body.
+- **A gap, closed since:** the HTTP Request node could send the address in its URL only. Now it fills in `{{…}}` in its body and headers too
+  ([page](../changes/http-body-bindings.md)).
 
 How it works: [W6](../changes/w6-signal-address.md).
 
