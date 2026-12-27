@@ -294,6 +294,13 @@ public class SubGraphExecutor : ReceiveActor
         Receive<NodeExecutionCompleted>(HandleNodeCompleted);
         Receive<EdgesDecided>(HandleEdgesDecided);
         Receive<NodeExecutionFailed>(HandleNodeFailed);
+
+        // The validator refuses such workflows. This is for one that it can't see through.
+        Receive<NodeWaitRequested>(m => HandleNodeFailed(new NodeExecutionFailed(
+            m.NodeId,
+            new InvalidOperationException($"Node '{m.NodeId}' waits inside a loop, branch, try/catch, transaction or error handler path. A wait works only at the top level of a workflow."),
+            _parentExecutionId,
+            TimeSpan.Zero)));
         Receive<RetryNode>(HandleRetryNode);
         Receive<Terminated>(HandleTerminated);
         Receive<SubGraphCompleted>(HandleErrorHandlerCompleted);

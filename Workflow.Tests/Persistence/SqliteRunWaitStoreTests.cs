@@ -7,6 +7,7 @@ namespace Workflow.Tests.Persistence;
 using System;
 using System.IO;
 using System.Threading.Tasks;
+using FluentAssertions;
 using Microsoft.Data.Sqlite;
 using Workflow.Persistence.Abstractions;
 using Workflow.Persistence.Sqlite;
@@ -31,6 +32,17 @@ public sealed class SqliteRunWaitStoreTests : RunWaitStoreContract, IAsyncLifeti
         await this.provider!.DisposeAsync();
         SqliteConnection.ClearAllPools();
         File.Delete(this.path);
+    }
+
+    [Fact]
+    public async Task TimesAreStoredAsUtcText_WhichIsComparedAsText()
+    {
+        var run = await this.RunAsync();
+
+        await this.Provider.RunWaits!.SignalAsync(run, "approval", new byte[] { 1 }, new DateTimeOffset(2026, 12, 26, 12, 0, 0, TimeSpan.FromHours(2)));
+
+        (await this.CountAsync($"SELECT COUNT(*) FROM run_waits WHERE execution_id = '{run}' AND answered_at = '2026-12-26T10:00:00.0000000+00:00'"))
+            .Should().Be(1);
     }
 
     protected override async Task<long> CountAsync(string sql)

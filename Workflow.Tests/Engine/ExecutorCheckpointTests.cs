@@ -498,7 +498,7 @@ public sealed class ExecutorCheckpointTests : TestKit
         var wrongExecution = RunToEnd(g.Build(), g.Services(), id, new RecordingSink(), good with { ExecutionId = Guid.NewGuid() });
 
         var waiting = RunToEnd(g.Build(), g.Services(), id, new RecordingSink(), good with { Waits = new Dictionary<string, DateTimeOffset?> { ["b"] = null } });
-        ((WorkflowFailed)waiting).Error.Message.Should().Contain("node 'b' was waiting", because: "leaving a wait out would skip everything after it");
+        ((WorkflowFailed)waiting).Error.Message.Should().Contain("node 'b' was waiting", because: "this executor has no store of waits, and leaving the wait out would skip everything after it");
 
         foreach (var result in new[] { wrongVersion, wrongExecution, waiting })
         {

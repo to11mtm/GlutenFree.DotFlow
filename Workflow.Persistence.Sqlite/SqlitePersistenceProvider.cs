@@ -49,9 +49,9 @@ public sealed class SqlitePersistenceProvider : IPersistenceProvider
         Variables = new SqliteVariableStore(_factory);
         Blobs = new SqliteBlobStore(_factory);
         Webhooks = new SqliteWebhookRegistrationRepository(_factory);
-        Locks = new SqliteDistributedLock(connectionString);
-        RunWaits = new SqliteRunWaitStore(connectionString);
-        ExecutionOwnership = new SqliteExecutionOwnershipStore(connectionString);
+        Locks = new SqliteDistributedLock(_factory);
+        RunWaits = new SqliteRunWaitStore(_factory);
+        ExecutionOwnership = new SqliteExecutionOwnershipStore(_factory);
     }
 
     /// <inheritdoc/>
@@ -110,7 +110,7 @@ public sealed class SqlitePersistenceProvider : IPersistenceProvider
 
     /// <summary>Creates the catalog of table definitions (Linq Studio) stored in this database.</summary>
     /// <returns>The catalog. Its table is created by <see cref="InitializeAsync"/>.</returns>
-    public IWorkflowTableCatalog CreateTableCatalog() => new SqliteWorkflowTableCatalog(ConnectionString);
+    public IWorkflowTableCatalog CreateTableCatalog() => new SqliteWorkflowTableCatalog(_factory);
 
     /// <inheritdoc/>
     public async Task InitializeAsync(CancellationToken ct = default)

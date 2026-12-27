@@ -121,7 +121,8 @@ public enum SignalResult
 /// <param name="State">Whether it is over, and how.</param>
 /// <param name="At">When it ended.</param>
 /// <param name="Payload">The answer as it was stored.</param>
-public sealed record WaitOutcome(WaitState State, DateTimeOffset? At = null, byte[]? Payload = null);
+/// <param name="Since">Since when the run is or was parked at it; <c>null</c> when it never was.</param>
+public sealed record WaitOutcome(WaitState State, DateTimeOffset? At = null, byte[]? Payload = null, DateTimeOffset? Since = null);
 
 /// <summary>Whether a wait is over, and how.</summary>
 public enum WaitState

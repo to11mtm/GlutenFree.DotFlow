@@ -280,7 +280,12 @@ public class NodeExecutor : ReceiveActor
 
         if (result.Success && result.ModuleResult != null)
         {
-            if (result.ModuleResult.Success)
+            if (result.ModuleResult is { Success: true, Wait: { } wait })
+            {
+                _isExecuting = false;
+                Context.Parent.Tell(new NodeWaitRequested(_nodeId, wait));
+            }
+            else if (result.ModuleResult.Success)
             {
                 _log.Info(
                     "✅ Node {NodeId} completed successfully in {Duration}ms",
@@ -664,7 +669,7 @@ public class NodeExecutor : ReceiveActor
     /// <summary>
     /// Converts a JsonElement to a regular .NET object.
     /// </summary>
-    private static object? ConvertJsonElement(JsonElement element)
+    internal static object? ConvertJsonElement(JsonElement element)
     {
         return element.ValueKind switch
         {

@@ -341,6 +341,18 @@ public record ModuleResult
         => new() { Success = true, Outputs = outputs, ActivePorts = activePorts };
 
     /// <summary>
+    /// Gets the request to wait. When set, the node doesn't complete now: the engine completes it when the answer or the
+    /// deadline comes. The other parts of the result are ignored.
+    /// </summary>
+    public WaitRequest? Wait { get; init; }
+
+    /// <summary>Creates a result that makes the node wait for an answer or a deadline.</summary>
+    /// <param name="wait">What to wait for.</param>
+    /// <returns>The result.</returns>
+    public static ModuleResult WithWait(WaitRequest wait)
+        => new() { Success = true, Wait = wait };
+
+    /// <summary>
     /// Creates a successful result that requests loop execution by the engine~ 🔁✨
     /// </summary>
     /// <param name="outputs">Initial outputs (e.g. collection metadata).</param>

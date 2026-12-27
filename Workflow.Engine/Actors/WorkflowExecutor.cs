@@ -239,13 +239,15 @@ public partial class WorkflowExecutor : ReceiveActor
         ExecutionStartOptions? startOptions = null,
         IExecutionCheckpointSink? checkpointSink = null,
         ExecutionCheckpoint? resumeFrom = null,
-        Func<Task<bool>>? stillOwned = null)
+        Func<Task<bool>>? stillOwned = null,
+        IRunWaits? waits = null)
     {
         _log = Context.GetLogger();
         _executionId = executionId;
         _definition = definition;
         _checkpointSink = checkpointSink;
         _stillOwned = stillOwned;
+        _runWaits = waits;
         _resumeFrom = resumeFrom;
         _gate = checkpointSink is null ? null : new CheckpointGate();
 
@@ -359,6 +361,10 @@ public partial class WorkflowExecutor : ReceiveActor
         Receive<StartExecution>(HandleStartExecution);
         Receive<NodeExecutionCompleted>(HandleNodeExecutionCompleted);
         Receive<EdgesDecided>(HandleEdgesDecided);
+        Receive<NodeWaitRequested>(HandleNodeWaitRequested);
+        Receive<WaitAnswered>(m => AskWait(m.NodeId));
+        Receive<WaitTick>(m => AskWait(m.NodeId));
+        Receive<WaitAsked>(HandleWaitAsked);
         Receive<NodeExecutionFailed>(HandleNodeExecutionFailed);
         Receive<GetWorkflowStatus>(HandleGetWorkflowStatus);
         Receive<GetProgress>(HandleGetProgress);
@@ -434,10 +440,11 @@ public partial class WorkflowExecutor : ReceiveActor
         ExecutionStartOptions? startOptions = null,
         IExecutionCheckpointSink? checkpointSink = null,
         ExecutionCheckpoint? resumeFrom = null,
-        Func<Task<bool>>? stillOwned = null)
+        Func<Task<bool>>? stillOwned = null,
+        IRunWaits? waits = null)
     {
         return Akka.Actor.Props.Create(
-            () => new WorkflowExecutor(executionId, definition, inputs, serviceProvider, startOptions, checkpointSink, resumeFrom, stillOwned));
+            () => new WorkflowExecutor(executionId, definition, inputs, serviceProvider, startOptions, checkpointSink, resumeFrom, stillOwned, waits));
     }
 
     /// <summary>
@@ -556,7 +563,7 @@ public partial class WorkflowExecutor : ReceiveActor
             definition: _definition,
             nodeSuccessors: _nodeSuccessors,
             nodePredecessors: _nodePredecessors,
-            isRunning: nodeId => _runningNodes.Contains(nodeId) || IsPendingStart(nodeId),
+            isRunning: nodeId => _runningNodes.Contains(nodeId) || IsPendingStart(nodeId) || _waits.ContainsKey(nodeId),
             isCompleted: nodeId => _completedNodes.Contains(nodeId),
             isFailed: nodeId => _failedNodes.Contains(nodeId),
             isSkipped: nodeId => _skippedNodes.Contains(nodeId),
@@ -1110,6 +1117,7 @@ public partial class WorkflowExecutor : ReceiveActor
 
         _completedNodes = _completedNodes.Add(nodeId);
         _runningNodes = _runningNodes.Remove(nodeId);
+        ForgetWait(nodeId);
 
         // 🎚️ UX — reserved 'outputMode' property: merged nodes emit one 'output' port with everything~
         var rawOutputs = message.Outputs
@@ -1313,6 +1321,7 @@ public partial class WorkflowExecutor : ReceiveActor
 
         _failedNodes = _failedNodes.Add(nodeId);
         _runningNodes = _runningNodes.Remove(nodeId);
+        ForgetWait(nodeId);
 
         var nodeStart = _context.NodeTimings.Find(nodeId)
             .Bind(t => t.StartTime)
@@ -2198,6 +2207,7 @@ public partial class WorkflowExecutor : ReceiveActor
         foreach (var nodeId in _definition.Nodes.Select(n => n.Id))
         {
             if (_runningNodes.Contains(nodeId) ||
+                _waits.ContainsKey(nodeId) ||
                 _completedNodes.Contains(nodeId) ||
                 _failedNodes.Contains(nodeId))
             {
@@ -2260,6 +2270,8 @@ public partial class WorkflowExecutor : ReceiveActor
 
         _nodeActors.Clear();
         _runningNodes = LanguageExt.HashSet<string>.Empty;
+
+        CancelWaits(now);
 
         TransitionExecutionState(ExecutionState.Cancelled, now, message.Description);
         _context = _context with { EndTime = Option<DateTimeOffset>.Some(now) };
@@ -2562,6 +2574,8 @@ public partial class WorkflowExecutor : ReceiveActor
 
         _nodeActors.Clear();
         _runningNodes = LanguageExt.HashSet<string>.Empty;
+
+        CancelWaits(now);
 
         _log.Error(
             error,
@@ -3008,6 +3022,8 @@ public partial class WorkflowExecutor : ReceiveActor
 
             _pendingRetryCancellations.Clear();
         }
+
+        StopWaitTimers();
 
         if (!_isRestarting)
         {

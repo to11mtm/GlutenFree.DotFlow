@@ -41,10 +41,10 @@ public sealed class PostgresPersistenceProvider : IPersistenceProvider
         ExecutionHistory = new PostgresExecutionHistoryRepository(_factory);
         Variables = new PostgresVariableStore(_factory);
         Blobs = new PostgresBlobStore(_factory);
-        Webhooks = new PostgresWebhookRegistrationRepository(connectionString);
-        Locks = new PostgresDistributedLock(connectionString);
-        RunWaits = new PostgresRunWaitStore(connectionString);
-        ExecutionOwnership = new PostgresExecutionOwnershipStore(connectionString);
+        Webhooks = new PostgresWebhookRegistrationRepository(_factory);
+        Locks = new PostgresDistributedLock(_factory);
+        RunWaits = new PostgresRunWaitStore(_factory);
+        ExecutionOwnership = new PostgresExecutionOwnershipStore(_factory);
     }
 
     /// <inheritdoc/>
@@ -96,13 +96,13 @@ public sealed class PostgresPersistenceProvider : IPersistenceProvider
     /// layer; the host calls it once its protector is available.
     /// </remarks>
     public IDbConnectionRegistry CreateDbConnectionRegistry(IConnectionStringProtector protector)
-        => new PostgresDbConnectionRegistry(ConnectionString, protector);
+        => new PostgresDbConnectionRegistry(_factory, protector);
 
     /// <summary>
     /// Creates the catalog of table definitions (Linq Studio) stored in this database, shared by every node.
     /// </summary>
     /// <returns>The catalog. Its table is created by <see cref="InitializeAsync"/>.</returns>
-    public IWorkflowTableCatalog CreateTableCatalog() => new PostgresWorkflowTableCatalog(ConnectionString);
+    public IWorkflowTableCatalog CreateTableCatalog() => new PostgresWorkflowTableCatalog(_factory);
 
     /// <inheritdoc/>
     public async Task InitializeAsync(CancellationToken ct = default)

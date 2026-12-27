@@ -49,6 +49,12 @@ public sealed record ExecutorLifecycleOptions
     /// <summary>Gets how long to keep trying to write the begin of a run. After that it fails, without having run a node.</summary>
     public TimeSpan BeginTimeLimit { get; init; } = TimeSpan.FromMinutes(1);
 
+    /// <summary>
+    /// Gets how often an execution that is still running looks for the answers its nodes wait for. It is told about them
+    /// at once; this finds one whose message got lost.
+    /// </summary>
+    public TimeSpan WaitPollInterval { get; init; } = TimeSpan.FromSeconds(30);
+
     /// <summary>Gets the wait after attempt number <paramref name="attempt"/> (0-based) failed.</summary>
     /// <param name="attempt">The attempt that just failed.</param>
     /// <returns>The delay.</returns>

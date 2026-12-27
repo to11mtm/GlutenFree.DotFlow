@@ -38,6 +38,7 @@ using Workflow.Modules.Abstractions;
 /// <item><c>MA002</c> — node property key not in module schema</item>
 /// <item><c>MA003</c> — connection source port not in module schema outputs</item>
 /// <item><c>MA004</c> — connection target port not in module schema inputs</item>
+/// <item><c>MA006</c> — a wait inside a loop, branch, try/catch, transaction or error handler path</item>
 /// </list>
 /// </para>
 /// </remarks>
@@ -163,6 +164,9 @@ public sealed class ModuleAwareWorkflowValidator
 
         // ✅ Check 3: Connection port names must match module schema ports~
         ValidateConnectionPorts(workflow, nodeModules, errors);
+
+        // Check 4: a wait only at the top level
+        errors.AddRange(WaitPlacementChecker.Check(workflow));
 
         return ValidationResult.WithErrorsAndWarnings(errors, warnings);
     }

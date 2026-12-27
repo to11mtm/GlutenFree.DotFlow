@@ -4,128 +4,106 @@
 
 namespace Workflow.Persistence.Sqlite.Repositories;
 
-using Microsoft.Data.Sqlite;
+using LinqToDB;
+using LinqToDB.Async;
 using Workflow.Persistence.Abstractions;
+using Workflow.Persistence.Sqlite.Data;
+using Workflow.Persistence.Sqlite.Data.Entities;
 
 /// <summary>
 /// SQLite <see cref="IExecutionOwnershipStore"/>. Every conditional method is one SQL statement
-/// whose affected-row count is the result.
+/// whose affected-row count is the result; <c>updated_at</c> comes from the database clock.
 /// </summary>
 public sealed class SqliteExecutionOwnershipStore : IExecutionOwnershipStore
 {
-    private readonly string _connectionString;
+    private readonly WorkflowDataConnectionFactory _factory;
 
     /// <summary>Initializes a new instance of the <see cref="SqliteExecutionOwnershipStore"/> class.</summary>
-    /// <param name="connectionString">The SQLite connection string.</param>
-    public SqliteExecutionOwnershipStore(string connectionString)
+    /// <param name="factory">The data connection factory.</param>
+    public SqliteExecutionOwnershipStore(WorkflowDataConnectionFactory factory)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(connectionString);
-        _connectionString = connectionString;
+        _factory = factory ?? throw new ArgumentNullException(nameof(factory));
     }
 
     /// <inheritdoc/>
-    public Task<bool> TryCreateAsync(Guid executionId, Guid workflowId, string owner, bool resumable, CancellationToken ct = default)
-        => ExecuteAsync(
-            "INSERT INTO execution_ownership (execution_id, workflow_id, owner, resumable) " +
-            "VALUES (@id, @wf, @owner, @resumable) ON CONFLICT (execution_id) DO NOTHING",
-            ct,
-            ("@id", executionId.ToString()),
-            ("@wf", workflowId.ToString()),
-            ("@owner", owner),
-            ("@resumable", resumable ? 1 : 0));
+    public async Task<bool> TryCreateAsync(Guid executionId, Guid workflowId, string owner, bool resumable, CancellationToken ct = default)
+    {
+        var id = executionId.ToString();
+        var workflow = workflowId.ToString();
+        var can = resumable ? 1 : 0;
+        await using var db = _factory.Create();
+
+        // Without an update it is INSERT ... ON CONFLICT DO NOTHING. The columns left out get their defaults.
+        return await db.ExecutionOwners
+            .InsertOrUpdateAsync(
+                () => new ExecutionOwnerEntity { ExecutionId = id, WorkflowId = workflow, Owner = owner, Resumable = can },
+                null,
+                ct)
+            .ConfigureAwait(false) == 1;
+    }
 
     /// <inheritdoc/>
-    public Task<bool> TrySaveCheckpointAsync(Guid executionId, string owner, long sequence, byte[] checkpoint, CancellationToken ct = default)
-        => ExecuteAsync(
-            "UPDATE execution_ownership SET checkpoint = @cp, sequence = @seq, " +
-            "updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') " +
-            "WHERE execution_id = @id AND owner = @owner AND sequence < @seq",
-            ct,
-            ("@id", executionId.ToString()),
-            ("@owner", owner),
-            ("@seq", sequence),
-            ("@cp", checkpoint));
+    public async Task<bool> TrySaveCheckpointAsync(Guid executionId, string owner, long sequence, byte[] checkpoint, CancellationToken ct = default)
+    {
+        var id = executionId.ToString();
+        await using var db = _factory.Create();
+        return await db.ExecutionOwners
+            .Where(o => o.ExecutionId == id && o.Owner == owner && o.Sequence < sequence)
+            .Set(o => o.Checkpoint, checkpoint)
+            .Set(o => o.Sequence, sequence)
+            .Set(o => o.UpdatedAt, () => SqliteFunctions.UtcText())
+            .UpdateAsync(token: ct)
+            .ConfigureAwait(false) == 1;
+    }
 
     /// <inheritdoc/>
-    public Task<bool> TryClaimAsync(Guid executionId, string expectedOwner, string newOwner, CancellationToken ct = default)
-        => ExecuteAsync(
-            "UPDATE execution_ownership SET owner = @new, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') " +
-            "WHERE execution_id = @id AND owner = @expected",
-            ct,
-            ("@id", executionId.ToString()),
-            ("@expected", expectedOwner),
-            ("@new", newOwner));
+    public async Task<bool> TryClaimAsync(Guid executionId, string expectedOwner, string newOwner, CancellationToken ct = default)
+    {
+        var id = executionId.ToString();
+        await using var db = _factory.Create();
+        return await db.ExecutionOwners
+            .Where(o => o.ExecutionId == id && o.Owner == expectedOwner)
+            .Set(o => o.Owner, newOwner)
+            .Set(o => o.UpdatedAt, () => SqliteFunctions.UtcText())
+            .UpdateAsync(token: ct)
+            .ConfigureAwait(false) == 1;
+    }
 
     /// <inheritdoc/>
-    public Task<bool> TryRemoveAsync(Guid executionId, string owner, CancellationToken ct = default)
-        => ExecuteAsync(
-            "DELETE FROM execution_ownership WHERE execution_id = @id AND owner = @owner",
-            ct,
-            ("@id", executionId.ToString()),
-            ("@owner", owner));
+    public async Task<bool> TryRemoveAsync(Guid executionId, string owner, CancellationToken ct = default)
+    {
+        var id = executionId.ToString();
+        await using var db = _factory.Create();
+        return await db.ExecutionOwners
+            .Where(o => o.ExecutionId == id && o.Owner == owner)
+            .DeleteAsync(token: ct)
+            .ConfigureAwait(false) == 1;
+    }
 
     /// <inheritdoc/>
     public async Task<ExecutionOwnership?> GetAsync(Guid executionId, CancellationToken ct = default)
     {
-        await using var conn = await OpenAsync(ct).ConfigureAwait(false);
-        await using var cmd = conn.CreateCommand();
-        cmd.CommandText = "SELECT workflow_id, owner, resumable, sequence, checkpoint FROM execution_ownership WHERE execution_id = @id";
-        cmd.Parameters.AddWithValue("@id", executionId.ToString());
-        await using var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
-        if (!await reader.ReadAsync(ct).ConfigureAwait(false))
-        {
-            return null;
-        }
-
-        return new ExecutionOwnership(
-            executionId,
-            Guid.Parse(reader.GetString(0)),
-            reader.GetString(1),
-            reader.GetInt32(2) != 0,
-            reader.GetInt64(3),
-            reader.IsDBNull(4) ? null : (byte[])reader[4]);
+        var id = executionId.ToString();
+        await using var db = _factory.Create();
+        var row = await db.ExecutionOwners.FirstOrDefaultAsync(o => o.ExecutionId == id, token: ct).ConfigureAwait(false);
+        return row is null
+            ? null
+            : new ExecutionOwnership(executionId, Guid.Parse(row.WorkflowId), row.Owner, row.Resumable != 0, row.Sequence, row.Checkpoint);
     }
 
     /// <inheritdoc/>
     public async Task<IReadOnlyList<ExecutionOwnership>> ListAsync(CancellationToken ct = default)
     {
-        await using var conn = await OpenAsync(ct).ConfigureAwait(false);
-        await using var cmd = conn.CreateCommand();
-        cmd.CommandText = "SELECT execution_id, workflow_id, owner, resumable, sequence FROM execution_ownership " +
-            $"WHERE owner <> '{IRunWaitStore.ParkedOwner}'";
-        await using var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
-        var rows = new List<ExecutionOwnership>();
-        while (await reader.ReadAsync(ct).ConfigureAwait(false))
-        {
-            rows.Add(new ExecutionOwnership(
-                Guid.Parse(reader.GetString(0)),
-                Guid.Parse(reader.GetString(1)),
-                reader.GetString(2),
-                reader.GetInt32(3) != 0,
-                reader.GetInt64(4),
-                null));
-        }
+        await using var db = _factory.Create();
 
-        return rows;
-    }
-
-    private async Task<SqliteConnection> OpenAsync(CancellationToken ct)
-    {
-        var conn = new SqliteConnection(_connectionString);
-        await conn.OpenAsync(ct).ConfigureAwait(false);
-        return conn;
-    }
-
-    private async Task<bool> ExecuteAsync(string sql, CancellationToken ct, params (string Name, object Value)[] args)
-    {
-        await using var conn = await OpenAsync(ct).ConfigureAwait(false);
-        await using var cmd = conn.CreateCommand();
-        cmd.CommandText = sql;
-        foreach (var (name, value) in args)
-        {
-            cmd.Parameters.AddWithValue(name, value);
-        }
-
-        return await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false) > 0;
+        // Without the checkpoints, which can be megabytes each.
+        var rows = await db.ExecutionOwners
+            .Where(o => o.Owner != IRunWaitStore.ParkedOwner)
+            .Select(o => new { o.ExecutionId, o.WorkflowId, o.Owner, o.Resumable, o.Sequence })
+            .ToListAsync(token: ct)
+            .ConfigureAwait(false);
+        return rows
+            .Select(row => new ExecutionOwnership(Guid.Parse(row.ExecutionId), Guid.Parse(row.WorkflowId), row.Owner, row.Resumable != 0, row.Sequence, null))
+            .ToList();
     }
 }

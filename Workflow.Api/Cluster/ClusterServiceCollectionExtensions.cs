@@ -77,6 +77,7 @@ public static class ClusterServiceCollectionExtensions
         var provider = sp.GetRequiredService<IPersistenceProvider>();
         var placement = new ExecutionPlacementServices
         {
+            RunWaits = provider.RunWaits,
             Ownership = provider.ExecutionOwnership
                 ?? throw new InvalidOperationException("The persistence provider has no execution ownership store."),
             History = provider.ExecutionHistory,

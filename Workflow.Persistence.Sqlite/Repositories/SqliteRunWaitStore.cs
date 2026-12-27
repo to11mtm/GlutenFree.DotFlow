@@ -5,25 +5,31 @@
 namespace Workflow.Persistence.Sqlite.Repositories;
 
 using System.Globalization;
-using Microsoft.Data.Sqlite;
+using LinqToDB;
+using LinqToDB.Async;
+using LinqToDB.Linq;
 using Workflow.Core.Models;
 using Workflow.Persistence.Abstractions;
+using Workflow.Persistence.Sqlite.Data;
+using Workflow.Persistence.Sqlite.Data.Entities;
 
 /// <summary>SQLite <see cref="IRunWaitStore"/>.</summary>
-/// <remarks>Every method locks the run's <c>executions</c> row first and only then touches others, as ending a run does, so they can't block each other for good.</remarks>
+/// <remarks>
+/// Every method that writes locks the run's <c>executions</c> row first and only then touches others, as ending a run does, so they
+/// can't block each other for good. Leaving a method without a commit undoes everything it did.
+/// </remarks>
 public sealed class SqliteRunWaitStore : IRunWaitStore
 {
     private const string Running = nameof(ExecutionState.Running);
     private const string Waiting = nameof(ExecutionState.Waiting);
 
-    private readonly string _connectionString;
+    private readonly WorkflowDataConnectionFactory _factory;
 
     /// <summary>Initializes a new instance of the <see cref="SqliteRunWaitStore"/> class.</summary>
-    /// <param name="connectionString">The connection string.</param>
-    public SqliteRunWaitStore(string connectionString)
+    /// <param name="factory">The data connection factory.</param>
+    public SqliteRunWaitStore(WorkflowDataConnectionFactory factory)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(connectionString);
-        _connectionString = connectionString;
+        _factory = factory ?? throw new ArgumentNullException(nameof(factory));
     }
 
     /// <inheritdoc/>
@@ -35,14 +41,16 @@ public sealed class SqliteRunWaitStore : IRunWaitStore
             throw new ArgumentException("A run without a wait would never be woken.", nameof(run));
         }
 
-        await using var work = await BeginAsync(ct).ConfigureAwait(false);
-        var state = await work.LockRunAsync(run.ExecutionId, ct).ConfigureAwait(false);
+        var id = run.ExecutionId.ToString();
+        await using var db = _factory.Create();
+        await using var tx = await db.BeginTransactionAsync(ct).ConfigureAwait(false);
+        var state = await LockRunAsync(db, id, ct).ConfigureAwait(false);
         if (state == Waiting)
         {
             // Parked by this very call before, whose answer got lost?
-            return await work.ExecuteAsync(
-                "UPDATE execution_ownership SET sequence = sequence WHERE execution_id = @id AND owner = @parked AND sequence = @seq",
-                ct, ("@id", run.ExecutionId), ("@parked", IRunWaitStore.ParkedOwner), ("@seq", run.Sequence)).ConfigureAwait(false) == 1
+            return await db.ExecutionOwners
+                .AnyAsync(o => o.ExecutionId == id && o.Owner == IRunWaitStore.ParkedOwner && o.Sequence == run.Sequence, token: ct)
+                .ConfigureAwait(false)
                 ? ParkResult.Parked
                 : ParkResult.NotOwned;
         }
@@ -52,194 +60,189 @@ public sealed class SqliteRunWaitStore : IRunWaitStore
             return ParkResult.NotOwned;
         }
 
-        if (await work.ExecuteAsync(
-            "UPDATE execution_ownership SET owner = @parked, checkpoint = @cp, sequence = @seq, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') " +
-            "WHERE execution_id = @id AND owner = @owner AND sequence < @seq",
-            ct,
-            ("@id", run.ExecutionId), ("@owner", run.Owner), ("@parked", IRunWaitStore.ParkedOwner), ("@seq", run.Sequence), ("@cp", run.Checkpoint)).ConfigureAwait(false) == 0)
+        if (await db.ExecutionOwners
+            .Where(o => o.ExecutionId == id && o.Owner == run.Owner && o.Sequence < run.Sequence)
+            .Set(o => o.Owner, IRunWaitStore.ParkedOwner)
+            .Set(o => o.Checkpoint, run.Checkpoint)
+            .Set(o => o.Sequence, run.Sequence)
+            .Set(o => o.UpdatedAt, () => SqliteFunctions.UtcText())
+            .UpdateAsync(token: ct)
+            .ConfigureAwait(false) == 0)
         {
             return ParkResult.NotOwned;
         }
 
         // The waits of an earlier stop are over, and must not wake the run again.
-        await work.ExecuteAsync("UPDATE run_waits SET open = 0 WHERE execution_id = @id", ct, ("@id", run.ExecutionId)).ConfigureAwait(false);
-        foreach (var (node, deadline) in run.Waits)
+        await db.RunWaits.Where(w => w.ExecutionId == id).Set(w => w.Open, 0).UpdateAsync(token: ct).ConfigureAwait(false);
+        var since = Text(run.At);
+        foreach (var (node, end) in run.Waits)
         {
-            var opened = await work.ExecuteAsync(
-                "INSERT INTO run_waits (execution_id, node_id, open, since, deadline) VALUES (@id, @node, 1, @since, @deadline) " +
-                "ON CONFLICT (execution_id, node_id) DO UPDATE SET open = 1, since = COALESCE(run_waits.since, excluded.since), deadline = excluded.deadline " +
-                "WHERE run_waits.answered_at IS NULL AND run_waits.timed_out_at IS NULL",
-                ct, ("@id", run.ExecutionId), ("@node", node), ("@since", run.At), ("@deadline", deadline)).ConfigureAwait(false);
-            if (opened == 0)
+            var deadline = end is { } moment ? Text(moment) : null;
+            if (!await ChangeOrAddAsync(
+                db,
+                new RunWaitEntity { ExecutionId = id, NodeId = node, Open = 1, Since = since, Deadline = deadline },
+                wait => wait.Set(w => w.Open, 1).Set(w => w.Since, w => w.Since ?? since).Set(w => w.Deadline, deadline),
+                ct).ConfigureAwait(false))
             {
-                return ParkResult.WaitOver; // without a commit, nothing of the above happened
+                return ParkResult.WaitOver;
             }
         }
 
-        await work.SetStateAsync(run.ExecutionId, Waiting, ct).ConfigureAwait(false);
-        await work.CommitAsync(ct).ConfigureAwait(false);
+        await SetStateAsync(db, id, Waiting, ct).ConfigureAwait(false);
+        await tx.CommitAsync(ct).ConfigureAwait(false);
         return ParkResult.Parked;
     }
 
     /// <inheritdoc/>
     public async Task<SignalResult> SignalAsync(Guid executionId, string nodeId, byte[] payload, DateTimeOffset at, CancellationToken ct = default)
     {
-        await using var work = await BeginAsync(ct).ConfigureAwait(false);
-        var state = await work.LockRunAsync(executionId, ct).ConfigureAwait(false);
+        var id = executionId.ToString();
+        var time = Text(at);
+        await using var db = _factory.Create();
+        await using var tx = await db.BeginTransactionAsync(ct).ConfigureAwait(false);
+        var state = await LockRunAsync(db, id, ct).ConfigureAwait(false);
         if (state is null or nameof(ExecutionState.Completed) or nameof(ExecutionState.Failed) or nameof(ExecutionState.Cancelled))
         {
             return SignalResult.RunOver;
         }
 
-        if (await work.ExecuteAsync(
-            "INSERT INTO run_waits (execution_id, node_id, open, answered_at, payload) VALUES (@id, @node, 0, @at, @payload) " +
-            "ON CONFLICT (execution_id, node_id) DO UPDATE SET answered_at = excluded.answered_at, payload = excluded.payload " +
-            "WHERE run_waits.answered_at IS NULL AND run_waits.timed_out_at IS NULL",
-            ct, ("@id", executionId), ("@node", nodeId), ("@at", at), ("@payload", payload)).ConfigureAwait(false) == 0)
+        if (!await ChangeOrAddAsync(
+            db,
+            new RunWaitEntity { ExecutionId = id, NodeId = nodeId, AnsweredAt = time, Payload = payload },
+            wait => wait.Set(w => w.AnsweredAt, time).Set(w => w.Payload, payload),
+            ct).ConfigureAwait(false))
         {
-            return (await work.ReadAsync(executionId, nodeId, ct).ConfigureAwait(false)).State == WaitState.TimedOut
+            return (await ReadAsync(db, id, nodeId, ct).ConfigureAwait(false)).State == WaitState.TimedOut
                 ? SignalResult.TimedOut
                 : SignalResult.AlreadyAnswered;
         }
 
-        await work.CommitAsync(ct).ConfigureAwait(false);
+        await tx.CommitAsync(ct).ConfigureAwait(false);
         return state == Waiting ? SignalResult.StoredForParked : SignalResult.Stored;
     }
 
     /// <inheritdoc/>
     public async Task<WaitOutcome?> SettleAsync(Guid executionId, string owner, string nodeId, bool timeOut, DateTimeOffset now, CancellationToken ct = default)
     {
-        await using var work = await BeginAsync(ct).ConfigureAwait(false);
-        await work.LockRunAsync(executionId, ct).ConfigureAwait(false);
-        if (await work.ExecuteAsync(
-            "UPDATE execution_ownership SET owner = owner WHERE execution_id = @id AND owner = @owner",
-            ct, ("@id", executionId), ("@owner", owner)).ConfigureAwait(false) == 0)
+        var id = executionId.ToString();
+        await using var db = _factory.Create();
+        await using var tx = await db.BeginTransactionAsync(ct).ConfigureAwait(false);
+        await LockRunAsync(db, id, ct).ConfigureAwait(false);
+
+        // Changes nothing, but locks the row: a claim doesn't lock the run, and must not come in between.
+        if (await db.ExecutionOwners
+            .Where(o => o.ExecutionId == id && o.Owner == owner)
+            .Set(o => o.Owner, o => o.Owner)
+            .UpdateAsync(token: ct)
+            .ConfigureAwait(false) == 0)
         {
             return null;
         }
 
         if (timeOut)
         {
-            await work.ExecuteAsync(
-                "INSERT INTO run_waits (execution_id, node_id, open, timed_out_at) VALUES (@id, @node, 0, @now) " +
-                "ON CONFLICT (execution_id, node_id) DO UPDATE SET timed_out_at = excluded.timed_out_at " +
-                "WHERE run_waits.answered_at IS NULL AND run_waits.timed_out_at IS NULL",
-                ct, ("@id", executionId), ("@node", nodeId), ("@now", now)).ConfigureAwait(false);
+            var time = Text(now);
+            await ChangeOrAddAsync(
+                db,
+                new RunWaitEntity { ExecutionId = id, NodeId = nodeId, TimedOutAt = time },
+                wait => wait.Set(w => w.TimedOutAt, time),
+                ct).ConfigureAwait(false);
         }
 
-        var outcome = await work.ReadAsync(executionId, nodeId, ct).ConfigureAwait(false);
-        await work.CommitAsync(ct).ConfigureAwait(false);
+        var outcome = await ReadAsync(db, id, nodeId, ct).ConfigureAwait(false);
+        await tx.CommitAsync(ct).ConfigureAwait(false);
         return outcome;
     }
 
     /// <inheritdoc/>
     public async Task<bool> TryWakeAsync(Guid executionId, string owner, CancellationToken ct = default)
     {
-        await using var work = await BeginAsync(ct).ConfigureAwait(false);
-        if (await work.LockRunAsync(executionId, ct).ConfigureAwait(false) != Waiting
-            || await work.ExecuteAsync(
-                "UPDATE execution_ownership SET owner = @owner, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE execution_id = @id AND owner = @parked",
-                ct, ("@id", executionId), ("@owner", owner), ("@parked", IRunWaitStore.ParkedOwner)).ConfigureAwait(false) == 0)
+        var id = executionId.ToString();
+        await using var db = _factory.Create();
+        await using var tx = await db.BeginTransactionAsync(ct).ConfigureAwait(false);
+        if (await LockRunAsync(db, id, ct).ConfigureAwait(false) != Waiting
+            || await db.ExecutionOwners
+                .Where(o => o.ExecutionId == id && o.Owner == IRunWaitStore.ParkedOwner)
+                .Set(o => o.Owner, owner)
+                .Set(o => o.UpdatedAt, () => SqliteFunctions.UtcText())
+                .UpdateAsync(token: ct)
+                .ConfigureAwait(false) == 0)
         {
             return false;
         }
 
-        await work.SetStateAsync(executionId, Running, ct).ConfigureAwait(false);
-        await work.CommitAsync(ct).ConfigureAwait(false);
+        await SetStateAsync(db, id, Running, ct).ConfigureAwait(false);
+        await tx.CommitAsync(ct).ConfigureAwait(false);
         return true;
     }
 
     /// <inheritdoc/>
     public async Task<IReadOnlyList<Guid>> FindDueAsync(DateTimeOffset now, int limit, CancellationToken ct = default)
     {
-        await using var work = await BeginAsync(ct, write: false).ConfigureAwait(false);
-        await using var cmd = work.Command(
-            "SELECT w.execution_id FROM run_waits w JOIN execution_ownership o ON o.execution_id = w.execution_id " +
-            "WHERE o.owner = @parked AND w.open = 1 AND (w.answered_at IS NOT NULL OR w.deadline <= @now) " +
-            "GROUP BY w.execution_id ORDER BY MIN(COALESCE(w.answered_at, w.deadline)) LIMIT @limit",
-            ("@parked", IRunWaitStore.ParkedOwner), ("@now", now), ("@limit", limit));
-        await using var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
-        var due = new List<Guid>();
-        while (await reader.ReadAsync(ct).ConfigureAwait(false))
-        {
-            due.Add(Guid.Parse(reader.GetString(0)));
-        }
-
-        return due;
+        var time = Text(now);
+        await using var db = _factory.Create();
+        // The check for null is needed: string.Compare counts a missing deadline as an early one.
+        var due = await db.RunWaits
+            .Join(db.ExecutionOwners, w => w.ExecutionId, o => o.ExecutionId, (w, o) => new { Wait = w, o.Owner })
+            .Where(x => x.Owner == IRunWaitStore.ParkedOwner && x.Wait.Open == 1
+                && (x.Wait.AnsweredAt != null || (x.Wait.Deadline != null && string.Compare(x.Wait.Deadline, time, StringComparison.Ordinal) <= 0)))
+            .GroupBy(x => x.Wait.ExecutionId)
+            .OrderBy(g => g.Min(x => x.Wait.AnsweredAt ?? x.Wait.Deadline))
+            .Select(g => g.Key)
+            .Take(limit)
+            .ToListAsync(token: ct)
+            .ConfigureAwait(false);
+        return due.Select(Guid.Parse).ToList();
     }
 
-    private async Task<Work> BeginAsync(CancellationToken ct, bool write = true)
+    // The state of the run; null when there is none.
+    // The lock is the transaction's: BeginTransactionAsync sends BEGIN IMMEDIATE, so nobody else writes from there on.
+    private static Task<string?> LockRunAsync(WorkflowDataConnection db, string id, CancellationToken ct)
+        => db.Executions.Where(e => e.Id == id).Select(e => (string?)e.State).FirstOrDefaultAsync(token: ct);
+
+    private static Task<int> SetStateAsync(WorkflowDataConnection db, string id, string state, CancellationToken ct)
+        => db.Executions.Where(e => e.Id == id).Set(e => e.State, state).UpdateAsync(token: ct);
+
+    // Changes the wait unless it is over, or adds it when there is none; false: it is over. linq2db has no upsert
+    // with a condition, so these are two statements. The caller has locked the run, so nobody gets in between.
+    private static async Task<bool> ChangeOrAddAsync(
+        WorkflowDataConnection db,
+        RunWaitEntity wait,
+        Func<IQueryable<RunWaitEntity>, IUpdatable<RunWaitEntity>> change,
+        CancellationToken ct)
     {
-        var conn = new SqliteConnection(_connectionString);
-        await conn.OpenAsync(ct).ConfigureAwait(false);
-
-        // Not deferred: it takes the write lock now, so what is read below stays true until the commit.
-        return new Work(conn, conn.BeginTransaction(deferred: !write));
-    }
-
-    // One transaction. Disposing it without a commit undoes everything.
-    private sealed class Work(SqliteConnection conn, SqliteTransaction tx) : IAsyncDisposable
-    {
-        public async ValueTask DisposeAsync()
-        {
-            await tx.DisposeAsync().ConfigureAwait(false);
-            await conn.DisposeAsync().ConfigureAwait(false);
-        }
-
-        public Task CommitAsync(CancellationToken ct) => tx.CommitAsync(ct);
-
-        public SqliteCommand Command(string sql, params (string Name, object? Value)[] args)
-        {
-            var cmd = conn.CreateCommand();
-            cmd.Transaction = tx;
-            cmd.CommandText = sql;
-            foreach (var (name, value) in args)
-            {
-                cmd.Parameters.AddWithValue(name, value switch
+        var notOver = db.RunWaits.Where(w =>
+            w.ExecutionId == wait.ExecutionId && w.NodeId == wait.NodeId && w.AnsweredAt == null && w.TimedOutAt == null);
+        return await change(notOver).UpdateAsync(token: ct).ConfigureAwait(false) == 1
+            || await db.RunWaits.InsertOrUpdateAsync(
+                () => new RunWaitEntity
                 {
-                    null => DBNull.Value,
-                    Guid id => id.ToString(),
-                    DateTimeOffset time => time.ToUniversalTime().ToString("O"),
-                    _ => value,
-                });
-            }
-
-            return cmd;
-        }
-
-        public async Task<int> ExecuteAsync(string sql, CancellationToken ct, params (string Name, object? Value)[] args)
-        {
-            await using var cmd = Command(sql, args);
-            return await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
-        }
-
-        // The state of the run; null when there is none.
-        public async Task<string?> LockRunAsync(Guid executionId, CancellationToken ct)
-        {
-            await using var cmd = Command("SELECT state FROM executions WHERE id = @id", ("@id", executionId));
-            return (string?)await cmd.ExecuteScalarAsync(ct).ConfigureAwait(false);
-        }
-
-        public Task<int> SetStateAsync(Guid executionId, string state, CancellationToken ct)
-            => ExecuteAsync("UPDATE executions SET state = @state WHERE id = @id", ct, ("@id", executionId), ("@state", state));
-
-        public async Task<WaitOutcome> ReadAsync(Guid executionId, string nodeId, CancellationToken ct)
-        {
-            await using var cmd = Command(
-                "SELECT answered_at, payload, timed_out_at FROM run_waits WHERE execution_id = @id AND node_id = @node",
-                ("@id", executionId), ("@node", nodeId));
-            await using var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
-            if (!await reader.ReadAsync(ct).ConfigureAwait(false))
-            {
-                return new WaitOutcome(WaitState.Open);
-            }
-
-            if (!reader.IsDBNull(0))
-            {
-                return new WaitOutcome(WaitState.Answered, DateTimeOffset.Parse(reader.GetString(0), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind), (byte[])reader[1]);
-            }
-
-            return reader.IsDBNull(2) ? new WaitOutcome(WaitState.Open) : new WaitOutcome(WaitState.TimedOut, DateTimeOffset.Parse(reader.GetString(2), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind));
-        }
+                    ExecutionId = wait.ExecutionId,
+                    NodeId = wait.NodeId,
+                    Open = wait.Open,
+                    Since = wait.Since,
+                    Deadline = wait.Deadline,
+                    AnsweredAt = wait.AnsweredAt,
+                    Payload = wait.Payload,
+                    TimedOutAt = wait.TimedOutAt,
+                },
+                null,
+                ct).ConfigureAwait(false) == 1; // without an update: ON CONFLICT DO NOTHING
     }
+
+    private static async Task<WaitOutcome> ReadAsync(WorkflowDataConnection db, string id, string nodeId, CancellationToken ct)
+    {
+        var wait = await db.RunWaits.FirstOrDefaultAsync(w => w.ExecutionId == id && w.NodeId == nodeId, token: ct).ConfigureAwait(false);
+        var since = wait?.Since is { } began ? Time(began) : (DateTimeOffset?)null;
+        return wait switch
+        {
+            { AnsweredAt: { } answered } => new WaitOutcome(WaitState.Answered, Time(answered), wait.Payload, since),
+            { TimedOutAt: { } timedOut } => new WaitOutcome(WaitState.TimedOut, Time(timedOut), Since: since),
+            _ => new WaitOutcome(WaitState.Open, Since: since),
+        };
+    }
+
+    private static string Text(DateTimeOffset time) => time.ToUniversalTime().ToString("O");
+
+    private static DateTimeOffset Time(string text) => DateTimeOffset.Parse(text, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind);
 }

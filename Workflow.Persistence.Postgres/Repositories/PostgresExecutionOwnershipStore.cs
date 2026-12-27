@@ -4,9 +4,11 @@
 
 namespace Workflow.Persistence.Postgres.Repositories;
 
-using Npgsql;
-using NpgsqlTypes;
+using LinqToDB;
+using LinqToDB.Async;
 using Workflow.Persistence.Abstractions;
+using Workflow.Persistence.Postgres.Data;
+using Workflow.Persistence.Postgres.Data.Entities;
 
 /// <summary>
 /// Postgres <see cref="IExecutionOwnershipStore"/>. Every conditional method is one SQL statement
@@ -14,113 +16,87 @@ using Workflow.Persistence.Abstractions;
 /// </summary>
 public sealed class PostgresExecutionOwnershipStore : IExecutionOwnershipStore
 {
-    private readonly string _connectionString;
+    private readonly WorkflowDataConnectionFactory _factory;
 
     /// <summary>Initializes a new instance of the <see cref="PostgresExecutionOwnershipStore"/> class.</summary>
-    /// <param name="connectionString">The Npgsql connection string.</param>
-    public PostgresExecutionOwnershipStore(string connectionString)
+    /// <param name="factory">The data connection factory.</param>
+    public PostgresExecutionOwnershipStore(WorkflowDataConnectionFactory factory)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(connectionString);
-        _connectionString = connectionString;
+        _factory = factory ?? throw new ArgumentNullException(nameof(factory));
     }
 
     /// <inheritdoc/>
-    public Task<bool> TryCreateAsync(Guid executionId, Guid workflowId, string owner, bool resumable, CancellationToken ct = default)
-        => ExecuteAsync(
-            "INSERT INTO execution_ownership (execution_id, workflow_id, owner, resumable) " +
-            "VALUES (@id, @wf, @owner, @resumable) ON CONFLICT (execution_id) DO NOTHING",
-            ct,
-            new NpgsqlParameter("id", executionId),
-            new NpgsqlParameter("wf", workflowId),
-            new NpgsqlParameter("owner", owner),
-            new NpgsqlParameter("resumable", resumable));
+    public async Task<bool> TryCreateAsync(Guid executionId, Guid workflowId, string owner, bool resumable, CancellationToken ct = default)
+    {
+        await using var db = _factory.Create();
+
+        // Without an update it is INSERT ... ON CONFLICT DO NOTHING. The columns left out get their defaults.
+        return await db.ExecutionOwners
+            .InsertOrUpdateAsync(
+                () => new ExecutionOwnerEntity { ExecutionId = executionId, WorkflowId = workflowId, Owner = owner, Resumable = resumable },
+                null,
+                ct)
+            .ConfigureAwait(false) == 1;
+    }
 
     /// <inheritdoc/>
-    public Task<bool> TrySaveCheckpointAsync(Guid executionId, string owner, long sequence, byte[] checkpoint, CancellationToken ct = default)
-        => ExecuteAsync(
-            "UPDATE execution_ownership SET checkpoint = @cp, sequence = @seq, updated_at = now() " +
-            "WHERE execution_id = @id AND owner = @owner AND sequence < @seq",
-            ct,
-            new NpgsqlParameter("id", executionId),
-            new NpgsqlParameter("owner", owner),
-            new NpgsqlParameter("seq", sequence),
-            new NpgsqlParameter("cp", NpgsqlDbType.Bytea) { Value = checkpoint });
+    public async Task<bool> TrySaveCheckpointAsync(Guid executionId, string owner, long sequence, byte[] checkpoint, CancellationToken ct = default)
+    {
+        await using var db = _factory.Create();
+        return await db.ExecutionOwners
+            .Where(o => o.ExecutionId == executionId && o.Owner == owner && o.Sequence < sequence)
+            .Set(o => o.Checkpoint, checkpoint)
+            .Set(o => o.Sequence, sequence)
+            .Set(o => o.UpdatedAt, () => Sql.CurrentTimestamp)
+            .UpdateAsync(token: ct)
+            .ConfigureAwait(false) == 1;
+    }
 
     /// <inheritdoc/>
-    public Task<bool> TryClaimAsync(Guid executionId, string expectedOwner, string newOwner, CancellationToken ct = default)
-        => ExecuteAsync(
-            "UPDATE execution_ownership SET owner = @new, updated_at = now() " +
-            "WHERE execution_id = @id AND owner = @expected",
-            ct,
-            new NpgsqlParameter("id", executionId),
-            new NpgsqlParameter("expected", expectedOwner),
-            new NpgsqlParameter("new", newOwner));
+    public async Task<bool> TryClaimAsync(Guid executionId, string expectedOwner, string newOwner, CancellationToken ct = default)
+    {
+        await using var db = _factory.Create();
+        return await db.ExecutionOwners
+            .Where(o => o.ExecutionId == executionId && o.Owner == expectedOwner)
+            .Set(o => o.Owner, newOwner)
+            .Set(o => o.UpdatedAt, () => Sql.CurrentTimestamp)
+            .UpdateAsync(token: ct)
+            .ConfigureAwait(false) == 1;
+    }
 
     /// <inheritdoc/>
-    public Task<bool> TryRemoveAsync(Guid executionId, string owner, CancellationToken ct = default)
-        => ExecuteAsync(
-            "DELETE FROM execution_ownership WHERE execution_id = @id AND owner = @owner",
-            ct,
-            new NpgsqlParameter("id", executionId),
-            new NpgsqlParameter("owner", owner));
+    public async Task<bool> TryRemoveAsync(Guid executionId, string owner, CancellationToken ct = default)
+    {
+        await using var db = _factory.Create();
+        return await db.ExecutionOwners
+            .Where(o => o.ExecutionId == executionId && o.Owner == owner)
+            .DeleteAsync(token: ct)
+            .ConfigureAwait(false) == 1;
+    }
 
     /// <inheritdoc/>
     public async Task<ExecutionOwnership?> GetAsync(Guid executionId, CancellationToken ct = default)
     {
-        await using var conn = await OpenAsync(ct).ConfigureAwait(false);
-        await using var cmd = new NpgsqlCommand(
-            "SELECT workflow_id, owner, resumable, sequence, checkpoint FROM execution_ownership WHERE execution_id = @id", conn);
-        cmd.Parameters.AddWithValue("id", executionId);
-        await using var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
-        if (!await reader.ReadAsync(ct).ConfigureAwait(false))
-        {
-            return null;
-        }
-
-        return new ExecutionOwnership(
-            executionId,
-            reader.GetGuid(0),
-            reader.GetString(1),
-            reader.GetBoolean(2),
-            reader.GetInt64(3),
-            reader.IsDBNull(4) ? null : reader.GetFieldValue<byte[]>(4));
+        await using var db = _factory.Create();
+        var row = await db.ExecutionOwners.FirstOrDefaultAsync(o => o.ExecutionId == executionId, token: ct).ConfigureAwait(false);
+        return row is null
+            ? null
+            : new ExecutionOwnership(executionId, row.WorkflowId, row.Owner, row.Resumable, row.Sequence, row.Checkpoint);
     }
 
     /// <inheritdoc/>
     public async Task<IReadOnlyList<ExecutionOwnership>> ListAsync(CancellationToken ct = default)
     {
-        await using var conn = await OpenAsync(ct).ConfigureAwait(false);
-        await using var cmd = new NpgsqlCommand(
-            "SELECT execution_id, workflow_id, owner, resumable, sequence FROM execution_ownership " +
-            $"WHERE owner <> '{IRunWaitStore.ParkedOwner}'", conn);
-        await using var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
-        var rows = new List<ExecutionOwnership>();
-        while (await reader.ReadAsync(ct).ConfigureAwait(false))
-        {
-            rows.Add(new ExecutionOwnership(
-                reader.GetGuid(0),
-                reader.GetGuid(1),
-                reader.GetString(2),
-                reader.GetBoolean(3),
-                reader.GetInt64(4),
-                null));
-        }
+        await using var db = _factory.Create();
 
-        return rows;
-    }
-
-    private async Task<NpgsqlConnection> OpenAsync(CancellationToken ct)
-    {
-        var conn = new NpgsqlConnection(_connectionString);
-        await conn.OpenAsync(ct).ConfigureAwait(false);
-        return conn;
-    }
-
-    private async Task<bool> ExecuteAsync(string sql, CancellationToken ct, params NpgsqlParameter[] args)
-    {
-        await using var conn = await OpenAsync(ct).ConfigureAwait(false);
-        await using var cmd = new NpgsqlCommand(sql, conn);
-        cmd.Parameters.AddRange(args);
-        return await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false) > 0;
+        // Without the checkpoints, which can be megabytes each.
+        var rows = await db.ExecutionOwners
+            .Where(o => o.Owner != IRunWaitStore.ParkedOwner)
+            .Select(o => new { o.ExecutionId, o.WorkflowId, o.Owner, o.Resumable, o.Sequence })
+            .ToListAsync(token: ct)
+            .ConfigureAwait(false);
+        return rows
+            .Select(row => new ExecutionOwnership(row.ExecutionId, row.WorkflowId, row.Owner, row.Resumable, row.Sequence, null))
+            .ToList();
     }
 }

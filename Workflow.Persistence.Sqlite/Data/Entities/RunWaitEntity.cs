@@ -6,12 +6,49 @@ namespace Workflow.Persistence.Sqlite.Data.Entities;
 
 using LinqToDB.Mapping;
 
-/// <summary>The key of a <c>run_waits</c> row, enough to delete it with its run. The rest is <c>SqliteRunWaitStore</c>'s.</summary>
+/// <summary>Linq2Db entity mapping for the <c>run_waits</c> table: a node that waits for an answer or a deadline, and the answer.</summary>
 [Table("run_waits")]
 public class RunWaitEntity
 {
     /// <summary>Gets or sets the run.</summary>
+    [PrimaryKey(0)]
     [Column("execution_id")]
     [NotNull]
     public string ExecutionId { get; set; } = string.Empty;
+
+    /// <summary>Gets or sets the node.</summary>
+    [PrimaryKey(1)]
+    [Column("node_id")]
+    [NotNull]
+    public string NodeId { get; set; } = string.Empty;
+
+    /// <summary>Gets or sets whether the run is parked at this wait (1) or not (0).</summary>
+    [Column("open")]
+    [NotNull]
+    public int Open { get; set; }
+
+    /// <summary>Gets or sets when the wait began. UTC, as ISO-8601 text.</summary>
+    [Column("since")]
+    [Nullable]
+    public string? Since { get; set; }
+
+    /// <summary>Gets or sets when it ends without an answer. UTC, as ISO-8601 text.</summary>
+    [Column("deadline")]
+    [Nullable]
+    public string? Deadline { get; set; }
+
+    /// <summary>Gets or sets when it was answered. UTC, as ISO-8601 text.</summary>
+    [Column("answered_at")]
+    [Nullable]
+    public string? AnsweredAt { get; set; }
+
+    /// <summary>Gets or sets the answer.</summary>
+    [Column("payload")]
+    [Nullable]
+    public byte[]? Payload { get; set; }
+
+    /// <summary>Gets or sets when it ended without an answer. UTC, as ISO-8601 text.</summary>
+    [Column("timed_out_at")]
+    [Nullable]
+    public string? TimedOutAt { get; set; }
 }

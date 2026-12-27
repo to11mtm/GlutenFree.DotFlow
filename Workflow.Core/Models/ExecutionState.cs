@@ -58,5 +58,8 @@ public enum NodeExecutionState
 
     /// <summary>Node is being retried after a failure.</summary>
     Retrying,
+
+    /// <summary>The node waits for an answer or its deadline. Nothing runs for it meanwhile.</summary>
+    Waiting,
 }
 

@@ -22,6 +22,7 @@ using Workflow.Persistence.Abstractions;
 /// <param name="CheckpointSink">Where a resumable run saves checkpoints; <c>null</c> for others.</param>
 /// <param name="ResumeFrom">The checkpoint to continue from; <c>null</c> for a new run.</param>
 /// <param name="StillOwned">Asks the store whether this node still owns the run; the executor asks before it writes.</param>
+/// <param name="Waits">The execution's waits; <c>null</c> when this server can't keep them.</param>
 public sealed record ExecutorStart(
     Guid ExecutionId,
     WorkflowDefinition Definition,
@@ -30,7 +31,8 @@ public sealed record ExecutorStart(
     ExecutionStartOptions? StartOptions,
     IExecutionCheckpointSink? CheckpointSink,
     ExecutionCheckpoint? ResumeFrom,
-    Func<Task<bool>>? StillOwned = null);
+    Func<Task<bool>>? StillOwned = null,
+    IRunWaits? Waits = null);
 
 /// <summary>Builds the <see cref="Props"/> of the <c>WorkflowExecutor</c> for a start. The one place that calls <c>WorkflowExecutor.Props</c>.</summary>
 /// <param name="start">What to start it with.</param>
@@ -54,7 +56,8 @@ public static class ExecutorPropsFactories
             start.StartOptions,
             start.CheckpointSink,
             start.ResumeFrom,
-            start.StillOwned);
+            start.StillOwned,
+            start.Waits);
     }
 }
 
@@ -108,6 +111,9 @@ public sealed class ExecutionPlacementServices
 
     /// <summary>Gets the execution history (needed to fail or finish recovered runs).</summary>
     public required IExecutionHistoryRepository History { get; init; }
+
+    /// <summary>Gets the store of waits; <c>null</c> when there is none, and then a node can't wait.</summary>
+    public IRunWaitStore? RunWaits { get; init; }
 
     /// <summary>Gets the host's services, handed to executors.</summary>
     public required IServiceProvider ServiceProvider { get; init; }
