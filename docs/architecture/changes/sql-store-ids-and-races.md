@@ -1,12 +1,13 @@
 # Ids in SQLite ignore case, and writes at the same time don't fail
 
-Three problems in the SQL stores, all from before they used linq2db. Each was reproduced with a failing test first.
+Four problems in the SQL stores, all from before they used linq2db. Each was reproduced with a failing test first.
 
 | Problem | Now |
 | --- | --- |
 | In SQLite, a webhook or database connection stored as `Ab` wasn't found as `AB`. In Postgres it was | Ids ignore case in both. SQLite migration 16 |
 | In SQLite, registering one webhook, or saving one connection, twice at the same time could fail with `UNIQUE constraint failed` | One registration succeeds and the others are a conflict; the last save of a connection wins |
 | In Postgres, writing a new blob twice at the same time could fail with `duplicate key value violates unique constraint "PK_blobs"` | Both succeed, and the last one is kept |
+| In SQLite, the same could fail with `UNIQUE constraint failed: blob_store.key` | The same |
 
 ## Which row an id means
 
@@ -60,11 +61,11 @@ locale.
 | --- | --- |
 | Register a webhook in SQLite | One statement: `InsertOrUpdateAsync` without an update, which is `ON CONFLICT DO NOTHING`. Its row count says whether it is a conflict |
 | Save a connection, change or delete either, in SQLite | A transaction that takes the write lock before it reads (`BEGIN IMMEDIATE`), because which row is meant depends on all rows with that id |
-| Write a blob in Postgres | `InsertOrUpdateAsync`, which is `ON CONFLICT DO UPDATE`, instead of `Merge`. As before, `created_at` stays |
+| Write a blob, in both | `InsertOrUpdateAsync`, which is `ON CONFLICT DO UPDATE`. Postgres had `Merge`, and SQLite read first and then wrote. As before, `created_at` stays |
 
 Changing a webhook or connection under another casing also stores that casing, as in Postgres.
 
 ## Tests
 
 `SqliteRegistrationTests` has the ids, the old pairs, the upgrade and its undoing, and the writes at the same time.
-`PostgresBlobStoreTests` has the blobs.
+`SqliteBlobStoreTests` and `PostgresBlobStoreTests` have the blobs.
