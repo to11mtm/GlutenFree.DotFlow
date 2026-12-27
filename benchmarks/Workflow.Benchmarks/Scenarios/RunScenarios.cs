@@ -79,6 +79,28 @@ internal static class RunScenarios
         }
     }
 
+    /// <summary>Not about speed: does a loop with as many items as it may have finish?</summary>
+    public static async Task LoopLimitAsync(Options options, Report report)
+    {
+        await using var store = await Store.OpenAsync("none");
+        await using var host = await Host.StartAsync(store, Settings(options) with { LogLevel = "OFF" });
+        foreach (var items in new[] { 9, 10, 11 })
+        {
+            string outcome;
+            try
+            {
+                await host.RunAsync(Workflows.Loop(items, limit: 10));
+                outcome = "completed";
+            }
+            catch (InvalidOperationException ex)
+            {
+                outcome = ex.Message;
+            }
+
+            report.Add($"{items} items, maxIterations 10", new Dictionary<string, object?> { ["outcome"] = outcome });
+        }
+    }
+
     public static async Task LoggingAsync(Options options, Report report)
     {
         foreach (var level in options.List("level", "OFF,ERROR,INFO"))

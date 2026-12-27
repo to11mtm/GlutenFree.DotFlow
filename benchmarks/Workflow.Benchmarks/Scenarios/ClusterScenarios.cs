@@ -57,11 +57,12 @@ internal static class ClusterScenarios
 
     public static async Task ParkedAsync(Options options, Report report)
     {
-        foreach (var kind in options.List("store", "postgres"))
+        foreach (var (kind, nodes) in options.List("store", "postgres").SelectMany(k => options.Numbers("nodes", "0,1", "0,1").Select(n => (k, n))))
         {
+            var where = $"{kind}, {(nodes == 0 ? "no cluster" : $"{nodes} node(s)")}";
             var many = options.Number("parked", 10_000, 20);
             await using (var store = await Store.OpenAsync(kind))
-            await using (var host = await Host.StartAsync(store, RunScenarios.Settings(options) with { ClusterNodes = 1, Grace = TimeSpan.Zero }))
+            await using (var host = await Host.StartAsync(store, RunScenarios.Settings(options) with { ClusterNodes = nodes, Grace = TimeSpan.Zero }))
             {
                 var definition = await host.SaveAsync(Workflows.Waiting());
                 await StartWaitingAsync(host, definition, Math.Max(5, many / 50), () => host.Waits!.Parked);
@@ -74,7 +75,7 @@ internal static class ClusterScenarios
                 await Task.Delay(1000);
                 var used = Probe.Read().Since(before);
                 var park = used.Calls["wait.park"];
-                report.Add($"{many} parked, {kind}", new Dictionary<string, object?>
+                report.Add($"{many} parked, {where}", new Dictionary<string, object?>
                 {
                     ["runs"] = many,
                     ["parkedPerSecond"] = many / seconds,
@@ -95,7 +96,7 @@ internal static class ClusterScenarios
                 }
 
                 await host.SavedAsync(ids.Take(wakes));
-                report.Add($"wake one at a time with {many} parked, {kind}", new Dictionary<string, object?>
+                report.Add($"wake one at a time with {many} parked, {where}", new Dictionary<string, object?>
                 {
                     ["runs"] = wakes,
                     ["p50Ms"] = Measure.Percentile(times, 50),
@@ -113,13 +114,13 @@ internal static class ClusterScenarios
                 }
 
                 await Task.WhenAll(unheard.Select(host.EndOf));
-                report.Add($"{unheard.Count} answers found by the scan only, {kind}", new Dictionary<string, object?> { ["runs"] = unheard.Count, ["seconds"] = clock.Elapsed.TotalSeconds });
+                report.Add($"{unheard.Count} answers found by the scan only, {where}", new Dictionary<string, object?> { ["runs"] = unheard.Count, ["seconds"] = clock.Elapsed.TotalSeconds });
             }
 
             // The same wait, but always "too close to its deadline" to be parked.
             var few = options.Number("in-memory", 1000, 10);
             await using (var store = await Store.OpenAsync(kind))
-            await using (var host = await Host.StartAsync(store, RunScenarios.Settings(options) with { ClusterNodes = 1, Grace = TimeSpan.Zero, ParkAhead = TimeSpan.FromDays(3650) }))
+            await using (var host = await Host.StartAsync(store, RunScenarios.Settings(options) with { ClusterNodes = nodes, Grace = TimeSpan.Zero, ParkAhead = TimeSpan.FromDays(3650) }))
             {
                 var definition = await host.SaveAsync(Workflows.Waiting());
                 await StartWaitingAsync(host, definition, Math.Max(5, few / 10), () => Settled());
@@ -128,7 +129,7 @@ internal static class ClusterScenarios
                 var from = Settled();
                 await StartWaitingAsync(host, definition, few, () => Settled(), from);
                 await Task.Delay(1000);
-                report.Add($"{few} waiting in memory, {kind}", new Dictionary<string, object?> { ["runs"] = few, ["kbPerRun"] = (Measure.LiveMb() - empty) * 1024 / few });
+                report.Add($"{few} waiting in memory, {where}", new Dictionary<string, object?> { ["runs"] = few, ["kbPerRun"] = (Measure.LiveMb() - empty) * 1024 / few });
 
                 static int Settled() => Probe.Read().Calls.TryGetValue("wait.settle", out var asked) ? (int)asked.Calls : 0;
             }

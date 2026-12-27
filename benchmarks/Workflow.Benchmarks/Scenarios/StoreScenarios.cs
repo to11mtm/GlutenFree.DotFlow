@@ -33,6 +33,65 @@ internal static class StoreScenarios
         }
     }
 
+    /// <summary>Not about speed: is write-ahead logging accepted, and does it stay?</summary>
+    public static async Task WalAsync(Options options, Report report)
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"dotflow-bench-{Guid.NewGuid():N}.db");
+        foreach (var (name, connectionString) in new[]
+        {
+            ("a file", $"Data Source={path}"),
+            ("a named in-memory database, shared cache", $"Data Source=file:bench-{Guid.NewGuid():N};Mode=Memory;Cache=Shared"),
+        })
+        {
+            foreach (var busy in new[] { false, true })
+            {
+                await using var other = new Microsoft.Data.Sqlite.SqliteConnection(connectionString);
+                await other.OpenAsync();
+                async Task<object?> Ask(Microsoft.Data.Sqlite.SqliteConnection connection, string sql)
+                {
+                    await using var command = connection.CreateCommand();
+                    command.CommandText = sql;
+                    command.CommandTimeout = 2;
+                    return await command.ExecuteScalarAsync();
+                }
+
+                await Ask(other, "PRAGMA journal_mode=DELETE; CREATE TABLE IF NOT EXISTS t (x); ");
+                if (busy)
+                {
+                    await Ask(other, "BEGIN IMMEDIATE; INSERT INTO t VALUES (1);");
+                }
+
+                string outcome;
+                try
+                {
+                    await using var connection = new Microsoft.Data.Sqlite.SqliteConnection(connectionString);
+                    await connection.OpenAsync();
+                    outcome = $"{await Ask(connection, "PRAGMA journal_mode=WAL;")}";
+                    if (busy)
+                    {
+                        await Ask(other, "COMMIT;");
+                    }
+
+                    await using var later = new Microsoft.Data.Sqlite.SqliteConnection(connectionString);
+                    await later.OpenAsync();
+                    outcome += $", later connections: {await Ask(later, "PRAGMA journal_mode;")}, synchronous {await Ask(later, "PRAGMA synchronous;")}";
+                }
+                catch (Microsoft.Data.Sqlite.SqliteException ex)
+                {
+                    outcome = ex.Message;
+                }
+
+                report.Add($"{name}{(busy ? ", while somebody writes" : string.Empty)}", new Dictionary<string, object?> { ["outcome"] = outcome });
+            }
+        }
+
+        Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+        foreach (var file in new[] { path, path + "-wal", path + "-shm" })
+        {
+            File.Delete(file);
+        }
+    }
+
     public static async Task HistoryAsync(Options options, Report report)
     {
         await using var store = await Store.OpenAsync("postgres");

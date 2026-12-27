@@ -7,8 +7,9 @@ using Workflow.Persistence.Abstractions;
 using Workflow.Persistence.Models;
 
 /// <summary>The history of the real store, timed; it also tells when the end of a run is saved.</summary>
-internal sealed class TimedHistory(IExecutionHistoryRepository inner) : IExecutionHistoryRepository
+internal sealed class TimedHistory(IExecutionHistoryRepository inner, bool oneWriter = false) : IExecutionHistoryRepository
 {
+    private readonly SemaphoreSlim? gate = oneWriter ? new SemaphoreSlim(1, 1) : null;
     private int nodesUnderWay;
     private int nodesLost;
 
@@ -26,12 +27,12 @@ internal sealed class TimedHistory(IExecutionHistoryRepository inner) : IExecuti
     public Task<Guid> CreateExecutionAsync(ExecutionRecord record, CancellationToken ct = default) => inner.CreateExecutionAsync(record, ct);
 
     public Task<bool> AcceptExecutionAsync(ExecutionRecord record, CancellationToken ct = default)
-        => Probe.TimeAsync("history.accept", () => inner.AcceptExecutionAsync(record, ct));
+        => this.WriteAsync("history.accept", () => inner.AcceptExecutionAsync(record, ct));
 
     public Task<ExecutionRecord?> FindByRequestKeyAsync(string caller, string key, CancellationToken ct = default) => inner.FindByRequestKeyAsync(caller, key, ct);
 
     public Task<bool> BeginExecutionAsync(ExecutionRecord record, CancellationToken ct = default)
-        => Probe.TimeAsync("history.begin", () => inner.BeginExecutionAsync(record, ct));
+        => this.WriteAsync("history.begin", () => inner.BeginExecutionAsync(record, ct));
 
     public async Task<EndExecutionResult> EndExecutionAsync(
         Guid executionId,
@@ -42,7 +43,7 @@ internal sealed class TimedHistory(IExecutionHistoryRepository inner) : IExecuti
         IReadOnlyDictionary<string, object?>? outputs = null,
         CancellationToken ct = default)
     {
-        var result = await Probe.TimeAsync("history.end", () => inner.EndExecutionAsync(executionId, state, endTime, error, onlyFrom, outputs, ct)).ConfigureAwait(false);
+        var result = await this.WriteAsync("history.end", () => inner.EndExecutionAsync(executionId, state, endTime, error, onlyFrom, outputs, ct)).ConfigureAwait(false);
         this.Ended.TryAdd(executionId, Stopwatch.GetTimestamp());
         return result;
     }
@@ -61,7 +62,11 @@ internal sealed class TimedHistory(IExecutionHistoryRepository inner) : IExecuti
         Interlocked.Increment(ref this.nodesUnderWay);
         try
         {
-            await Probe.TimeAsync("history.node", () => inner.RecordNodeExecutionAsync(nodeRecord, ct)).ConfigureAwait(false);
+            await this.WriteAsync("history.node", async () =>
+            {
+                await inner.RecordNodeExecutionAsync(nodeRecord, ct).ConfigureAwait(false);
+                return true;
+            }).ConfigureAwait(false);
         }
         catch (Exception)
         {
@@ -75,6 +80,25 @@ internal sealed class TimedHistory(IExecutionHistoryRepository inner) : IExecuti
     }
 
     public Task<IReadOnlyList<NodeExecutionRecord>> GetNodeExecutionsAsync(Guid executionId, CancellationToken ct = default) => inner.GetNodeExecutionsAsync(executionId, ct);
+
+    // The time includes the wait for the other writers, wherever they wait.
+    private Task<T> WriteAsync<T>(string name, Func<Task<T>> write) => Probe.TimeAsync(name, async () =>
+    {
+        if (this.gate is null)
+        {
+            return await write().ConfigureAwait(false);
+        }
+
+        await this.gate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            return await write().ConfigureAwait(false);
+        }
+        finally
+        {
+            this.gate.Release();
+        }
+    });
 }
 
 /// <summary>The ownership rows of the real store, timed; checkpoints also by size.</summary>

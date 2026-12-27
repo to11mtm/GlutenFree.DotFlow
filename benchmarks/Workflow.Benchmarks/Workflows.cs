@@ -33,12 +33,12 @@ internal static class Workflows
             Enumerable.Range(0, branches).Select(i => Edge("start", "output", $"b{i}", "input")));
 
     /// <summary>A for-each over numbers with one node as its body, and one node after it.</summary>
-    public static WorkflowDefinition Loop(int items)
+    public static WorkflowDefinition Loop(int items, int? limit = null)
         => Define(
             $"loop{items}",
             new[]
             {
-                Node("loop", "builtin.loop.foreach", ("collection", Enumerable.Range(0, items).ToArray()), ("maxIterations", items + 1)),
+                Node("loop", "builtin.loop.foreach", ("collection", Enumerable.Range(0, items).ToArray()), ("maxIterations", limit ?? items + 1)),
                 Node("body", PassModule.Id),
                 Node("after", PassModule.Id),
             },

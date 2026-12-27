@@ -71,7 +71,7 @@ internal sealed class Host : IAsyncDisposable
         var host = new Host(store);
         if (store.Provider is { } provider)
         {
-            host.History = new TimedHistory(provider.ExecutionHistory);
+            host.History = new TimedHistory(provider.ExecutionHistory, store.OneWriter);
             host.Ownership = new TimedOwnership(provider.ExecutionOwnership!);
             host.Waits = new TimedWaits(provider.RunWaits!);
         }
@@ -220,6 +220,10 @@ internal sealed class Host : IAsyncDisposable
             di.AddSingleton(provider.Workflows);
             di.AddSingleton<IExecutionHistoryRepository>(this.History!);
             di.AddSingleton(provider.Variables);
+            if (!clustered)
+            {
+                di.AddSingleton(new LocalWaitServices { Waits = this.Waits!, Ownership = this.Ownership!, History = this.History!, Protector = this.Protector });
+            }
         }
 
         var services = di.BuildServiceProvider();

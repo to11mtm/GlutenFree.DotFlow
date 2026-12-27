@@ -15,6 +15,8 @@ internal static class Entry
             ["concurrency"] = ("many runs at once: 1, 8, 32 and 128", RunScenarios.ConcurrencyAsync),
             ["payload"] = ("outputs of 1 KB, 100 KB and 5 MB through 10 nodes", RunScenarios.PayloadAsync),
             ["echo"] = ("builtin.passthrough in a row, which repeats everything it was given", RunScenarios.EchoAsync),
+            ["loop-limit"] = ("a loop with one item less than maxIterations, and with exactly as many", RunScenarios.LoopLimitAsync),
+            ["wal"] = ("what PRAGMA journal_mode=WAL does to a file and to the shared in-memory databases of the tests", StoreScenarios.WalAsync),
             ["logging"] = ("the same runs with Akka's log level at ERROR and at INFO, as the API host has it", RunScenarios.LoggingAsync),
             ["phases"] = ("where the time of one run goes", RunScenarios.PhasesAsync),
             ["growth"] = ("what each finished run leaves behind in memory and in the database", RunScenarios.GrowthAsync),
