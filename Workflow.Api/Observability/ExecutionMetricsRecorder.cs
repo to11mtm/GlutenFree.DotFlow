@@ -64,10 +64,7 @@ public sealed class ExecutionMetricsRecorder : IHostedService
         this.system.EventStream.Subscribe(this.listener, typeof(WorkflowCompleted));
         this.system.EventStream.Subscribe(this.listener, typeof(WorkflowFailed));
         this.system.EventStream.Subscribe(this.listener, typeof(ExecutionLeftNode));
-        if (this.clustered)
-        {
-            this.system.EventStream.Subscribe(this.listener, typeof(ExecutionStateChanged));
-        }
+        this.system.EventStream.Subscribe(this.listener, typeof(ExecutionStateChanged));
 
         return Task.CompletedTask;
     }
@@ -150,8 +147,17 @@ public sealed class ExecutionMetricsRecorder : IHostedService
             }
             else
             {
-                // An executor stood down: the run is another's, or had already ended.
+                // An executor stood down (the run is another's, or had already ended), or the run is parked.
                 this.Receive<ExecutionLeftNode>(_ => metrics.RecordAbandoned());
+
+                // The start is counted where the request came in. A parked run goes on, or ends without having gone on.
+                this.Receive<ExecutionStateChanged>(m =>
+                {
+                    if (m.OldState == ExecutionState.Waiting)
+                    {
+                        metrics.RecordContinued();
+                    }
+                });
             }
         }
 

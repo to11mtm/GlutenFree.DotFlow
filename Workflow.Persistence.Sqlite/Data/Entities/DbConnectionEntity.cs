@@ -18,10 +18,18 @@ using LinqToDB.Mapping;
 [Table("db_connections")]
 public sealed class DbConnectionEntity
 {
-    /// <summary>Gets or sets the unique connection id (case-insensitive PK)~ 🆔.</summary>
-    [PrimaryKey]
+    /// <summary>Gets or sets the unique connection id (<c>COLLATE NOCASE</c> since Migration_016)~ 🆔.</summary>
+    [PrimaryKey(1)]
     [Column("connection_id")]
     public string ConnectionId { get; set; } = string.Empty;
+
+    /// <summary>
+    /// Gets or sets 0, or 1 and up for a row from before ids ignored case whose id differs from another only
+    /// in case. Every id has a row with 0, so a new row, which has 0, can't become a twin.
+    /// </summary>
+    [PrimaryKey(2)]
+    [Column("case_twin")]
+    public int CaseTwin { get; set; }
 
     /// <summary>Gets or sets the provider key ("postgres"/"sqlite")~ 🗂️.</summary>
     [Column("provider_key")]

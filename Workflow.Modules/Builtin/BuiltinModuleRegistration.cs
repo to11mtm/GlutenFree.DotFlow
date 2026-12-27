@@ -62,6 +62,7 @@ public static class BuiltinModules
         new PassThroughModule(),
         new LogModule(),
         new DelayModule(),
+        new WaitModule(),
         new SetVariableModule(),
         new GetVariableModule(),
         new JsonValueModule(),

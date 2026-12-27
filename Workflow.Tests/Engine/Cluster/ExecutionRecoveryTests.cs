@@ -114,8 +114,11 @@ public sealed class ExecutionRecoveryTests : IAsyncLifetime
 
         n1.System.ActorSelection($"/system/sharding/{ExecutionShards.TypeName}/{ExecutionShards.ShardId(id)}/{ExecutionShards.EntityId(id)}").Tell(PoisonPill.Instance);
 
-        await ClusterHarness.Eventually(async () => (await this.harness.History.GetExecutionAsync(id))!.State == ExecutionState.Failed, 30, "the next scan recovers it");
+        // Not before the reply: until then only the claim itself knows whether it went through. Handed back twice, the
+        // run could be taken from the next entity on this same node.
+        await Task.Delay(300);
         reply.SetResult();
+        await ClusterHarness.Eventually(async () => (await this.harness.History.GetExecutionAsync(id))!.State == ExecutionState.Failed, 30, "the next scan recovers it");
         await ClusterHarness.Eventually(async () => await this.harness.Ownership.GetAsync(id) is null, 30);
     }
 

@@ -51,13 +51,11 @@ public sealed class PostgresBlobStore : IBlobStore
 
         await using var db = _factory.Create();
 
-        // CopilotNote: single-statement upsert — a read-then-write would race two hosts writing
-        // the same key, and blob writes are idempotent by content anyway~
+        // ON CONFLICT, not MERGE: two first writes of a key at the same time would both insert with MERGE, and
+        // one would fail with a duplicate key.
         await db.Blobs
-            .Merge()
-            .Using(
-            [
-                new BlobEntity
+            .InsertOrUpdateAsync(
+                () => new BlobEntity
                 {
                     Key = key,
                     Data = bytes,
@@ -67,20 +65,15 @@ public sealed class PostgresBlobStore : IBlobStore
                     CreatedAt = now,
                     UpdatedAt = now,
                 },
-            ])
-            .On((t, s) => t.Key == s.Key)
-            .UpdateWhenMatched((t, s) => new BlobEntity
-            {
-                Key = t.Key,
-                Data = s.Data,
-                ContentType = s.ContentType,
-                ETag = s.ETag,
-                ByteSize = s.ByteSize,
-                CreatedAt = t.CreatedAt,
-                UpdatedAt = s.UpdatedAt,
-            })
-            .InsertWhenNotMatched()
-            .MergeAsync(ct)
+                _ => new BlobEntity
+                {
+                    Data = bytes,
+                    ContentType = contentType,
+                    ETag = etag,
+                    ByteSize = bytes.Length,
+                    UpdatedAt = now,
+                },
+                ct)
             .ConfigureAwait(false);
 
         return etag;

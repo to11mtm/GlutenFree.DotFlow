@@ -96,6 +96,45 @@ public sealed class ProcessKillTests : IAsyncLifetime
             r => r.Error == LeftBehindRuns.ProcessStopped || r.Error == LeftBehindRuns.NeverStarted);
     }
 
+    [Fact]
+    public async Task ARunThatWaits_OutlivesTheProcess_AndItsDeadlineComesInTheNextOne()
+    {
+        var waiting = await this.store.Workflows.CreateAsync(Wait("15s"));
+        var forever = await this.store.Workflows.CreateAsync(Wait("2d"));
+        this.server = await Server.StartAsync(this.folder, this.ConnectionString);
+        var (run, other) = (await this.server.ExecuteAsync(waiting), await this.server.ExecuteAsync(forever));
+        await EventuallyAsync(async () => (await this.InStateAsync(waiting, ExecutionState.Waiting)).Count + (await this.InStateAsync(forever, ExecutionState.Waiting)).Count == 2);
+        this.server.Kill();
+        (await this.History.GetExecutionAsync(run))!.State.Should().Be(ExecutionState.Waiting, "the deadline is still to come");
+
+        this.server = await Server.StartAsync(this.folder, this.ConnectionString);
+
+        await EventuallyAsync(async () => (await this.History.GetExecutionAsync(run))!.State == ExecutionState.Completed);
+        (await this.History.GetNodeExecutionsAsync(run)).Select(n => (n.NodeId, n.State)).Should().BeEquivalentTo(
+            new[] { ("first", NodeExecutionState.Completed), ("wait", NodeExecutionState.Completed), ("late", NodeExecutionState.Completed) }, "the first step isn't repeated");
+        (await this.History.GetExecutionAsync(other))!.State.Should().Be(ExecutionState.Waiting, "the clean-up leaves it alone");
+
+        // It keeps its row until its executor stops, a minute later. Killed before that, the row is of no use to anybody.
+        (await this.store.ExecutionOwnership!.GetAsync(run)).Should().NotBeNull();
+        this.server.Kill();
+        this.server = await Server.StartAsync(this.folder, this.ConnectionString);
+        await EventuallyAsync(async () => await this.store.ExecutionOwnership!.GetAsync(run) is null);
+        (await this.History.GetExecutionAsync(run))!.State.Should().Be(ExecutionState.Completed);
+        (await this.store.ExecutionOwnership!.GetAsync(other)).Should().NotBeNull();
+    }
+
+    private static WorkflowDefinition Wait(string deadline) => new(
+        Guid.Empty,
+        "wait " + deadline,
+        null,
+        new Version(1, 0, 0),
+        Arr.create(
+            new NodeDefinition("first", "builtin.passthrough", "First", HashMap<string, JsonElement>.Empty),
+            new NodeDefinition("wait", "builtin.wait", "Wait", HashMap<string, JsonElement>.Empty.Add("deadline", JsonSerializer.SerializeToElement(deadline))),
+            new NodeDefinition("late", "builtin.passthrough", "Late", HashMap<string, JsonElement>.Empty)),
+        Arr.create(new ConnectionDefinition("first", "output", "wait", "input"), new ConnectionDefinition("wait", "timedOut", "late", "input")),
+        HashMap<string, VariableDefinition>.Empty);
+
     private static WorkflowDefinition Delay(string name, int milliseconds) => new(
         Guid.Empty,
         name,
