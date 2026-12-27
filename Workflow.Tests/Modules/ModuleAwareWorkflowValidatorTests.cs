@@ -21,7 +21,7 @@ using Xunit;
 /// </summary>
 public sealed class ModuleAwareWorkflowValidatorTests
 {
-    // CopilotNote: PassThroughModule has input "input", output "output", no properties~ 💖
+    // CopilotNote: PassThroughModule has input "input", output "output", no required properties~ 💖
     private static InMemoryModuleRegistry BuildRegistry()
     {
         var registry = new InMemoryModuleRegistry();
@@ -239,7 +239,7 @@ public sealed class ModuleAwareWorkflowValidatorTests
         var registry = BuildRegistry();
         var validator = new ModuleAwareWorkflowValidator(registry);
 
-        // PassThroughModule has no schema Properties — any property key is "unknown"~
+        // PassThroughModule only declares passOn — any other property key is "unknown"~
         var badProperties = HashMap<string, JsonElement>.Empty
             .Add("nonExistentProperty", JsonDocument.Parse("\"hello\"").RootElement);
 
