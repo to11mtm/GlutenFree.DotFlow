@@ -79,6 +79,7 @@ pauses and answers until it knows:
 | `execute/sync` | A run that waits isn't finished, so the call answers `202` after its timeout, as for any long run |
 | Metrics | A parked run isn't active. When it goes on it is active again, and isn't counted as another start |
 | Planned stop | Parked runs don't hold up a server that is shutting down |
+| Purging a workflow | Locks its runs before their waits. In the other order, an answer at the same moment could deadlock on Postgres |
 | Configuration, database | None |
 
 For your own `IWorkflowMetrics`: there is a new method, `RecordContinued`.
