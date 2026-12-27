@@ -182,40 +182,22 @@ public sealed class SqliteWorkflowRepository : IWorkflowRepository
 
         var purged = await db.Workflows.FirstOrDefaultAsync(w => w.Id == idStr, token: ct).ConfigureAwait(false);
 
-        // Delete related records first (no FK cascade by default in SQLite)
-        var executionIds = await db.Executions
-            .Where(e => e.WorkflowId == idStr)
-            .Select(e => e.Id)
-            .ToListAsync(token: ct)
-            .ConfigureAwait(false);
+        // One statement per table, however many runs there are. The transaction has the write lock, so nothing is added meanwhile.
+        var runs = db.Executions.Where(e => e.WorkflowId == idStr).Select(e => e.Id);
+        await db.ExecutionNodes.Where(n => runs.Contains(n.ExecutionId)).DeleteAsync(token: ct).ConfigureAwait(false);
 
-        foreach (var execId in executionIds)
-        {
-            await db.ExecutionNodes
-                .Where(n => n.ExecutionId == execId)
-                .DeleteAsync(token: ct)
-                .ConfigureAwait(false);
-
-            // One that is still waiting is kept: its receiver was promised to hear about the run.
-            await db.CompletionNotices
-                .Where(n => n.ExecutionId == execId && n.State != nameof(CompletionNoticeState.Waiting))
-                .DeleteAsync(token: ct)
-                .ConfigureAwait(false);
-        }
-
-        await db.Executions
-            .Where(e => e.WorkflowId == idStr)
+        // One that is still waiting is kept: its receiver was promised to hear about the run.
+        await db.CompletionNotices
+            .Where(n => runs.Contains(n.ExecutionId) && n.State != nameof(CompletionNoticeState.Waiting))
             .DeleteAsync(token: ct)
             .ConfigureAwait(false);
-
-        // After the runs, like everything that changes both: whoever stores an answer locks the run first.
-        foreach (var execId in executionIds)
-        {
-            await db.RunWaits.Where(w => w.ExecutionId == execId).DeleteAsync(token: ct).ConfigureAwait(false);
-            await db.ExecutionOwners.Where(o => o.ExecutionId == execId && o.Owner == IRunWaitStore.ParkedOwner).DeleteAsync(token: ct).ConfigureAwait(false);
-            await db.Variables.Where(v => v.ScopeKind == nameof(VariableScopeKind.Execution) && v.ScopeId == execId).DeleteAsync(token: ct).ConfigureAwait(false);
-        }
-
+        await db.RunWaits.Where(w => runs.Contains(w.ExecutionId)).DeleteAsync(token: ct).ConfigureAwait(false);
+        await db.ExecutionOwners.Where(o => runs.Contains(o.ExecutionId) && o.Owner == IRunWaitStore.ParkedOwner).DeleteAsync(token: ct).ConfigureAwait(false);
+        await db.Variables
+            .Where(v => v.ScopeKind == nameof(VariableScopeKind.Execution) && runs.Contains(v.ScopeId!))
+            .DeleteAsync(token: ct)
+            .ConfigureAwait(false);
+        await db.Executions.Where(e => e.WorkflowId == idStr).DeleteAsync(token: ct).ConfigureAwait(false);
         await db.Variables.Where(v => v.ScopeKind == nameof(VariableScopeKind.Workflow) && v.ScopeId == idStr).DeleteAsync(token: ct).ConfigureAwait(false);
 
         var affected = await db.Workflows
@@ -278,7 +260,7 @@ public sealed class SqliteWorkflowRepository : IWorkflowRepository
 
         if (filter.Tags is { Length: > 0 })
         {
-            // SQLite: tag stored as comma-joined string — check each requested tag is present via INSTR
+            // The tags are stored joined with commas, so one with a comma in it counts as several here.
             foreach (var tag in filter.Tags)
             {
                 var t = tag;

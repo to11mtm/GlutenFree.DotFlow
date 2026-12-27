@@ -8,6 +8,7 @@ namespace Workflow.Persistence.Postgres.Repositories;
 
 using System.Text.Json;
 using LinqToDB;
+using LinqToDB.DataProvider.PostgreSQL;
 using Workflow.Core.Models;
 using Workflow.Persistence.Abstractions;
 using Workflow.Persistence.Models;
@@ -177,36 +178,33 @@ public sealed class PostgresWorkflowRepository : IWorkflowRepository
 
         var purged = await db.Workflows.FirstOrDefaultAsync(w => w.Id == id, token: ct).ConfigureAwait(false);
 
-        // Delete related records first (execution_nodes → executions)~ ⚠️
-        var executionIds = await db.Executions
+        // The runs are locked first, like everywhere that changes both a run and what belongs to it: whoever stores an answer
+        // or ends a run waits here, and finds no run afterwards. In order, so that two purges can't block each other.
+        await db.Executions
             .Where(e => e.WorkflowId == id)
+            .OrderBy(e => e.Id)
             .Select(e => e.Id)
+            .AsPostgreSQL()
+            .ForUpdateHint()
             .ToListAsync(token: ct)
             .ConfigureAwait(false);
 
-        foreach (var execId in executionIds)
-        {
-            await db.ExecutionNodes
-                .Where(n => n.ExecutionId == execId)
-                .DeleteAsync(token: ct)
-                .ConfigureAwait(false);
+        // One statement per table, however many runs there are.
+        var runs = db.Executions.Where(e => e.WorkflowId == id).Select(e => e.Id);
+        await db.ExecutionNodes.Where(n => runs.Contains(n.ExecutionId)).DeleteAsync(token: ct).ConfigureAwait(false);
 
-            // One that is still waiting is kept: its receiver was promised to hear about the run.
-            await db.CompletionNotices
-                .Where(n => n.ExecutionId == execId && n.State != nameof(CompletionNoticeState.Waiting))
-                .DeleteAsync(token: ct)
-                .ConfigureAwait(false);
-        }
-
+        // One that is still waiting is kept: its receiver was promised to hear about the run.
+        await db.CompletionNotices
+            .Where(n => runs.Contains(n.ExecutionId) && n.State != nameof(CompletionNoticeState.Waiting))
+            .DeleteAsync(token: ct)
+            .ConfigureAwait(false);
+        await db.RunWaits.Where(w => runs.Contains(w.ExecutionId)).DeleteAsync(token: ct).ConfigureAwait(false);
+        await db.ExecutionOwners.Where(o => runs.Contains(o.ExecutionId) && o.Owner == IRunWaitStore.ParkedOwner).DeleteAsync(token: ct).ConfigureAwait(false);
+        await db.Variables
+            .Where(v => v.ScopeKind == nameof(VariableScopeKind.Execution) && runs.Contains(v.ScopeId!.Value))
+            .DeleteAsync(token: ct)
+            .ConfigureAwait(false);
         await db.Executions.Where(e => e.WorkflowId == id).DeleteAsync(token: ct).ConfigureAwait(false);
-
-        // After the runs, like everything that changes both: whoever stores an answer locks the run first.
-        foreach (var execId in executionIds)
-        {
-            await db.RunWaits.Where(w => w.ExecutionId == execId).DeleteAsync(token: ct).ConfigureAwait(false);
-            await db.ExecutionOwners.Where(o => o.ExecutionId == execId && o.Owner == IRunWaitStore.ParkedOwner).DeleteAsync(token: ct).ConfigureAwait(false);
-            await db.Variables.Where(v => v.ScopeKind == nameof(VariableScopeKind.Execution) && v.ScopeId == execId).DeleteAsync(token: ct).ConfigureAwait(false);
-        }
         await db.Variables.Where(v => v.ScopeKind == "Workflow" && v.ScopeId == id).DeleteAsync(token: ct).ConfigureAwait(false);
 
         var affected = await db.Workflows.Where(w => w.Id == id).DeleteAsync(token: ct).ConfigureAwait(false);
