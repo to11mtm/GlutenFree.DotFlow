@@ -288,7 +288,7 @@ references 12 projects; only the highest-level ones are drawn.
 | Scripting.Roslyn | | ● | ● | | | | Microsoft.CodeAnalysis.CSharp, Basic.Reference.Assemblies |
 | Scripting.Lua | | ● | | | | | MoonSharp |
 | Persistence.Sqlite | | | ● | | ● | | linq2db, FluentMigrator (16 migrations) |
-| Persistence.Postgres | | | ● | | ● | | linq2db, Npgsql, FluentMigrator (14 migrations) |
+| Persistence.Postgres | | | ● | | ● | | linq2db, Npgsql, FluentMigrator (15 migrations) |
 | Persistence.Nats | | | ● | | | | NATS.Net (KV + Object Store) |
 | Persistence.S3 | | | ● | | | | AWSSDK.S3 |
 | UI.Client | | | | | | | Blazor WebAssembly, SignalR client, Monaco via JS interop |

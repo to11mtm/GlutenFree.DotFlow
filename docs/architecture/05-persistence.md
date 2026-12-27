@@ -485,6 +485,7 @@ FluentMigrator applies them in `InitializeAsync`. They are in `Migrations/` of e
 | Notices | 14 | 13 |
 | Waits | 15 | 14 |
 | [Ids ignore case](changes/sql-store-ids-and-races.md) | 16 | not needed |
+| [Errors of any length](changes/long-errors.md) | not needed | 15 |
 
 - Never change a migration that has been released. Add a new one, and look at open branches for numbers that are taken.
 - During a rolling update, old and new servers use one database. Add columns that can be null or have a default, and don't rename or drop any that
@@ -564,7 +565,6 @@ Found while writing this page, on 2026-12-27, and not fixed yet. All but the las
 
 | Problem | Effect |
 | --- | --- |
-| Postgres keeps at most 4,000 characters of an error (`executions.error`, `execution_nodes.error`), and nothing shortens it | A run that fails with a longer one stays `Running`: its end is refused and tried again until the server stops, and only then does the next clean-up or recovery fail it, with another reason. The node's record is lost |
 | NATS creates its blob store in `InitializeAsync`, but the API looks for it earlier | With NATS, blobs are in memory: Data Protection keys, settings and script libraries are lost at a restart. Keep the keys in a folder |
 | NATS looks for global variables under the wrong prefix (`global..`) | Runs and lists don't see global variables. Reading one by name works |
 | NATS refuses keys with spaces or letters such as `ö` | Node records of nodes with such ids are lost |
