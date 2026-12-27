@@ -23,7 +23,7 @@ using Xunit;
 /// <summary>
 /// 📚 Phase 3.4.4 — bUnit tests for library management (list/open/save/delete + deep link)~ ✨.
 /// </summary>
-public sealed class LibraryManagementTests : TestContext
+public sealed class LibraryManagementTests : UiTestContext
 {
     public LibraryManagementTests()
     {
@@ -50,7 +50,7 @@ public sealed class LibraryManagementTests : TestContext
     {
         this.Client(FakeHttpMessageHandler.Json(JsonSerializer.Serialize(new List<ScriptLibraryDto> { Lib() }, ApiHttp.Json)));
 
-        var cut = this.RenderComponent<LibraryBar>();
+        var cut = this.Render<LibraryBar>();
         cut.Find("[data-testid=libraries-btn]").Click();
 
         cut.WaitForAssertion(() => cut.Find("[data-testid=library-item]").TextContent.Should().Contain("Order Utils"));
@@ -65,7 +65,7 @@ public sealed class LibraryManagementTests : TestContext
                 ? new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("[{\"languageId\":\"javascript\",\"displayName\":\"JavaScript\"}]") }
                 : new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(JsonSerializer.Serialize(new List<ScriptLibraryDto> { lib }, ApiHttp.Json)) }));
 
-        var cut = this.RenderComponent<ClientScriptStudio>();
+        var cut = this.Render<ClientScriptStudio>();
         cut.WaitForAssertion(() => cut.Find("[data-testid=libraries-btn]"));
         cut.Find("[data-testid=libraries-btn]").Click();
         cut.WaitForAssertion(() => cut.Find("[data-testid=library-open]"));
@@ -85,7 +85,7 @@ public sealed class LibraryManagementTests : TestContext
         this.Client(handler);
         ScriptLibraryDto? saved = null;
 
-        var cut = this.RenderComponent<SaveLibraryDialog>(p => p
+        var cut = this.Render<SaveLibraryDialog>(p => p
             .Add(x => x.Code, "function f(){ return 1; }")
             .Add(x => x.Language, "javascript")
             .Add(x => x.ActiveLibrary, Lib())
@@ -106,7 +106,7 @@ public sealed class LibraryManagementTests : TestContext
         var handler = FakeHttpMessageHandler.Json(JsonSerializer.Serialize(Lib("fresh-lib"), ApiHttp.Json));
         this.Client(handler);
 
-        var cut = this.RenderComponent<SaveLibraryDialog>(p => p
+        var cut = this.Render<SaveLibraryDialog>(p => p
             .Add(x => x.Code, "function g(){}")
             .Add(x => x.Language, "javascript"));
 
@@ -133,7 +133,7 @@ public sealed class LibraryManagementTests : TestContext
             Content = new StringContent("{\"title\":\"Validation failed\",\"detail\":\"Dependency cycle: a → b → a.\"}", System.Text.Encoding.UTF8, "application/problem+json"),
         }));
 
-        var cut = this.RenderComponent<SaveLibraryDialog>(p => p
+        var cut = this.Render<SaveLibraryDialog>(p => p
             .Add(x => x.Code, "x")
             .Add(x => x.Language, "javascript")
             .Add(x => x.ActiveLibrary, Lib()));
@@ -160,7 +160,7 @@ public sealed class LibraryManagementTests : TestContext
         });
         this.Client(handler);
 
-        var cut = this.RenderComponent<ClientScriptStudio>();
+        var cut = this.Render<ClientScriptStudio>();
         cut.WaitForAssertion(() => cut.Find("[data-testid=libraries-btn]"));
         cut.Find("[data-testid=libraries-btn]").Click();
         cut.WaitForAssertion(() => cut.Find("[data-testid=library-open]"));
@@ -189,7 +189,7 @@ public sealed class LibraryManagementTests : TestContext
                 ? new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("[{\"languageId\":\"javascript\",\"displayName\":\"JavaScript\"}]") }
                 : new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(JsonSerializer.Serialize(lib, ApiHttp.Json)) }));
 
-        var cut = this.RenderComponent<ClientScriptStudio>(p => p.Add(x => x.LibraryId, "deep-lib"));
+        var cut = this.Render<ClientScriptStudio>(p => p.Add(x => x.LibraryId, "deep-lib"));
 
         cut.WaitForAssertion(() => cut.Find("[data-testid=active-library]").TextContent.Should().Contain("Order Utils"));
     }

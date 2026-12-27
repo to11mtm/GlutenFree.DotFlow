@@ -24,7 +24,7 @@ using Workflow.UI.Client.Services;
 using Xunit;
 
 /// <summary>Plan 13, G1: the designer saves on top of the revision it opened, and shows past runs with the revision they used.</summary>
-public sealed class RevisionUiTests : TestContext
+public sealed class RevisionUiTests : UiTestContext
 {
     private static readonly Guid WfId = Guid.NewGuid();
     private static readonly Guid RunId = Guid.NewGuid();
@@ -155,7 +155,7 @@ public sealed class RevisionUiTests : TestContext
     {
         this.ranRevision = ran;
 
-        var cut = this.RenderComponent<ExecutionDetail>(p => p.Add(x => x.ExecutionId, RunId.ToString()));
+        var cut = this.Render<ExecutionDetail>(p => p.Add(x => x.ExecutionId, RunId.ToString()));
 
         cut.WaitForAssertion(() => cut.Find("[data-testid=detail-revision]").TextContent.Should().Be(expected));
         cut.FindAll("[data-testid=view-as-run]").Count.Should().Be(ran is null ? 0 : 1);
@@ -175,7 +175,7 @@ public sealed class RevisionUiTests : TestContext
 
     private int heldSaves;
 
-    private string Uri => this.Services.GetRequiredService<FakeNavigationManager>().Uri;
+    private string Uri => this.Services.GetRequiredService<BunitNavigationManager>().Uri;
 
     private static string J(object o) => JsonSerializer.Serialize(o, ApiHttp.Json);
 
@@ -203,8 +203,8 @@ public sealed class RevisionUiTests : TestContext
 
     private IRenderedComponent<Designer> Open(string query = "")
     {
-        this.Services.GetRequiredService<FakeNavigationManager>().NavigateTo($"/designer/{WfId}{query}");
-        var cut = this.RenderComponent<Designer>(p => p.Add(x => x.Id, WfId.ToString()));
+        this.Services.GetRequiredService<BunitNavigationManager>().NavigateTo($"/designer/{WfId}{query}");
+        var cut = this.Render<Designer>(p => p.Add(x => x.Id, WfId.ToString()));
         cut.WaitForAssertion(() => cut.FindAll(query.Length == 0 ? "[data-testid=save]" : "[data-testid=run-close]").Should().NotBeEmpty());
         return cut;
     }
