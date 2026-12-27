@@ -72,6 +72,26 @@ public abstract class WorkflowRevisionContract
     }
 
     [Fact]
+    public async Task Many_who_read_at_the_same_time_each_get_their_workflow_as_last_saved()
+    {
+        await Task.WhenAll(Enumerable.Range(0, 20).Select(i => Task.Run(async () =>
+        {
+            var id = await this.Workflows.CreateAsync(Make($"{i} at 1"));
+            for (var revision = 2; revision <= 6; revision++)
+            {
+                await this.Workflows.UpdateAsync(id, Make($"{i} at {revision}"), null);
+                var read = await Task.WhenAll(Enumerable.Range(0, 3).Select(_ => this.Workflows.GetByIdAsync(id)));
+                read.Select(w => $"{w!.Id} {w.Name} {w.Revision}").Should().OnlyContain(w => w == $"{id} {i} at {revision} {revision}");
+            }
+
+            await this.Workflows.DeleteAsync(id, null);
+            (await this.Workflows.GetByIdAsync(id)).Should().BeNull();
+            (await this.Workflows.GetByIdAsync(id, includeDeleted: true))!.Id.Should().Be(id);
+            (await this.Workflows.GetByIdAsync(Guid.NewGuid())).Should().BeNull();
+        }))).WaitAsync(TimeSpan.FromSeconds(60));
+    }
+
+    [Fact]
     public async Task Every_save_is_kept()
     {
         this.Workflows.SupportsRevisions.Should().BeTrue();

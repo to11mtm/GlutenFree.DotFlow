@@ -50,6 +50,58 @@ public sealed class PostgresRoundTripTests : IClassFixture<ExecutionRecordPostgr
     }
 
     [Fact]
+    public async Task Runs_that_start_at_the_same_time_share_what_they_read()
+    {
+        var ids = new List<Guid>();
+        for (var i = 0; i < 100; i++)
+        {
+            ids.Add(await this.WorkflowAsync($"w{i}"));
+            await this.provider.Variables.SetVariableAsync(VariableScope.ForWorkflow(ids[i]), "v", i);
+        }
+
+        await this.provider.Variables.SetVariableAsync(VariableScope.Global, "shared", "g");
+
+        WorkflowDefinition?[] workflows = Array.Empty<WorkflowDefinition?>();
+        (await CommandsAsync(async () => workflows = await Task.WhenAll(ids.Concat(ids).Select(id => this.provider.Workflows.GetByIdAsync(id)))))
+            .Should().BeLessThan(40, "200 calls");
+        workflows.Select(w => w!.Name).Should().Equal(Enumerable.Range(0, 200).Select(i => $"w{i % 100}"));
+
+        IReadOnlyDictionary<string, object?>[] variables = Array.Empty<IReadOnlyDictionary<string, object?>>();
+        (await CommandsAsync(async () => variables = await Task.WhenAll(
+            ids.SelectMany(id => new[] { VariableScope.Global, VariableScope.ForWorkflow(id) }).Select(s => this.provider.Variables.GetAllVariablesAsync(s)))))
+            .Should().BeLessThan(40, "200 calls");
+        for (var i = 0; i < 100; i++)
+        {
+            variables[2 * i]["shared"]!.ToString().Should().Be("g");
+            variables[(2 * i) + 1].Should().ContainSingle().Which.Value!.ToString().Should().Be(i.ToString());
+        }
+    }
+
+    [Fact]
+    public async Task A_workflow_that_cannot_be_read_fails_nobody_else()
+    {
+        var ids = new List<Guid>();
+        for (var i = 0; i < 40; i++)
+        {
+            ids.Add(await this.WorkflowAsync($"w{i}"));
+        }
+
+        await using (var connection = new Npgsql.NpgsqlConnection(((Workflow.Persistence.Postgres.PostgresPersistenceProvider)this.provider).ConnectionString))
+        {
+            await connection.OpenAsync();
+            await using var spoil = connection.CreateCommand();
+            spoil.CommandText = "UPDATE workflows SET definition = '\"no workflow\"' WHERE id = $1";
+            spoil.Parameters.Add(new Npgsql.NpgsqlParameter { Value = ids[30] });
+            await spoil.ExecuteNonQueryAsync();
+        }
+
+        var calls = ids.Select(id => this.provider.Workflows.GetByIdAsync(id)).ToArray();
+
+        await calls[30].Invoking(c => c).Should().ThrowAsync<System.Text.Json.JsonException>();
+        (await Task.WhenAll(calls.Where((_, i) => i != 30))).Should().OnlyContain(w => w != null);
+    }
+
+    [Fact]
     public async Task Taking_notices_and_ending_runs()
     {
         var endpoint = $"e{Guid.NewGuid():N}";
@@ -76,8 +128,7 @@ public sealed class PostgresRoundTripTests : IClassFixture<ExecutionRecordPostgr
         var counts = new List<int>();
         foreach (var runs in new[] { 1, 25 })
         {
-            var workflow = await this.provider.Workflows.CreateAsync(new WorkflowDefinition(
-                Guid.Empty, "purged", null, new Version(1, 0), Arr<NodeDefinition>.Empty, Arr<ConnectionDefinition>.Empty, HashMap<string, VariableDefinition>.Empty));
+            var workflow = await this.WorkflowAsync("purged");
             var ids = new List<Guid>();
             for (var i = 0; i < runs; i++)
             {
@@ -136,6 +187,9 @@ public sealed class PostgresRoundTripTests : IClassFixture<ExecutionRecordPostgr
 
         return count;
     }
+
+    private Task<Guid> WorkflowAsync(string name) => this.provider.Workflows.CreateAsync(new WorkflowDefinition(
+        Guid.Empty, name, null, new Version(1, 0), Arr<NodeDefinition>.Empty, Arr<ConnectionDefinition>.Empty, HashMap<string, VariableDefinition>.Empty));
 
     private Task<Guid> RunAsync(Guid workflow, string? callback) => this.provider.ExecutionHistory.CreateExecutionAsync(new ExecutionRecord(
         Guid.NewGuid(), workflow, ExecutionState.Running, DateTimeOffset.UtcNow, Request: new RunRequest(Callback: callback)));

@@ -28,6 +28,7 @@ public sealed class PostgresWorkflowRepository : IWorkflowRepository
     private static readonly JsonSerializerOptions JsonOptions = WorkflowJsonOptions.Create();
 
     private readonly WorkflowDataConnectionFactory _factory;
+    private readonly ReadQueue<Guid, WorkflowEntity, WorkflowDefinition?> _reads;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="PostgresWorkflowRepository"/> class~ 🔌.
@@ -36,6 +37,11 @@ public sealed class PostgresWorkflowRepository : IWorkflowRepository
     public PostgresWorkflowRepository(WorkflowDataConnectionFactory factory)
     {
         _factory = factory ?? throw new ArgumentNullException(nameof(factory));
+        _reads = new ReadQueue<Guid, WorkflowEntity, WorkflowDefinition?>(
+            ReadActiveAsync,
+            entity => entity is null ? null : DeserializeEntity(entity),
+            maxReaders: 4,
+            maxKeys: 25);
     }
 
     /// <inheritdoc/>
@@ -224,20 +230,19 @@ public sealed class PostgresWorkflowRepository : IWorkflowRepository
         => SetActiveAsync(id, active: true, change, AuditActions.WorkflowRestore, ct);
 
     /// <inheritdoc/>
-    public async Task<WorkflowDefinition?> GetByIdAsync(Guid id, CancellationToken ct = default)
-        => await GetByIdAsync(id, includeDeleted: false, ct).ConfigureAwait(false);
+    /// <remarks>Every start of a run reads its workflow, twice, so those of runs that start at the same time are read together.</remarks>
+    public Task<WorkflowDefinition?> GetByIdAsync(Guid id, CancellationToken ct = default) => _reads.ReadAsync(id, ct);
 
     /// <inheritdoc/>
     public async Task<WorkflowDefinition?> GetByIdAsync(Guid id, bool includeDeleted, CancellationToken ct = default)
     {
-        await using var db = _factory.Create();
-        var query = db.Workflows.Where(w => w.Id == id);
         if (!includeDeleted)
         {
-            query = query.Where(w => w.IsActive);
+            return await GetByIdAsync(id, ct).ConfigureAwait(false);
         }
 
-        var entity = await query.FirstOrDefaultAsync(token: ct).ConfigureAwait(false);
+        await using var db = _factory.Create();
+        var entity = await db.Workflows.FirstOrDefaultAsync(w => w.Id == id, token: ct).ConfigureAwait(false);
         return entity is null ? null : DeserializeEntity(entity);
     }
 
@@ -315,6 +320,12 @@ public sealed class PostgresWorkflowRepository : IWorkflowRepository
     }
 
     // ── Helpers ──────────────────────────────────────────────────────────────
+
+    private async Task<IReadOnlyDictionary<Guid, WorkflowEntity>> ReadActiveAsync(IReadOnlyList<Guid> ids)
+    {
+        await using var db = _factory.Create();
+        return await db.Workflows.Where(w => ids.Contains(w.Id) && w.IsActive).ToDictionaryAsync(w => w.Id).ConfigureAwait(false);
+    }
 
     private async Task<bool> SetActiveAsync(Guid id, bool active, ChangeContext? change, string action, CancellationToken ct)
     {
