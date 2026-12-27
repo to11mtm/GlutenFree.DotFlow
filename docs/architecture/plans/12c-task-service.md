@@ -1,6 +1,6 @@
 # Plan 12, milestone 1: the task service
 
-**Status:** accepted with changes by the owner, 2026-12-27 (see [Decisions](#decisions)). S1 (templates) and S2 (rules) are built. It proves [cases 1 and 2](12a-cases-and-products.md#the-cases), import and
+**Status:** accepted with changes by the owner, 2026-12-27 (see [Decisions](#decisions)). S1 (templates), S2 (rules) and S3 (store) are built. It proves [cases 1 and 2](12a-cases-and-products.md#the-cases), import and
 release approval, with DotFlow unchanged. Decisions D1 to D10 of [plan 12](12-process-engine-solution.md#architecture) apply.
 
 ## Goal
@@ -155,7 +155,7 @@ What was checked for sense:
 
 ## Where it is stored
 
-Postgres, or [SQLite to try it](#sqlite). One transaction appends the events (if the stream is still at the expected version), updates the lists, and writes the outbox.
+Postgres, or [SQLite to try it](#sqlite). One transaction locks the task, appends the events, updates the lists, and writes the outbox.
 
 ```mermaid
 erDiagram
@@ -191,7 +191,8 @@ erDiagram
 ```
 
 - `tasks` and `task_people` can be rebuilt from the events. The events are the truth.
-- **Two people at once:** the second append fails, the task is read again and decided again. Nobody sees an error unless their answer is no longer wanted.
+- **Two people at once:** the second waits for the first and then sees what they did. *(The first design let the second one fail and try again. With many people at
+  once that is more work for the same result.)* Nobody sees an error unless their answer is no longer wanted.
 - **Names and mail addresses are in `people`,** events hold references. So a person can be erased and the history stays whole.
 - Workers for `next_at` and the outbox lock rows and skip locked ones, so several servers can run.
 - linq2db and FluentMigrator, as in DotFlow.
@@ -208,8 +209,8 @@ better than a server. So SQLite is supported **for tests, demos and one small se
 | Workers | Lock rows and skip locked ones | One worker |
 | Backup, looking into it | The usual tools | Copy the file while it is stopped |
 
-It costs a second set of migrations and running the contract tests on both. To keep that small, the store uses only what both have: JSON is kept as text, and
-special SQL sits in one class per database. The log says at the start that it isn't meant for more than one server.
+It costs running the contract tests on both. To keep it small, the store uses only what both have: JSON is kept as text and times as numbers, so there is **one** set
+of migrations, and one class knows which database it is. The log says at the start that it isn't meant for more than one server.
 
 ## Delivering the answer
 
@@ -276,7 +277,7 @@ phone. The e-mail has the summary and a link; deciding needs signing in.
 | :-: | --- | --- |
 | **S1** ✅ | Templates in .NET ([Processes.Templates](../../../process/README.md)) | The browser's examples pass, and 60,000 random templates give the same as in the browser |
 | **S2** ✅ | Core: commands, events and all rules above ([Processes.Core](../../../process/README.md)). No database | 10,000 random tasks keep every promise; breaking any of 16 rules is noticed; stored events are read |
-| S3 | Store: events, lists, outbox, timers, on Postgres and SQLite | The same contract tests on both; 20 people answer at once and exactly the right number counts; killed between any two steps, nothing is lost |
+| **S3** ✅ | Store: events, lists, outbox, timers, on Postgres and SQLite ([how it works](../../../process/store.md)) | The same contract tests on both; 20 people answer at once and exactly the right number counts; killed between any two steps, nothing is lost |
 | S4 | API: tasks, types, refresh, keys for systems | A second call with the same key makes no second task |
 | S5 | Workers: answers, mails, reminders | DotFlow in a test gets each answer, also when either side is killed |
 | S6 | Sign-in: none, built-in accounts, OpenID Connect; then Active Directory | No route without a rule, checked by a test as in DotFlow |

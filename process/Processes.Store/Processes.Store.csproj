@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+    <PropertyGroup>
+        <Description>Keeps tasks on Postgres or SQLite: events, lists, what is due and what has to be sent.</Description>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <PackageReference Include="linq2db" />
+        <PackageReference Include="Npgsql" />
+        <PackageReference Include="Microsoft.Data.Sqlite" />
+        <!-- Not FluentMigrator.Runner: it brings every database, and with SQL Server a vulnerable package. -->
+        <PackageReference Include="FluentMigrator" />
+        <PackageReference Include="FluentMigrator.Runner.SQLite" />
+        <PackageReference Include="FluentMigrator.Runner.Postgres" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <InternalsVisibleTo Include="Processes.Measure" />
+        <InternalsVisibleTo Include="Processes.Tests.Store" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <ProjectReference Include="..\Processes.Core\Processes.Core.csproj" />
+    </ItemGroup>
+
+</Project>

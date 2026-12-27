@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+    <PropertyGroup>
+        <OutputType>Exe</OutputType>
+        <IsPackable>false</IsPackable>
+        <Description>Measures how fast the store is. Not a test: numbers depend on the computer.</Description>
+        <NoWarn>$(NoWarn);CA5394;CA1303;CA2100</NoWarn>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <PackageReference Include="Testcontainers.PostgreSql" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <ProjectReference Include="..\Processes.Store\Processes.Store.csproj" />
+    </ItemGroup>
+
+</Project>
