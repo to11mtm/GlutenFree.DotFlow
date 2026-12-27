@@ -22,5 +22,6 @@ when things fail.
 | Stores | On Postgres, a run that fails with a long error ends | [long-errors.md](long-errors.md) |
 | Stores | With NATS, encryption keys and settings survive a restart | [nats-blobs.md](nats-blobs.md) |
 | Stores | With NATS, runs see global variables | [nats-global-variables.md](nats-global-variables.md) |
+| Stores | Variables: no lost writes, no wrong versions, any name, and nothing left after a purge | [variable-stores.md](variable-stores.md) |
 | Engine | Throughput stays level under steady load | [steady-load.md](steady-load.md) |
 | Fixes | Loops may use their whole limit, and pass-through stops repeating history | [loop-limit-and-passthrough.md](loop-limit-and-passthrough.md) |

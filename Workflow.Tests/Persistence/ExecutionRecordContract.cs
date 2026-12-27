@@ -199,6 +199,23 @@ public abstract class ExecutionRecordContract
         (await this.History.GetNodeExecutionsAsync(run.ExecutionId)).Single().Error.Should().StartWith("unexpected '");
     }
 
+    [Theory]
+    [InlineData("node-1")]
+    [InlineData("my node")]
+    [InlineData("größe")]
+    [InlineData("a..b.")]
+    [InlineData("変数 *>")]
+    public async Task A_node_id_can_have_any_characters(string node)
+    {
+        var run = await this.AcceptAsync();
+
+        // Twice, as in a loop: both have to stay.
+        await this.History.RecordNodeExecutionAsync(new NodeExecutionRecord(run.ExecutionId, node, NodeExecutionState.Completed, Accepted));
+        await this.History.RecordNodeExecutionAsync(new NodeExecutionRecord(run.ExecutionId, node, NodeExecutionState.Completed, Accepted.AddSeconds(1)));
+
+        (await this.History.GetNodeExecutionsAsync(run.ExecutionId)).Select(n => n.NodeId).Should().Equal(node, node);
+    }
+
     [Fact]
     public async Task An_error_of_any_length_can_be_recorded()
     {

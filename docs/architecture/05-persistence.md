@@ -9,7 +9,7 @@
 **Contents:** [The parts](#1-the-parts) · [Choosing a provider](#2-choosing-a-provider) ·
 [The life of a run](#3-the-life-of-a-run-as-store-calls) · [What each provider supports](#4-what-each-provider-supports) ·
 [Guarantees](#5-what-is-guaranteed-and-what-isnt) · [Schema](#6-the-schema-and-changing-it) ·
-[How to add something](#7-how-to-add-something) · [Known problems](#8-known-problems)
+[How to add something](#7-how-to-add-something)
 
 **In short:**
 
@@ -133,12 +133,13 @@ flowchart LR
 
 ### Which write decides
 
-Three kinds of write make the important decisions. All are safe with several servers on one database.
+These kinds of write make the important decisions. All are safe with several servers on one database.
 
 | Technique | Where | The answer |
 | --- | --- | --- |
 | **Conditional write**: one statement that only matches the expected state | Begin, end, claim, checkpoint, saving a workflow revision, taking a notice | The number of rows it changed |
 | **Unique key** | Run id at accept, idempotency key, one notice per run, one ownership row per run | The insert goes through once |
+| **Turn-taking**: writers of one variable wait for each other | Setting a variable: the write lock in SQLite, an advisory lock in Postgres, a compare-and-set in NATS | Each write gets its own version |
 | **Transaction that locks the run's record first** | Park, answer, settle, wake, put back; the end locks it with its update | What it reads under the lock can't change |
 
 The order of locks is always the same: the run's row in `executions` first, then its waits, ownership row and notice. Another order can
@@ -289,7 +290,7 @@ Each of these writes names the state it expects (`onlyFrom`) or checks the owner
 with many writers at once: see the [performance analysis](performance-analysis.md#summary).
 
 **NATS** keeps JSON documents in key-value buckets and has no transactions across keys. Its conditional writes compare the key's revision. Queries
-read all keys of a bucket.
+read all keys of a bucket. Keys only take some ASCII characters, so `NatsKeyText` encodes node ids and variable names.
 
 ---
 
@@ -341,7 +342,7 @@ There is no retention. Runs, node records, variable versions, revisions, audit r
 | Other ownership rows | The run has ended and its executor has stopped |
 | Earlier values of a secret variable | Each new value |
 | Spill | Some time after the run ends ([spill](03-streaming-and-spill.md#7-spill-stores-and-cleanup)) |
-| A workflow with its revisions, runs, node records, waits, sent notices and workflow variables | Someone purges it (`DELETE …?purge=true`). Audit rows and notices still to be sent stay. NATS keeps the runs and variables too |
+| A workflow with its revisions, runs, node records, waits, sent notices, and the variables of the workflow and its runs | Someone purges it (`DELETE …?purge=true`). Audit rows and notices still to be sent stay. NATS keeps the runs and variables too |
 | Variables, webhooks, connections, blobs | Someone deletes them |
 
 ---
@@ -496,8 +497,8 @@ FluentMigrator applies them in `InitializeAsync`. They are in `Migrations/` of e
 ### Queries: linq2db is the rule
 
 SQL stores use `WorkflowDataConnectionFactory.Create()`, one connection per call, with the tables of `WorkflowDataConnection` and the entity classes in
-`Data/Entities`. Raw SQL is only for what linq2db can't express without losing atomicity: today, taking a lock, and in Postgres an upsert whose
-conflict is on an index on `lower(...)`. Then only that statement is SQL, it runs through the same connection, and a comment says why.
+`Data/Entities`. Raw SQL is only for what linq2db can't express without losing atomicity: today, taking a lock (also the one for writers of a variable in
+Postgres), and in Postgres an upsert whose conflict is on an index on `lower(...)`. Then only that statement is SQL, it runs through the same connection, and a comment says why.
 The pitfalls are listed in [linq2db stores](changes/linq2db-stores.md#for-whoever-writes-the-next-store).
 
 ### Contract tests
@@ -513,8 +514,9 @@ A contract is an abstract test class. Each provider has a subclass that supplies
 | `RunWaitStoreContract` | SQLite (file and memory), Postgres |
 | `ExecutionOwnershipStoreContract` | SQLite, Postgres, in memory |
 | `Locks/DistributedLockContract` | SQLite, Postgres, in process |
+| `VariableStoreContract` | SQLite, Postgres, NATS |
 
-Variables, node records, blobs and webhooks have no contract. Their tests are written per provider (`SqliteProviderTests`, `PostgresProviderTests`, `NatsProviderTests`,
+Blobs and webhooks have no contract. Their tests are written per provider (`SqliteProviderTests`, `PostgresProviderTests`, `NatsProviderTests`,
 the `*BlobStoreTests`). The subclasses for Postgres and NATS are in `Workflow.Tests.Integration/Persistence` and need Docker.
 
 Test stores, not stand-ins: an in-memory fake doesn't have the races and column limits of a database.
@@ -557,15 +559,3 @@ Test stores, not stand-ins: an in-memory fake doesn't have the races and column 
 8. Run every contract that applies, against the real server.
 9. Add a column to the [table above](#4-what-each-provider-supports).
 
----
-
-## 8. Known problems
-
-Found while writing this page, on 2026-12-27, and not fixed yet. All but the last were reproduced against the real stores.
-
-| Problem | Effect |
-| --- | --- |
-| NATS refuses keys with spaces or letters such as `ö` | Node records of nodes with such ids are lost |
-| Two writes of one variable at the same time, in SQLite and Postgres | In a workflow or run, one can fail because both chose the same version. Global ones both go through, with the same version number |
-| In NATS, a variable's version number stops at 65 | Later versions all have that number |
-| Purging a workflow in SQLite or Postgres leaves the execution variables of its runs | Rows that nothing refers to |

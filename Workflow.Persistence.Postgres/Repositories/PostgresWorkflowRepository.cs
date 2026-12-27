@@ -205,6 +205,7 @@ public sealed class PostgresWorkflowRepository : IWorkflowRepository
         {
             await db.RunWaits.Where(w => w.ExecutionId == execId).DeleteAsync(token: ct).ConfigureAwait(false);
             await db.ExecutionOwners.Where(o => o.ExecutionId == execId && o.Owner == IRunWaitStore.ParkedOwner).DeleteAsync(token: ct).ConfigureAwait(false);
+            await db.Variables.Where(v => v.ScopeKind == nameof(VariableScopeKind.Execution) && v.ScopeId == execId).DeleteAsync(token: ct).ConfigureAwait(false);
         }
         await db.Variables.Where(v => v.ScopeKind == "Workflow" && v.ScopeId == id).DeleteAsync(token: ct).ConfigureAwait(false);
 
