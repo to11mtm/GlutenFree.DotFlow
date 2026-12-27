@@ -94,7 +94,7 @@ public sealed class EdgeConditionsTests : TestContext
         var messages = EdgeConditions.Validate(doc).Select(i => i.Message).ToList();
 
         messages.Should().HaveCount(missing is null ? 0 : 1);
-        string.Concat(messages).Should().Contain(missing ?? string.Empty);
+        messages.All(m => m.Contains(missing!)).Should().BeTrue();
     }
 
     [Fact]
