@@ -15,11 +15,13 @@ using Workflow.Api.Execution;
 /// <param name="VariableWriteMode">Optional: <c>execution</c> (default) / <c>workflow</c> / <c>dual</c>.</param>
 /// <param name="CorrelationId">Optional: the caller's own reference, up to 200 characters. Never interpreted.</param>
 /// <param name="OnBehalfOf">Optional: the person the calling system acts for. Needs the role <c>Delegate</c>; gives no rights.</param>
+/// <param name="Callback">Optional: the name of a configured endpoint that is told when the run ends.</param>
 public record StartExecutionRequest(
     Dictionary<string, object?>? Inputs,
     string? VariableWriteMode,
     string? CorrelationId = null,
-    string? OnBehalfOf = null);
+    string? OnBehalfOf = null,
+    string? Callback = null);
 
 /// <summary>⚡ Response after starting an execution~ ✨.</summary>
 /// <param name="ExecutionId">The new execution id.</param>
@@ -118,6 +120,9 @@ public record ExecutionDetailDto(
     /// <summary>Gets the person the calling system said it acted for. <c>triggeredBy</c> is the system itself.</summary>
     public string? OnBehalfOf { get; init; }
 
+    /// <summary>Gets the name of the endpoint that is told when the run ends.</summary>
+    public string? Callback { get; init; }
+
     /// <summary>Projects an <see cref="Workflow.Persistence.Models.ExecutionRecord"/> into the DTO~ 📊.</summary>
     /// <param name="r">The execution record.</param>
     /// <returns>The DTO.</returns>
@@ -137,6 +142,7 @@ public record ExecutionDetailDto(
         {
             CorrelationId = r.Request?.CorrelationId,
             OnBehalfOf = r.Request?.OnBehalfOf,
+            Callback = r.Request?.Callback,
         };
 }
 

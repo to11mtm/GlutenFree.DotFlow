@@ -90,6 +90,10 @@ public sealed class CompositePersistenceProvider : IPersistenceProvider
     public IAuditLog? Audit => _workflowsProvider.Audit;
 
     /// <inheritdoc />
+    /// <remarks>Routed with execution history, whose ends are written in the same transaction.</remarks>
+    public ICompletionNotices? CompletionNotices => _executionHistoryProvider.CompletionNotices;
+
+    /// <inheritdoc />
     /// <remarks>Routed with execution history: ownership rows describe unfinished executions.</remarks>
     public IExecutionOwnershipStore? ExecutionOwnership => _executionHistoryProvider.ExecutionOwnership;
 

@@ -30,6 +30,9 @@ internal sealed class RunStarter
     /// <summary>How long a start may take, repeats included.</summary>
     internal static readonly TimeSpan DefaultTimeLimit = TimeSpan.FromSeconds(15);
 
+    /// <summary>How long to wait for an answer in a cluster before asking again.</summary>
+    private static readonly TimeSpan DefaultAnswerLimit = TimeSpan.FromSeconds(4);
+
     private static readonly TimeSpan RepeatDelay = TimeSpan.FromMilliseconds(500);
 
     private readonly WorkflowSupervisorActorRef supervisor;
@@ -38,6 +41,7 @@ internal sealed class RunStarter
     private readonly bool clustered;
     private readonly ILogger logger;
     private readonly TimeSpan timeLimit;
+    private readonly TimeSpan answerLimit;
 
     /// <summary>Initializes a new instance of the <see cref="RunStarter"/> class.</summary>
     /// <param name="supervisor">The supervisor.</param>
@@ -46,13 +50,15 @@ internal sealed class RunStarter
     /// <param name="clustered">Whether clustering is on; the executing node then counts the run, not this one.</param>
     /// <param name="logger">The logger.</param>
     /// <param name="timeLimit">How long a start may take; the default is 15 seconds.</param>
+    /// <param name="answerLimit">How long to wait for one answer in a cluster; the default is 4 seconds.</param>
     public RunStarter(
         WorkflowSupervisorActorRef supervisor,
         IExecutionHistoryRepository? history,
         IWorkflowMetrics? metrics,
         bool clustered,
         ILogger logger,
-        TimeSpan? timeLimit = null)
+        TimeSpan? timeLimit = null,
+        TimeSpan? answerLimit = null)
     {
         this.supervisor = supervisor;
         this.history = history;
@@ -60,6 +66,9 @@ internal sealed class RunStarter
         this.clustered = clustered;
         this.logger = logger;
         this.timeLimit = timeLimit ?? DefaultTimeLimit;
+
+        // Within one process no message gets lost. Between nodes one can, while a shard moves away from a node that leaves.
+        this.answerLimit = clustered ? answerLimit ?? DefaultAnswerLimit : Timeout.InfiniteTimeSpan;
     }
 
     /// <summary>Starts a run of <paramref name="definition"/>.</summary>
@@ -106,7 +115,7 @@ internal sealed class RunStarter
             }
         }
 
-        return await this.PlaceAsync(id, definition, inputs, options, revision, ct).ConfigureAwait(false);
+        return await this.PlaceAsync(id, definition, inputs, options, revision, repeatable: request?.Key is not null, ct).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -118,6 +127,10 @@ internal sealed class RunStarter
     /// <param name="inputs">The inputs.</param>
     /// <param name="options">The start options.</param>
     /// <param name="revision">The revision to insist on; <c>null</c> runs the current one.</param>
+    /// <param name="repeatable">
+    /// Whether the caller can repeat the request for this very run, with its idempotency key. Then an engine that doesn't
+    /// answer in time doesn't end the run.
+    /// </param>
     /// <param name="ct">Cancellation token.</param>
     /// <returns>How it went.</returns>
     public async Task<StartResult> PlaceAsync(
@@ -126,6 +139,7 @@ internal sealed class RunStarter
         IReadOnlyDictionary<string, object?> inputs,
         ExecutionStartOptions? options,
         int? revision,
+        bool repeatable,
         CancellationToken ct)
     {
         var create = new CreateWorkflowInstance(
@@ -143,9 +157,20 @@ internal sealed class RunStarter
         {
             while (true)
             {
-                var reply = await this.supervisor.ActorRef
-                    .Ask<IWorkflowMessage>(create, Timeout.InfiniteTimeSpan, limit.Token) // the token is the timeout (Akka 1.6 defaults to 5 s)
-                    .ConfigureAwait(false);
+                IWorkflowMessage reply;
+                try
+                {
+                    reply = await this.supervisor.ActorRef
+                        .Ask<IWorkflowMessage>(create, this.answerLimit, limit.Token) // never the default, which is 5 s in Akka 1.6
+                        .ConfigureAwait(false);
+                }
+                catch (AskTimeoutException)
+                {
+                    // Asked for twice, it is still one run.
+                    this.logger.LogWarning("No answer yet to the start of run {ExecutionId}; asking again", id);
+                    continue;
+                }
+
                 switch (reply)
                 {
                     case WorkflowInstanceCreated created:
@@ -175,6 +200,13 @@ internal sealed class RunStarter
         catch (OperationCanceledException ex) when (!ct.IsCancellationRequested)
         {
             this.logger.LogError(ex, "Starting workflow {WorkflowId} took too long", definition.Id);
+            if (repeatable && await this.IsPendingAsync(id).ConfigureAwait(false))
+            {
+                // The key stays with this run, so ending it would leave the caller with a run that can't be started. If
+                // nobody asks again, the clean-up of runs that never started ends it.
+                return Failed("The workflow engine did not respond in time. Send the same request again.") with { Unavailable = true };
+            }
+
             return await this.RefusedAsync(id, definition, inputs, Failed("The workflow engine did not respond in time.") with { Unavailable = true }).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -196,6 +228,21 @@ internal sealed class RunStarter
         }
 
         return new StartResult(true, executionId, Array.Empty<string>());
+    }
+
+    // Also when nobody can tell: the run must not be ended then.
+    private async Task<bool> IsPendingAsync(Guid id)
+    {
+        try
+        {
+            return this.history is not null
+                && await this.history.GetExecutionAsync(id).ConfigureAwait(false) is not { State: not ExecutionState.Pending };
+        }
+        catch (Exception ex)
+        {
+            this.logger.LogWarning(ex, "Could not read run {ExecutionId}", id);
+            return true;
+        }
     }
 
     // The run gets an end, with the reason. Only from pending: when the engine merely answered too late, the run may

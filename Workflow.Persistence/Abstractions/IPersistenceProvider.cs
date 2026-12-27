@@ -60,6 +60,12 @@ public interface IPersistenceProvider : IAsyncDisposable
     IAuditLog? Audit => null;
 
     /// <summary>
+    /// Gets the notices about ended runs, or <c>null</c> if this provider keeps none; a run can't ask for one then.
+    /// When it has them, <see cref="ExecutionHistory"/> writes each in the transaction of the run's end.
+    /// </summary>
+    ICompletionNotices? CompletionNotices => null;
+
+    /// <summary>
     /// Initializes the provider: runs migrations, creates buckets, verifies connectivity~ .
     /// Must be called before using any repository.
     /// </summary>

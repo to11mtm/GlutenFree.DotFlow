@@ -316,6 +316,21 @@ public static class ExecutionEndpoints
     {
         string? key = http.Request.Headers.TryGetValue(IdempotencyKeyHeader, out var header) ? header.ToString() : null;
         var reference = new StartReference(target, key, request?.CorrelationId, request?.OnBehalfOf);
+        if (request?.Callback is { } callback)
+        {
+            if (http.RequestServices.GetRequiredService<CompletionOptions>().Find(callback) is not { } endpoint)
+            {
+                return (reference, ApiResults.BadRequestProblem("This server has no callback endpoint of that name. An administrator configures them."));
+            }
+
+            if (http.RequestServices.GetService<IPersistenceProvider>()?.CompletionNotices is null)
+            {
+                return (reference, ApiResults.BadRequestProblem("This server's store can't keep completion notices, so it takes no request with a callback. It needs SQLite or Postgres for the run history."));
+            }
+
+            reference = reference with { Callback = endpoint };
+        }
+
         foreach (var (name, value) in new[]
         {
             (IdempotencyKeyHeader, key),

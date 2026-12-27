@@ -8,3 +8,4 @@ when things fail.
 | G3 | A run is recorded before it runs, and every run gets an end | [g3-run-record.md](g3-run-record.md) |
 | G4 | A completed run keeps its outputs | [g4-final-outputs.md](g4-final-outputs.md) |
 | G5 | A repeated start is the same run; runs keep a correlation id and who they are for | [g5-idempotent-start.md](g5-idempotent-start.md) |
+| G6 | A configured endpoint is told when a run ends | [g6-completion-notices.md](g6-completion-notices.md) |

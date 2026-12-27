@@ -18,7 +18,8 @@ using Workflow.Persistence.Models;
 /// <param name="IdempotencyKey">The same key again is the same run.</param>
 /// <param name="CorrelationId">The caller's own reference.</param>
 /// <param name="OnBehalfOf">The person the calling system acts for.</param>
-public sealed record StartReference(string Target, string? IdempotencyKey = null, string? CorrelationId = null, string? OnBehalfOf = null)
+/// <param name="Callback">The name of the endpoint to tell when the run ends.</param>
+public sealed record StartReference(string Target, string? IdempotencyKey = null, string? CorrelationId = null, string? OnBehalfOf = null, string? Callback = null)
 {
     /// <summary>What is kept with the run.</summary>
     /// <param name="inputs">The inputs.</param>
@@ -29,14 +30,15 @@ public sealed record StartReference(string Target, string? IdempotencyKey = null
     {
         if (this.IdempotencyKey is null)
         {
-            return this.CorrelationId is null && this.OnBehalfOf is null ? null : new RunRequest(this.CorrelationId, this.OnBehalfOf);
+            return this is { CorrelationId: null, OnBehalfOf: null, Callback: null } ? null : new RunRequest(this.CorrelationId, this.OnBehalfOf, Callback: this.Callback);
         }
 
         var salt = RandomNumberGenerator.GetBytes(16);
         return new RunRequest(
             this.CorrelationId,
             this.OnBehalfOf,
-            new RequestKey(CallerOf(options), this.IdempotencyKey, Convert.ToHexString(salt), this.Hash(salt, inputs, options, revision)));
+            new RequestKey(CallerOf(options), this.IdempotencyKey, Convert.ToHexString(salt), this.Hash(salt, inputs, options, revision)),
+            this.Callback);
     }
 
     /// <summary>Whether a run was started by this same request.</summary>
@@ -66,6 +68,7 @@ public sealed record StartReference(string Target, string? IdempotencyKey = null
                 writeMode = options.VariableWriteMode.ToString(),
                 correlationId = this.CorrelationId,
                 onBehalfOf = this.OnBehalfOf,
+                callback = this.Callback,
                 inputs,
             }));
         }

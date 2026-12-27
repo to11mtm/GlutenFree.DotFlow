@@ -44,6 +44,7 @@ public sealed class SqlitePersistenceProvider : IPersistenceProvider
 
         Workflows = new SqliteWorkflowRepository(_factory);
         Audit = new SqliteAuditLog(_factory);
+        CompletionNotices = new SqliteCompletionNotices(_factory);
         ExecutionHistory = new SqliteExecutionHistoryRepository(_factory);
         Variables = new SqliteVariableStore(_factory);
         Blobs = new SqliteBlobStore(_factory);
@@ -79,6 +80,9 @@ public sealed class SqlitePersistenceProvider : IPersistenceProvider
 
     /// <inheritdoc/>
     public IAuditLog? Audit { get; }
+
+    /// <inheritdoc/>
+    public ICompletionNotices? CompletionNotices { get; }
 
     /// <inheritdoc />
     public IExecutionOwnershipStore? ExecutionOwnership { get; }

@@ -4,11 +4,12 @@
 
 namespace Workflow.Persistence.Models;
 
-/// <summary>What the caller of a run told about it. Kept with the run, never interpreted.</summary>
+/// <summary>What the caller of a run told about it. Kept with the run.</summary>
 /// <param name="CorrelationId">The caller's own reference.</param>
 /// <param name="OnBehalfOf">The person the calling system acted for. It gives no rights.</param>
 /// <param name="Key">The key that makes a repeated request the same run.</param>
-public sealed record RunRequest(string? CorrelationId = null, string? OnBehalfOf = null, RequestKey? Key = null);
+/// <param name="Callback">The name of the endpoint that gets a <see cref="CompletionNotice"/> when the run ends.</param>
+public sealed record RunRequest(string? CorrelationId = null, string? OnBehalfOf = null, RequestKey? Key = null, string? Callback = null);
 
 /// <summary>A caller's idempotency key. There is at most one run for a caller and key.</summary>
 /// <param name="Caller">Who sent it: keys of different callers have nothing to do with each other.</param>

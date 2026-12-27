@@ -150,7 +150,7 @@ public sealed class ActorWorkflowExecutionService : IWorkflowExecutionService
         // Accepted, but maybe nobody started it: the server that accepted it may be gone. Ask for it again, as the
         // revision it was accepted with.
         var accepted = this.workflows.SupportsRevisions ? run.WorkflowRevision ?? revision : revision;
-        return await this.starter.PlaceAsync(run.ExecutionId, definition, inputs, options, accepted, ct).ConfigureAwait(false) with { Replayed = true };
+        return await this.starter.PlaceAsync(run.ExecutionId, definition, inputs, options, accepted, repeatable: true, ct).ConfigureAwait(false) with { Replayed = true };
     }
 
     /// <inheritdoc/>

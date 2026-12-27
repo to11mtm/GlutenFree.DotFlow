@@ -1,6 +1,6 @@
 # Plan 13: groundwork, runs that can be explained and linked
 
-**Status:** design, 2026-12-19; Q1, Q2, Q3 and Q5 accepted by the owner the same day. G0 to G5 are done; G6 is not built. This is step 1 of [plan 11](11-business-process-options.md#order) (P1 to P6).
+**Status:** design, 2026-12-19; Q1, Q2, Q3 and Q5 accepted by the owner the same day. G0 to G6 are done. This is step 1 of [plan 11](11-business-process-options.md#order) (P1 to P6).
 Written against `feature/phase-4.4-shared-stores` @ `6cd720d`, by reading the code, not by running it.
 
 ## Result
@@ -291,7 +291,6 @@ plan 12.
   refuse, which would have ended the run as `Failed`.
 - **`Delegate` is needed in addition** to the right to start runs. Admins need it too: it says that the system signs people in itself.
 - **Empty values and control characters are refused** (400), since Postgres can't store a null character.
-- `callback_endpoint` comes with G6.
 
 ```text
 executions
@@ -330,6 +329,20 @@ A repeated answer has the header `Idempotency-Replayed: true`. A key is valid as
 Workflows can't read these values yet. Add that when something needs it.
 
 ## G6: completion notices
+
+**Built 2026-12-26** (Postgres migration 013, SQLite 014). Where it differs from the design below, or adds to it:
+
+- **The message is fixed when the run ends** and kept in the notice, so every attempt sends the same text, and a notice that still has
+  to be sent survives purging its workflow. Delivered and given-up notices are purged with it.
+- **If the notice can't be written, the end isn't either**, and the end is tried again as usual.
+- **The end waits up to 2 s for the run's node records** that are still being written, so that whoever is told of the end finds them.
+  Records of nodes inside loop, branch and parallel bodies are written by another actor and can still come a moment later.
+- **Each endpoint is served on its own**, so one that doesn't answer keeps no other waiting. Notices to an endpoint that was removed
+  from the configuration wait until it is there again; they show in `/status`.
+- **A start that is refused** after the run was accepted (for example by validation) also ends a run, and sends a notice.
+- **The callback is part of the request** that an idempotency key stands for.
+- **A secret needs 16 characters or more**, and a wrong setting keeps the server from starting.
+- Format, headers and signature are in the [REST API](../../rest-api.md#being-told-when-a-run-ends).
 
 **Configuration** (Admin, server settings; the secret can come from an environment variable):
 

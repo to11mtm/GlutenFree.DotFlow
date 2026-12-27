@@ -31,11 +31,17 @@ using Workflow.Persistence.Models;
 /// </remarks>
 public partial class WorkflowExecutor
 {
+    /// <summary>How long the end of a run waits for node records at most.</summary>
+    private static readonly TimeSpan NodeRecordPatience = TimeSpan.FromSeconds(2);
+
     /// <summary>Names this executor to the history, so that repeating a begin isn't taken for a second executor.</summary>
     private readonly Guid _beginToken = Guid.NewGuid();
 
     /// <summary>Ends the retries of begin and end when the actor stops.</summary>
     private readonly CancellationTokenSource _recordRetries = new();
+
+    /// <summary>The node records that are being written.</summary>
+    private readonly List<Task> _nodeRecordWrites = new();
 
     private bool _beginInFlight;
     private RunEnd? _endToWrite;
@@ -186,11 +192,23 @@ public partial class WorkflowExecutor
         var options = _lifecycleOptions;
         var log = _log;
         var stopping = _recordRetries.Token;
+        var nodeRecords = Task.WhenAll(_nodeRecordWrites); // these never fail
+
+        // Less than the time this executor stays for its writes, or the end would be too late in a cluster.
+        var patience = _lifecycleOptions.PersistenceAckTimeout / 2;
+        if (patience > NodeRecordPatience)
+        {
+            patience = NodeRecordPatience;
+        }
 
         _pendingPersistence++;
         Task.Run(
             async () =>
             {
+                // Whoever sees that the run ended should find all its node records. But one that hangs doesn't keep the
+                // end from being written.
+                await Task.WhenAny(nodeRecords, Task.Delay(patience, CancellationToken.None)).ConfigureAwait(false);
+
                 var outputs = StoredOutputs(end, executionId, log);
                 for (var attempt = 0; ; attempt++)
                 {

@@ -3089,7 +3089,7 @@ public partial class WorkflowExecutor : ReceiveActor
         }
 
         _pendingPersistence++;
-        Task.Run(
+        var write = Task.Run(
             async () =>
             {
                 try
@@ -3101,7 +3101,10 @@ public partial class WorkflowExecutor : ReceiveActor
                 {
                     return new PersistenceNodeRecorded(nodeRecord.NodeId, false, ex.Message);
                 }
-            }).PipeTo(Self);
+            });
+        _nodeRecordWrites.RemoveAll(w => w.IsCompleted);
+        _nodeRecordWrites.Add(write);
+        write.PipeTo(Self);
     }
 
     private void QueuePersistVariableUpdates(string nodeId, HashMap<string, object?> updates)

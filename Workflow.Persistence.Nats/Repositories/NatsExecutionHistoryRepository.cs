@@ -61,7 +61,7 @@ public sealed class NatsExecutionHistoryRepository : IExecutionHistoryRepository
 
     /// <inheritdoc/>
     public Task<bool> AcceptExecutionAsync(ExecutionRecord record, CancellationToken ct = default)
-        => record.Request?.Key is null
+        => record.Request is null or { Key: null, Callback: null }
             ? TryCreateAsync(record with { State = ExecutionState.Pending, Inputs = null, BeginToken = null }, ct)
             : throw NoRequestKeys();
 
@@ -300,5 +300,5 @@ public sealed class NatsExecutionHistoryRepository : IExecutionHistoryRepository
         return result.Success || (result.Error is NatsKVWrongLastRevisionException ? false : throw result.Error);
     }
 
-    private static NotSupportedException NoRequestKeys() => new("Idempotency keys need SQLite or Postgres for the run history.");
+    private static NotSupportedException NoRequestKeys() => new("Idempotency keys and callbacks need SQLite or Postgres for the run history.");
 }

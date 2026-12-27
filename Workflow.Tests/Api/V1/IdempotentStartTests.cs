@@ -57,7 +57,7 @@ public sealed class IdempotentStartTests : IClassFixture<ExecutionEndpointsTests
         answers.Count(a => !a.Replayed).Should().Be(1);
         await this.EndedAsync(answers[0].Id);
         (await this.RunsAsync(workflow)).Should().ContainSingle();
-        (await this.History.GetNodeExecutionsAsync(answers[0].Id)).Count(n => n.NodeId == "n1").Should().Be(1);
+        (await this.TimesTheNodeRanAsync(answers[0].Id)).Should().Be(1);
     }
 
     [Fact]
@@ -120,7 +120,7 @@ public sealed class IdempotentStartTests : IClassFixture<ExecutionEndpointsTests
 
         answers.Should().OnlyContain(a => a.Id == run && a.Replayed);
         (await this.EndedAsync(run)).State.Should().Be(ExecutionState.Completed);
-        (await this.History.GetNodeExecutionsAsync(run)).Count(n => n.NodeId == "n1").Should().Be(1);
+        (await this.TimesTheNodeRanAsync(run)).Should().Be(1);
     }
 
     [Fact]
@@ -223,6 +223,9 @@ public sealed class IdempotentStartTests : IClassFixture<ExecutionEndpointsTests
 
         throw new TimeoutException($"Run {run} did not end.");
     }
+
+    private async Task<int> TimesTheNodeRanAsync(Guid run)
+        => (await this.History.GetNodeExecutionsAsync(run)).Count(n => n.NodeId == "n1");
 
     private async Task<IReadOnlyList<ExecutionRecord>> RunsAsync(Guid workflow)
         => (await this.History.FindExecutionsAsync(workflow, ExecutionFilter.None, new Pagination(1, 50))).Items;
