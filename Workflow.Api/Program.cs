@@ -32,6 +32,8 @@ using Workflow.Persistence.Composite;
 using Workflow.Persistence.Nats;
 using Workflow.Persistence.Postgres;
 using Workflow.Persistence.Postgres.Repositories;
+using Workflow.Persistence.SqlServer;
+using Workflow.Persistence.SqlServer.Repositories;
 using Workflow.Persistence.Sqlite;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -402,16 +404,16 @@ if (persistenceProvider is not null)
         builder.Services.AddSingleton(sqliteProvider.CreateTableCatalog());
     }
 
-    // Phase 4.4 — with Postgres the connections and the table catalog live in the shared database, also when
-    // Postgres is only a part of a composite provider. This wins over Workflow:Database:ConnectionStore: that
+    // Phase 4.4 — with Postgres or SQL Server the connections and the table catalog live in the shared database, also when
+    // it is only a part of a composite provider. This wins over Workflow:Database:ConnectionStore: that
     // file exists on one node only, and a run can execute on any of them.
-    var postgresProvider = persistenceProvider as PostgresPersistenceProvider
-        ?? (persistenceProvider as CompositePersistenceProvider)?.SubProviders.OfType<PostgresPersistenceProvider>().FirstOrDefault();
-    if (postgresProvider is not null)
+    var sharedRegistries = persistenceProvider as ISharedDatabaseRegistries
+        ?? (persistenceProvider as CompositePersistenceProvider)?.SubProviders.OfType<ISharedDatabaseRegistries>().FirstOrDefault();
+    if (sharedRegistries is not null)
     {
         builder.Services.AddSingleton<IDbConnectionRegistry>(sp =>
-            postgresProvider.CreateDbConnectionRegistry(sp.GetRequiredService<IConnectionStringProtector>()));
-        builder.Services.AddSingleton(postgresProvider.CreateTableCatalog());
+            sharedRegistries.CreateDbConnectionRegistry(sp.GetRequiredService<IConnectionStringProtector>()));
+        builder.Services.AddSingleton(sharedRegistries.CreateTableCatalog());
     }
 }
 
@@ -571,6 +573,7 @@ app.MapHub<WorkflowHub>(RealTimeServiceCollectionExtensions.HubPath)
 if (persistenceProvider is not null)
 {
     await persistenceProvider.InitializeAsync().ConfigureAwait(false);
+    WarnIfReadsWaitForWrites(persistenceProvider, app.Logger);
 }
 
 // Before anything is encrypted: seeding the connections below would otherwise create the first key on several
@@ -612,6 +615,19 @@ app.MapGet("/weatherforecast", (HttpContext httpContext) =>
 
 app.Run();
 
+// The setting is the administrator's to change: it applies to the whole database, also to other applications in it.
+static void WarnIfReadsWaitForWrites(IPersistenceProvider provider, Microsoft.Extensions.Logging.ILogger logger)
+{
+    var providers = provider is CompositePersistenceProvider composite ? composite.SubProviders : new[] { provider };
+    foreach (var sqlServer in providers.OfType<SqlServerPersistenceProvider>().Where(p => p.ReadsWaitForWrites))
+    {
+        logger.LogWarning(
+            "In the SQL Server database {Database}, reading waits for writing, for example the list of runs while a workflow is purged. "
+            + "To change that, stop everything that uses the database and run: ALTER DATABASE CURRENT SET READ_COMMITTED_SNAPSHOT ON",
+            new Microsoft.Data.SqlClient.SqlConnectionStringBuilder(sqlServer.ConnectionString).InitialCatalog);
+    }
+}
+
 static IPersistenceProvider? BuildPersistenceProvider(IConfiguration configuration)
 {
     var providerName = configuration["Persistence:Provider"];
@@ -625,6 +641,10 @@ static IPersistenceProvider? BuildPersistenceProvider(IConfiguration configurati
         "sqlite" => new SqlitePersistenceProvider(NormalizeSqliteConnectionString(configuration["Persistence:ConnectionString"])),
         "postgres" => new PostgresPersistenceProvider(configuration["Persistence:ConnectionString"]
             ?? throw new InvalidOperationException("Persistence:ConnectionString is required for postgres provider.")),
+        "sqlserver" => new SqlServerPersistenceProvider(
+            configuration["Persistence:ConnectionString"]
+                ?? throw new InvalidOperationException("Persistence:ConnectionString is required for sqlserver provider."),
+            SqlServerReleases.Parse(configuration["Persistence:ServerVersion"])),
         "nats" => new NatsPersistenceProvider(configuration["Persistence:ConnectionString"]
             ?? throw new InvalidOperationException("Persistence:ConnectionString is required for nats provider.")),
         "composite" => BuildCompositeProvider(configuration),
@@ -634,18 +654,18 @@ static IPersistenceProvider? BuildPersistenceProvider(IConfiguration configurati
 
 // 📇 Phase 2.4.a.5 — Seeds appsettings-declared connections into the active IDbConnectionRegistry.
 // No-op for the in-memory registry (it hydrates from config at construction); meaningful for the
-// persisted registries, which start empty. SQLite only gets absent ids. In the shared Postgres store the
+// persisted registries, which start empty. SQLite only gets absent ids. In a shared store (Postgres, SQL Server) the
 // configuration wins, so that a password changed there takes effect at the next start~
 static async Task SeedConfiguredConnectionsAsync(IServiceProvider services)
 {
     var registry = services.GetRequiredService<IDbConnectionRegistry>();
-    var configurationWins = registry is PostgresDbConnectionRegistry;
+    var configurationWins = registry is PostgresDbConnectionRegistry or SqlServerDbConnectionRegistry;
 
     var fileStore = services.GetRequiredService<IOptions<ConnectionStoreOptions>>().Value;
     if (configurationWins && fileStore.Enabled)
     {
         services.GetRequiredService<ILoggerFactory>().CreateLogger("Workflow.Api.Database").LogWarning(
-            "{Setting}:Enabled is ignored: database connections are stored in the shared Postgres database. Connections in {Path} are not used",
+            "{Setting}:Enabled is ignored: database connections are stored in the shared database. Connections in {Path} are not used",
             ConnectionStoreOptions.SectionName,
             fileStore.Path);
     }
@@ -732,7 +752,7 @@ static ProviderConfig? ReadProviderSection(IConfiguration section)
         return null;
     }
 
-    return new ProviderConfig(provider.Trim(), section["ConnectionString"] ?? string.Empty);
+    return new ProviderConfig(provider.Trim(), section["ConnectionString"] ?? string.Empty, section["ServerVersion"]);
 }
 
 static IPersistenceProvider CreateProvider(ProviderConfig config)
@@ -741,6 +761,7 @@ static IPersistenceProvider CreateProvider(ProviderConfig config)
     {
         "sqlite" => new SqlitePersistenceProvider(NormalizeSqliteConnectionString(config.ConnectionString)),
         "postgres" => new PostgresPersistenceProvider(config.ConnectionString),
+        "sqlserver" => new SqlServerPersistenceProvider(config.ConnectionString, SqlServerReleases.Parse(config.ServerVersion)),
         "nats" => new NatsPersistenceProvider(config.ConnectionString),
         _ => throw new InvalidOperationException($"Unsupported composite provider '{config.Provider}'."),
     };
@@ -770,4 +791,4 @@ record WeatherForecast(DateOnly Date, int TemperatureC, string? Summary)
     public int TemperatureF => 32 + (int)(TemperatureC / 0.5556);
 }
 
-internal sealed record ProviderConfig(string Provider, string ConnectionString);
+internal sealed record ProviderConfig(string Provider, string ConnectionString, string? ServerVersion = null);
