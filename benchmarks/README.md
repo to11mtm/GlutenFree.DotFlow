@@ -1,0 +1,110 @@
+# Benchmarks
+
+What we can measure about the speed and the growth of DotFlow, and how to do it again. The findings of the last full run belong in
+`docs/architecture/performance-analysis.md`. This page is about the tool.
+
+There are three types of benchmark:
+
+| Type | Question | Where |
+| --- | --- | --- |
+| **Whole runs** | How long does a run take, how many fit into a second, what does it cost in memory and statements? | `Scenarios/RunScenarios.cs`, `ClusterScenarios.cs`, `ApiScenarios.cs` |
+| **Store calls** | How long does one query take when the tables are full? | `Scenarios/StoreScenarios.cs` |
+| **Small pieces** | What does one step of the engine cost by itself? Uses BenchmarkDotNet | `Micro/EngineMicro.cs` |
+
+```mermaid
+flowchart LR
+    API["API host<br/>api"] --> SVC["Execution service<br/>shapes, concurrency, phases"]
+    SVC --> SUP["Supervisor and executors<br/>shapes and logging without a store"]
+    SUP --> CL["Cluster entities<br/>cluster, checkpoints, parked"]
+    SUP --> ST["Stores<br/>due, history, variables"]
+    CL --> ST
+    SUP --> SM["Small pieces<br/>micro"]
+```
+
+## Run them
+
+You need the .NET SDK, and Docker for everything with Postgres. The databases are new and empty each time, and are deleted afterwards.
+
+```powershell
+# The list of scenarios
+dotnet run -c Release --project benchmarks/Workflow.Benchmarks
+
+# One scenario
+dotnet run -c Release --project benchmarks/Workflow.Benchmarks -- concurrency --store postgres --at-once 1,32 1>$null
+
+# All of them, about 100 minutes
+benchmarks/run-all.ps1 -Out benchmark-results/before
+
+# Does the tool still work? A few minutes, and the numbers mean nothing
+benchmarks/run-all.ps1 -Smoke
+```
+
+Results go to stderr, and as one JSON object per line to a file in `--out` (standard: `benchmark-results`, which git ignores). Stdout has only
+what the engine logs. The first line of each file names the machine, the runtime and the commit.
+
+## The scenarios
+
+| Scenario | What it measures | Stores | Its own options |
+| --- | --- | --- | --- |
+| `shapes` | One run at a time: 1, 10 and 100 nodes in a row, 100 side by side, a loop over 1,000 items | all | `--shape`, `--runs`, `--rounds` |
+| `concurrency` | 1, 8, 32 and 128 runs at once | all | `--at-once`, `--shape` |
+| `payload` | An output of 1 KB, 100 KB and 5 MB handed through 10 nodes, and what it takes up in the database | none, sqlite, postgres | `--bytes` |
+| `echo` | `builtin.passthrough` in a row. It repeats everything it was given, so its records grow with every step | none, sqlite | `--nodes` (16 is a lot) |
+| `logging` | The same runs with Akka's log level at OFF, ERROR and INFO. INFO is what the API host has | none | `--level` |
+| `phases` | Where the time of one run goes, step by step. With Postgres also every statement and its mean time | sqlite, postgres | `--shape` |
+| `growth` | What a finished run leaves behind: memory with and without the snapshot store, the grace period, the database | none, postgres | `--runs` |
+| `cluster` | No cluster against 1 and 3 nodes. All of them are in one process | postgres | `--nodes`, `--at-once` |
+| `checkpoints` | A workflow that resumes on failover against one that doesn't, with small and large values | postgres | `--runs` |
+| `parked` | Parking and waking, memory of parked runs against waiting ones, and how fast the scan finds answers | postgres | `--parked`, `--in-memory` |
+| `due` | The scans for due waits and orphans with 100, 10,000 and 100,000 parked runs | postgres, sqlite | `--parked` |
+| `history` | Lists, details, clean-up queries and `/status` with 10,000 and 500,000 runs, with query plans | postgres | `--runs` |
+| `variables` | Reading stored variables at the start of a run | postgres, sqlite | `--calls` |
+| `api` | The whole API host on an in-memory transport: start, `execute/sync`, response sizes, and what an idle host does | sqlite, postgres | `--calls`, `--idle` |
+| `micro` | BenchmarkDotNet: read a definition, validate, find ancestors, write a checkpoint, bind, evaluate, redact, one store call | sqlite, postgres | those of BenchmarkDotNet, such as `--filter *Ancestry*` |
+
+Options for all whole-run scenarios: `--store none,sqlite,sqlite-wal,postgres`, `--log INFO`, `--grace 0` (seconds that a finished executor stays),
+`--no-snapshots`, `--smoke`, `--out`.
+
+`sqlite-wal` is SQLite with write-ahead logging. The product doesn't switch that on; the store is there to show the difference.
+
+## What the numbers mean
+
+| Number | Meaning |
+| --- | --- |
+| `runsPerSecond`, with `Min` and `Max` | The median, slowest and fastest round. A round lasts until everything about its runs is saved |
+| `p50Ms`, `p95Ms`, `p99Ms` | From the start call to the announced end of a run |
+| `startP50Ms` | How long the start call took |
+| `savedP50Ms` | From the start call to the saved end |
+| `allocatedKbPerRun`, `gen0` to `gen2`, `gcPauseMs` | Work for the garbage collector |
+| `statementsPerRun` | Statements that linq2db sent. BEGIN and COMMIT are not counted |
+| `connectionsPerRun` | Connections taken from the pool |
+| `storeCalls` | Calls to each store method per run, and the mean time of one. Calls of one run overlap, so don't add them up |
+| `nodeRecordsLost` | Node records that could not be written. Only there if some were |
+
+Before measuring, every scenario warms up. The engine is wired as in the API host, with the same registrations, a server garbage collector and
+the 60 seconds that finished executors stay. One thing differs: Akka logs only errors. Use `--log INFO` for what the API host does.
+
+## Compare two versions
+
+Run the same scenario on both commits, on the same machine, with nothing else going on:
+
+```powershell
+dotnet run -c Release --project benchmarks/Workflow.Benchmarks -- compare benchmark-results/before benchmark-results/after
+```
+
+It prints a Markdown table with the change of each number. Look at `runsPerSecondMin` and `Max` in the files first: a change smaller than that
+spread is no change. Statements, allocations and sizes hardly vary, so trust those before times.
+
+## What they can't tell
+
+- Client, server, cluster nodes and database share one machine. There is no network, and they compete for the same processors.
+- Commits on a laptop's SSD, through Docker's virtual disk, say little about a real database server.
+- The modules do nothing. A real step that calls a service takes longer than all of the engine.
+
+## Add one
+
+1. Write a method `(Options, Report) => Task` in the file that fits, and use `Host` and `Measure`. Change no production code to make something
+   measurable: decorate a store, as in `TimedStores.cs`.
+2. Add it to the list in `Entry.cs`, to `run-all.ps1` and to the table above.
+3. Give every number of runs a small value for `--smoke`, and try that first.
+4. Keep the names of results stable: `compare` goes by them.
