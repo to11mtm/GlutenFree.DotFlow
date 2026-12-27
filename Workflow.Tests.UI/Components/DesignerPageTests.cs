@@ -36,7 +36,7 @@ public sealed class DesignerPageTests : TestContext
         this.Services.AddSingleton(new Workflow.UI.Client.Scripts.State.ScriptStudioHandoff());
         this.Services.AddSingleton(new Workflow.UI.Client.Linq.State.LinqStudioHandoff());
         this.Services.AddSingleton(new ApiClientOptions { BaseUrl = "http://localhost" });
-        this.Services.AddSingleton(sp => new RealTimeClient(sp.GetRequiredService<ApiClientOptions>(), sp.GetRequiredService<AuthState>()));
+        this.Services.AddSingleton(sp => new RealTimeClient(sp.GetRequiredService<ApiClientOptions>(), TestSession.For(sp.GetRequiredService<AuthState>())));
     }
 
     private static string Json(object o) => JsonSerializer.Serialize(o, ApiHttp.Json);

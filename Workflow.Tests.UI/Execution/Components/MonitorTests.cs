@@ -33,7 +33,7 @@ public sealed class MonitorTests : TestContext
         this.Services.AddSingleton(new AuthState());
         this.Services.AddSingleton(new ToastService());
         this.Services.AddSingleton(new ApiClientOptions { BaseUrl = "http://localhost" });
-        this.Services.AddSingleton(sp => new RealTimeClient(sp.GetRequiredService<ApiClientOptions>(), sp.GetRequiredService<AuthState>()));
+        this.Services.AddSingleton(sp => new RealTimeClient(sp.GetRequiredService<ApiClientOptions>(), TestSession.For(sp.GetRequiredService<AuthState>())));
         this.Services.AddSingleton(this.monitor);
     }
 

@@ -10,7 +10,7 @@ With `Require` off, which is the default, nothing changes.
 ```mermaid
 flowchart TD
     R[Request] --> P{"Does the route<br/>have a policy?"}
-    P -- "no: health, metrics, status,<br/>signals, webhook trigger" --> A[Answered]
+    P -- "no: health, metrics, status,<br/>sign-in, signals, webhook trigger" --> A[Answered]
     P -- yes --> Q{"Api:Auth:Require?"}
     Q -- off --> A
     Q -- on --> S{"Valid API key or JWT?"}
@@ -39,13 +39,14 @@ flowchart TD
 ## What stays open
 
 - **Health** and the **webhook trigger**: the callers have no credential. **Signals**: the token is the permission.
+- **Signing in** (`/api/v1/auth/token`, `/auth/refresh`): the key or token in the body is the credential.
 - **`/api/v1/metrics`**: counters only. Nothing in the repo reads them, but outside monitoring may.
 - **`/api/v1/status`**: an earlier test expects it to answer without a sign-in. It no longer tells such callers where the encryption keys
   are, whether spilled data is encrypted, or how outbound HTTP is set up. The cluster members were hidden already.
 
 `/status` also recognizes a JWT now. Before, a caller with a JWT didn't get the cluster members, only one with an API key.
 
-The UI's Settings page now loads the saved credential before it asks for the key storage, so its warning still appears.
+The UI's Settings page asks for the key storage again after a sign-in, so its warning still appears.
 
 ## A new route
 
@@ -60,5 +61,3 @@ A policy without a name doesn't count: it is ASP.NET's default one, which would 
   `Developer` role.
 - **The UI sends its credential to all of these routes.** A viewer who opens LINQ Studio sees connections and tables, but gets `403` for
   validating and running.
-- **A remembered credential is only loaded when Settings is opened.** After reloading another page, the UI is signed out until then.
-  That was already so for the rest of the UI, and now shows in LINQ Studio too.

@@ -163,7 +163,7 @@ public sealed class NatsVariableStore : IVariableStore
     {
         return scope.Kind switch
         {
-            VariableScopeKind.Global => "global..",
+            VariableScopeKind.Global => "global.",
             VariableScopeKind.Workflow => $"workflow.{scope.WorkflowId}.",
             VariableScopeKind.Execution => $"execution.{scope.ExecutionId}.",
             _ => throw new ArgumentOutOfRangeException(nameof(scope), $"Unknown scope kind: {scope.Kind}"),

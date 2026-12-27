@@ -211,7 +211,7 @@ public sealed class ApiClientTests
         var auth = new AuthState();
         auth.SetToken("jwt-token-123");
         var inner = FakeHttpMessageHandler.Json("{}");
-        var handler = new AuthMessageHandler(auth) { InnerHandler = inner };
+        var handler = new AuthMessageHandler(TestSession.For(auth)) { InnerHandler = inner };
         var client = new HttpClient(handler) { BaseAddress = new Uri("http://localhost/") };
 
         await client.GetAsync("api/v1/status");
@@ -221,16 +221,18 @@ public sealed class ApiClientTests
     }
 
     [Fact]
-    public async Task AuthState_Handler_StampsApiKey()
+    public async Task AuthState_Handler_ExchangesASavedApiKey_AndNeverSendsItWithRequests()
     {
         var auth = new AuthState();
-        auth.SetApiKey("key-abc");
+        auth.SetSession(new ApiSession { ApiKey = "key-abc" });
+        var server = new FakeSignInServer { Keys = { "key-abc" } };
         var inner = FakeHttpMessageHandler.Json("{}");
-        var handler = new AuthMessageHandler(auth) { InnerHandler = inner };
-        var client = new HttpClient(handler) { BaseAddress = new Uri("http://localhost/") };
+        var session = new SessionClient(server.CreateClient(), auth, new Workflow.Tests.UI.Scripts.Components.InMemoryLocalStorage());
+        var client = new HttpClient(new AuthMessageHandler(session) { InnerHandler = inner }) { BaseAddress = new Uri("http://localhost/") };
 
         await client.GetAsync("api/v1/status");
 
-        inner.Requests[0].Headers.GetValues("X-API-Key").Should().Contain("key-abc");
+        inner.Requests[0].Headers.Authorization!.ToString().Should().Be("Bearer access-1");
+        inner.Requests[0].Headers.Contains("X-API-Key").Should().BeFalse();
     }
 }

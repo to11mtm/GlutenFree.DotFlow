@@ -262,7 +262,7 @@ public sealed class OutboundHttpUiTests : TestContext
         this.Services.AddSingleton(new Workflow.UI.Client.Linq.State.LinqStudioHandoff());
         this.Services.AddSingleton(new Workflow.UI.Client.Designer.State.WorkflowImportHandoff());
         this.Services.AddSingleton<Workflow.UI.Client.Services.IFileDownloader>(new NoopFileDownloader());
-        this.Services.AddSingleton(sp => new RealTimeClient(sp.GetRequiredService<ApiClientOptions>(), sp.GetRequiredService<AuthState>()));
+        this.Services.AddSingleton(sp => new RealTimeClient(sp.GetRequiredService<ApiClientOptions>(), TestSession.For(sp.GetRequiredService<AuthState>())));
 
         var cut = this.RenderComponent<Designer>(p => p.Add(x => x.Id, id.ToString()));
 

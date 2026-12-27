@@ -30,6 +30,13 @@ public static class AuthServiceCollectionExtensions
     {
         services.Configure<ApiAuthOptions>(configuration.GetSection("Api").GetSection("Auth"));
 
+        services.AddOptions<ApiAuthOptions>()
+            .Validate(
+                o => o.Session.AccessTokenMinutes is > 0 and <= 1440 && o.Session.RefreshTokenDays is > 0 and <= 365,
+                "Api:Auth:Session needs AccessTokenMinutes from 1 to 1440 and RefreshTokenDays from 1 to 365.")
+            .ValidateOnStart();
+        services.AddSingleton<SessionTokens>();
+
         services
             .AddAuthentication(AuthConstants.ApiKeyScheme)
             .AddScheme<ApiKeyOptions, ApiKeyAuthenticationHandler>(AuthConstants.ApiKeyScheme, _ => { })

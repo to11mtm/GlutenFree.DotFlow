@@ -516,6 +516,29 @@ public sealed class NatsProviderTests : IAsyncLifetime
         result.Should().BeFalse();
     }
 
+    /// <summary>A run reads its stored variables with these calls, so what they miss, no run sees.</summary>
+    [Fact]
+    public async Task Variable_GetAll_OfOneScope_HasItsVariablesAndNoOthers()
+    {
+        var id = Guid.NewGuid();
+        var name = $"v{id:N}";
+        var scopes = new[] { VariableScope.Global, VariableScope.ForWorkflow(id), VariableScope.ForExecution(id) };
+        foreach (var scope in scopes)
+        {
+            await _provider.Variables.SetVariableAsync(scope, name, "old");
+            await _provider.Variables.SetVariableAsync(scope, name, scope.Kind.ToString());
+            await _provider.Variables.SetVariableAsync(scope, $"{name}.{scope.Kind}", "with a dot");
+        }
+
+        foreach (var scope in scopes)
+        {
+            var all = await _provider.Variables.GetAllVariablesAsync(scope);
+
+            all.Keys.Where(k => k.Contains(name)).Should().BeEquivalentTo(name, $"{name}.{scope.Kind}");
+            all[name]!.ToString().Should().Be(scope.Kind.ToString());
+        }
+    }
+
     [Fact]
     public async Task Variable_GetAll_ShouldIncludeNullValuedVariable()
     {

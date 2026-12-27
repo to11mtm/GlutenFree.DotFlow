@@ -22,6 +22,7 @@ using Workflow.Persistence.Nats.Repositories;
 public sealed class NatsPersistenceProvider : IPersistenceProvider
 {
     private readonly NatsConnectionManager _connectionManager;
+    private INatsObjStore? _blobBucket;
     private bool _initialized;
 
     /// <summary>
@@ -39,6 +40,11 @@ public sealed class NatsPersistenceProvider : IPersistenceProvider
         Workflows = null!;
         ExecutionHistory = null!;
         Variables = null!;
+
+        // Not this one: the host asks whether there is a blob store before it initialises the provider, and would
+        // use one in memory instead.
+        Blobs = new NatsBlobStore(() => _blobBucket
+            ?? throw new InvalidOperationException("The NATS provider isn't initialised yet: call InitializeAsync first."));
     }
 
     /// <inheritdoc/>
@@ -59,9 +65,9 @@ public sealed class NatsPersistenceProvider : IPersistenceProvider
     /// <inheritdoc/>
     /// <remarks>
     /// CopilotNote: Backed by the JetStream **Object Store**, not KV — KV really isn't suitable for
-    /// binaries, but the Object Store chunks them properly. Populated by <see cref="InitializeAsync"/>~ 🪣.
+    /// binaries, but the Object Store chunks them properly. Can be used after <see cref="InitializeAsync"/>~ 🪣.
     /// </remarks>
-    public IBlobStore? Blobs { get; private set; }
+    public IBlobStore? Blobs { get; }
 
     /// <inheritdoc />
     /// <remarks>CopilotNote: NATS webhook repo is not implemented in V1 — deferred to Phase 4~ </remarks>
@@ -110,14 +116,13 @@ public sealed class NatsPersistenceProvider : IPersistenceProvider
             ct).ConfigureAwait(false);
 
         // 🪣 Object Store bucket for blobs — CreateObjectStoreAsync is idempotent like the KV variant~
-        var blobStore = await _connectionManager.ObjectStore
+        _blobBucket = await _connectionManager.ObjectStore
             .CreateObjectStoreAsync(new NatsObjConfig(NatsBlobStore.BucketName), ct)
             .ConfigureAwait(false);
 
         Workflows = new NatsWorkflowRepository(workflowStore);
         ExecutionHistory = new NatsExecutionHistoryRepository(execStore, nodeStore);
         Variables = new NatsVariableStore(variableStore);
-        Blobs = new NatsBlobStore(blobStore);
 
         _initialized = true;
     }

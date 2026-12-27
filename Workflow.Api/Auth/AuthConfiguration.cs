@@ -78,6 +78,24 @@ public sealed class ApiAuthOptions
 
     /// <summary>Gets or sets the JWT bearer options.</summary>
     public JwtAuthOptions Jwt { get; set; } = new();
+
+    /// <summary>Gets or sets how long a sign-in with an API key lasts.</summary>
+    public SessionOptions Session { get; set; } = new();
+
+    /// <summary>Finds the entry of a raw API key.</summary>
+    /// <param name="rawKey">The key as the caller presented it.</param>
+    /// <returns>The entry, or <c>null</c>.</returns>
+    public ApiKeyEntry? FindKey(string rawKey) => this.ApiKeys.Find(k => ApiKeyHasher.Verify(rawKey, k.KeyHash));
+}
+
+/// <summary>The lifetimes of the tokens that <see cref="SessionTokens"/> hands out.</summary>
+public sealed class SessionOptions
+{
+    /// <summary>Gets or sets how many minutes an access token is good for.</summary>
+    public int AccessTokenMinutes { get; set; } = 15;
+
+    /// <summary>Gets or sets how many days a refresh token is good for. Each refresh starts them again.</summary>
+    public int RefreshTokenDays { get; set; } = 14;
 }
 
 /// <summary>

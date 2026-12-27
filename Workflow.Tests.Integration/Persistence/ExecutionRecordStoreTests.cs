@@ -6,6 +6,7 @@ namespace Workflow.Tests.Integration.Persistence;
 
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading.Tasks;
 using FluentAssertions;
 using Npgsql;
@@ -68,6 +69,43 @@ public sealed class PostgresExecutionRecordTests : ExecutionRecordContract, ICla
 
         await end.Should().ThrowAsync<PostgresException>();
         (await this.History.EndExecutionAsync(id, ExecutionState.Completed, DateTimeOffset.UtcNow)).Should().Be(EndExecutionResult.Ended);
+    }
+
+    /// <summary>Migration 15 on a database with runs: nothing is lost on the way up, and only the end of long errors on the way down.</summary>
+    [Fact]
+    public async Task Errors_survive_the_upgrade_that_lifts_their_limit()
+    {
+        var connection = this.server.Provider.ConnectionString;
+        async Task<Guid> FailAsync(string error)
+        {
+            var id = Guid.NewGuid();
+            await this.History.AcceptExecutionAsync(new ExecutionRecord(id, await this.WorkflowAsync(), ExecutionState.Pending, DateTimeOffset.UtcNow));
+            await this.History.RecordNodeExecutionAsync(new NodeExecutionRecord(id, "n", NodeExecutionState.Failed, DateTimeOffset.UtcNow, Error: error));
+            (await this.History.EndExecutionAsync(id, ExecutionState.Failed, DateTimeOffset.UtcNow, error)).Should().Be(EndExecutionResult.Ended);
+            return id;
+        }
+
+        async Task ErrorsAre(Guid id, string error)
+        {
+            (await this.History.GetExecutionAsync(id))!.Error.Should().Be(error);
+            (await this.History.GetNodeExecutionsAsync(id)).Single().Error.Should().Be(error);
+        }
+
+        var longRun = await FailAsync(new string('x', 5000));
+        await PostgresMigrationRunner.RollbackLastMigrationAsync(connection);
+        Guid shortRun;
+        try
+        {
+            await ErrorsAre(longRun, new string('x', 4000));
+            shortRun = await FailAsync("broken");
+        }
+        finally
+        {
+            await PostgresMigrationRunner.RunMigrationsAsync(connection);
+        }
+
+        await ErrorsAre(shortRun, "broken");
+        await ErrorsAre(await FailAsync(new string('y', 5000)), new string('y', 5000));
     }
 }
 

@@ -32,7 +32,7 @@ public sealed class ExecutionDetailTests : TestContext
         this.Services.AddSingleton(new AuthState());
         this.Services.AddSingleton(new ToastService());
         this.Services.AddSingleton(new ApiClientOptions { BaseUrl = "http://localhost" });
-        this.Services.AddSingleton(sp => new RealTimeClient(sp.GetRequiredService<ApiClientOptions>(), sp.GetRequiredService<AuthState>()));
+        this.Services.AddSingleton(sp => new RealTimeClient(sp.GetRequiredService<ApiClientOptions>(), TestSession.For(sp.GetRequiredService<AuthState>())));
     }
 
     private static string DetailJson(Guid id, Guid wf, string state) => $$"""

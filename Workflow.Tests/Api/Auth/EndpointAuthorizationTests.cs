@@ -44,6 +44,10 @@ public sealed class EndpointAuthorizationTests : IClassFixture<EndpointAuthoriza
         "GET /api/v1/metrics",
         "GET /api/v1/status",
 
+        // How a caller signs in: the key or the refresh token in the body is the credential.
+        "POST /api/v1/auth/token",
+        "POST /api/v1/auth/refresh",
+
         // The token in the address is the permission.
         "POST /api/v1/signals/{token}",
 
@@ -168,10 +172,14 @@ public sealed class EndpointAuthorizationTests : IClassFixture<EndpointAuthoriza
         anonymous.TryGetProperty("version", out _).Should().BeTrue();
         details.Where(d => anonymous.TryGetProperty(d, out _)).Should().BeEmpty();
 
-        // With an API key and with a JWT: the route has no policy, so nothing signs a JWT in for it.
+        // With an API key, a sign-in with one, and a JWT: the route has no policy, so nothing signs a JWT in for it.
         var jwt = this.factory.CreateClient();
         jwt.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", Jwt(AuthConstants.ViewerRole));
-        foreach (var client in new[] { this.ClientFor(AuthConstants.ViewerRole), jwt })
+        var session = this.factory.CreateClient();
+        var signIn = await session.PostAsJsonAsync("/api/v1/auth/token", new { apiKey = AuthConstants.ViewerRole + "-key" });
+        var token = (await signIn.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("accessToken").GetString();
+        session.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        foreach (var client in new[] { this.ClientFor(AuthConstants.ViewerRole), session, jwt })
         {
             var status = await client.GetFromJsonAsync<JsonElement>("/api/v1/status");
             details.Where(d => !status.TryGetProperty(d, out _)).Should().BeEmpty();
