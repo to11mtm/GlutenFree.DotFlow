@@ -54,17 +54,37 @@ exactly as written: `sendBodyAsWritten` and `sendHeadersAsWritten`, both off.
   inserted didn't work.
 - Saving failed for a node with metadata, such as a pinned module version, that has a field with references.
 - `\{\{` inside data that was filled in lost its backslashes.
+- `{{request-1.statusCode == 200}}` failed too, and so did such names in the conditions of connections: in an expression, the
+  hyphen was still a minus.
+
+## A hyphen in an expression
+
+`a-b.x` can be the node `a-b`, or `a` minus `b.x`. **The nodes that have run decide**: the longest name that is one of them, and has that
+output, is read as a node. Anything else stays a minus.
+
+| Expression | Read as |
+| --- | --- |
+| `request-1.statusCode == 200` | The node `request-1` |
+| `Variable.a-Variable.b`, `Variable.count-1.5` | Subtractions |
+| `Variable.total-request-1.count` | The variable minus the output of `request-1` |
+| `value-request-1.count` (condition) | `value` minus the output of `request-1` |
+| `"request-1.statusCode"` in quotes | Text |
+
+If the name can only be a node (`request-9.body`; `9.body` isn't a number) but can't be read, the error says why. The designer marks it,
+and saving warns: `VB003` if there is no such node, `VB002` if it isn't upstream. Names without a hyphen aren't checked inside an
+expression in a field, because they can also be a parameter there (`x => x.id`).
 
 ## What still doesn't work
 
-- **In an expression, a node name with a hyphen** is still a subtraction: `{{request-1.statusCode == 200}}`.
 - **An object inside a longer text** arrives as the name of its .NET type: `"Data: {{input}}"`. On its own, `"{{input}}"`, it works.
 
 ## Where to look
 
 - [PropertyBinder.cs](../../../Workflow.Modules/Binding/PropertyBinder.cs), [TemplateText.cs](../../../Workflow.Modules/Binding/TemplateText.cs),
+  [ReferenceTokens.cs](../../../Workflow.Modules/Binding/ReferenceTokens.cs) (the designer has a copy),
   [LiteralBraceChecker.cs](../../../Workflow.Modules/Validation/LiteralBraceChecker.cs)
 - [TemplateFields.cs](../../../Workflow.UI/Workflow.UI.Client/Designer/State/TemplateFields.cs),
   [JsonTokenInsertion.cs](../../../Workflow.UI/Workflow.UI.Client/Designer/State/JsonTokenInsertion.cs)
 - [NestedTemplateBindingTests.cs](../../../Workflow.Tests/Modules/Binding/NestedTemplateBindingTests.cs),
-  [HttpTemplateTests.cs](../../../Workflow.Tests/Modules/Http/HttpTemplateTests.cs)
+  [HttpTemplateTests.cs](../../../Workflow.Tests/Modules/Http/HttpTemplateTests.cs),
+  [HyphenatedNodeExpressionTests.cs](../../../Workflow.Tests/Modules/Binding/HyphenatedNodeExpressionTests.cs)

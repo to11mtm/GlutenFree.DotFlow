@@ -126,7 +126,7 @@ The binder resolves each `{{ expr }}` in this order:
 flowchart TB
     T["{{ expr }}"] --> I{"expr == 'input'?"}
     I -- yes --> SI["SelfInputs['input']"]
-    I -- no --> P{"pure dotted reference?<br/>^[A-Za-z_]\w*(\.\w+)+$"}
+    I -- no --> P{"pure dotted reference?<br/>^[A-Za-z_]\w*(\.\w+)+$<br/>(a node id can have hyphens)"}
     P -- "no, and an evaluator is configured" --> EX["Evaluate as an expression (§6)"]
     P -- yes --> V{"starts with 'Variable.'?"}
     V -- yes --> VR["Variables[root] then traverse the dot path"]
@@ -155,10 +155,11 @@ flowchart TB
 
 A template that isn't a pure reference is evaluated as an expression:
 
-1. The binder scans for dotted tokens (`ReferenceTokenPattern`) and tries to resolve each one as a
-   reference.
+1. The binder scans for dotted tokens (`ReferenceTokens`) and tries to resolve each one as a
+   reference. In `a-b.x` the hyphen can be part of a node's name or a minus: the longest name that resolves
+   wins, otherwise it stays a minus. Names with a hyphen inside quotes are left alone.
 2. Each token that resolves is replaced by a safe identifier (`Variable.count` →
-   `__ref_Variable_count`) and put in the evaluator's scope. Tokens that don't resolve (`Math.max`,
+   `__ref_0_Variable_count`, numbered so that `a-1.x` and `a_1.x` stay apart) and put in the evaluator's scope. Tokens that don't resolve (`Math.max`,
    `JSON.parse`) are left for the evaluator to handle.
 3. The rewritten expression is evaluated. The binder waits for the result synchronously (see §10).
 
