@@ -45,6 +45,11 @@ public static class ValueText
         _ => HasOwnText(value.GetType()) ? value.ToString() ?? string.Empty : ToJson(value),
     };
 
+    /// <summary>How a text looks inside an object that <see cref="Of"/> writes, without the quotes around it.</summary>
+    /// <param name="text">The text.</param>
+    /// <returns>The text with quotes, line breaks and such escaped.</returns>
+    public static string InsideJson(string text) => JsonSerializer.Serialize(text, Json)[1..^1];
+
     /// <summary>Whether <c>ToString</c> says more than the type's name, as for an address. A record's lists its properties, so that is no.</summary>
     private static bool HasOwnText(Type type)
         => type.GetMethod(nameof(ToString), Type.EmptyTypes)?.DeclaringType is { } declaring

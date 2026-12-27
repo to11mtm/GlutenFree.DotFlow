@@ -91,6 +91,8 @@ that takes references and in the values of SQL parameters (decided on 2026-12-27
 **Existing workflows** that compare such a text with `True`, or rely on the server's number or date format, see a different text.
 An object that contains itself can't be written, so the node fails.
 
+Run history and logs also hide a secret variable that is an object, or has quotes in it, when it was written into a text this way.
+
 ## Where to look
 
 - [PropertyBinder.cs](../../../Workflow.Modules/Binding/PropertyBinder.cs), [TemplateText.cs](../../../Workflow.Modules/Binding/TemplateText.cs),
