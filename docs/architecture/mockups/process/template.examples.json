@@ -1,0 +1,23 @@
+[
+  {"name":"values and formats","template":"input a number\ninput b number\nfigures\n  sum = {{a | plus b | number}}\n  left = {{a | minus b | money}}\n  exact = {{a | times 0.005 | money}}\n  words = {{b | plural 'row' 'rows'}}","data":{"a":1000,"b":4212},"text":"sum: 5,212\nleft: −€3,212\nexact: €5\nwords: 4,212 rows"},
+  {"name":"money shows cents only when there are some","template":"input p number\ntext {{p | money}} or {{p | money '$'}}","data":{"p":38.5},"text":"€38.50 or $38.50"},
+  {"name":"decimal sums stay exact","template":"input a number\ntext {{a | plus 0.2}}","data":{"a":0.1},"text":"0.3"},
+  {"name":"when and otherwise","template":"input n number\nwhen n > 10 and not n = 12\n  note Many\notherwise\n  text Few","data":{"n":11},"text":"Please note: Many"},
+  {"name":"brackets in a condition","template":"input a number\ninput b number\nwhen a > 5 and (b = 1 or b = 2)\n  text yes\notherwise\n  text no","data":{"a":9,"b":3},"text":"no"},
+  {"name":"a condition on text","template":"input role text\nwhen role = 'Engineer'\n  text code","data":{"role":"Engineer"},"text":"code"},
+  {"name":"has","template":"input why text\nwhen has why\n  text {{why}}\notherwise\n  text No reason","data":{"why":""},"text":"No reason"},
+  {"name":"table with a limit","template":"input items list\ntable items first 2\n  Article = {{name}}\n  Price = {{price | money}}","data":{"items":[{"name":"Chair","price":49},{"name":"Table","price":120},{"name":"Lamp","price":15}]},"text":"- Article: Chair, Price: €49\n- Article: Table, Price: €120\n- and 1 more"},
+  {"name":"an empty table says so","template":"input items list\ntable items\n  Article = {{name}}","data":{"items":[]},"text":"Nothing to show."},
+  {"name":"each sees the values around it","template":"input city text\ninput names list\neach names\n  text {{item}} from {{city}}","data":{"city":"Kiel","names":["Ada","Bo"]},"text":"Ada from Kiel\n\nBo from Kiel"},
+  {"name":"a part sees only what it is given","parts":{"budget":"input amount number\ninput left number\nfacts\n  after = {{left | minus amount | money}}\n  secret = {{salary | default 'hidden'}}"},"template":"input cost number\ninput salary number\nuse budget amount=cost left=500","data":{"cost":120,"salary":9999},"text":"after: €380\nsecret: hidden"},
+  {"name":"a missing value is visible and reported","template":"input a text\ntext Hello {{a}}","data":{},"text":"Hello (missing)","problems":["“a” wasn’t given"]},
+  {"name":"default covers a missing value","template":"input a text\ntext Hello {{a | default 'you'}}","data":{},"text":"Hello you"},
+  {"name":"a wrong kind is reported","template":"input a number\ntext {{a | money}}","data":{"a":"many"},"text":"(missing)","problems":["“many” is not a number","“a” should be a number"]},
+  {"name":"only https links","template":"input u text\nlink The offer to {{u}}","data":{"u":"javascript:alert(1)"},"text":"The offer","problems":["a link has to start with https://"]},
+  {"name":"values are never read as a template","template":"input a text\ntext {{a}}","data":{"a":"{{b}} <b>"},"text":"{{b}} <b>"},
+  {"name":"built-in names can’t be reached","template":"input a text\ntext {{a.constructor.name}}","data":{"a":"x"},"text":"(missing)","problems":["“a.constructor.name” wasn’t given"]},
+  {"name":"share of a whole","template":"input a number\ninput b number\nbar a of b Share of the budget","data":{"a":7400,"b":21300},"text":"Share of the budget: 34.7%"},
+  {"name":"days in words","template":"input d number\ntext Starts {{d | days}}","data":{"d":1},"text":"Starts tomorrow"},
+  {"name":"unknown words are named with their line","template":"input a text\ntext {{a}}\ncolour red","data":{"a":"x"},"text":"x","problems":["I don’t know “colour”"],"line":3},
+  {"name":"an unknown format is named","template":"input a text\ntext {{a | shout}}","data":{"a":"x"},"text":"","problems":["there is no format “shout”"],"line":2}
+]
