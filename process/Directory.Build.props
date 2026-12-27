@@ -1,0 +1,17 @@
+<Project>
+    <Import Project="$([MSBuild]::GetPathOfFileAbove('Directory.Build.props', '$(MSBuildThisFileDirectory)../'))" />
+    <!-- The process solution is a product of its own: it shares the build rules with DotFlow, but no code (docs/architecture/plans/12, D9). -->
+    <PropertyGroup>
+        <Product>DotFlow process solution</Product>
+        <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+        <!-- Internal types and tests explain themselves where they need to; small records that belong together share a file. -->
+        <NoWarn>$(NoWarn);SA1600;SA1633;SA1649;SA1202;CA1032;CA1064;CA1308</NoWarn>
+        <Description>Approvals and business processes on top of DotFlow.</Description>
+    </PropertyGroup>
+    <ItemGroup>
+        <PackageReference Include="StyleCop.Analyzers">
+            <PrivateAssets>all</PrivateAssets>
+            <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+        </PackageReference>
+    </ItemGroup>
+</Project>

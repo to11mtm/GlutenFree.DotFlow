@@ -1,7 +1,9 @@
 # Plan 12: a business process solution on top of DotFlow
 
 **Status:** proposal, 2026-12-19. This is the process half of [plan 11](11-business-process-options.md), which has the
-comparison, the overall order and the DotFlow half. "The process solution" is a placeholder name.
+comparison, the overall order and the DotFlow half. **What it needs from DotFlow (P1 to P5 and the wait node) is built since** (2026-12-27);
+of this plan itself, nothing is. **The owner decided on 2026-12-27 to build it**, for open-source users first. The cases, the product
+comparison and what they change here are in [12a](12a-cases-and-products.md); where the two differ, 12a wins. "The process solution" is a placeholder name.
 
 ## Goal
 
@@ -56,7 +58,7 @@ flowchart LR
 | D5 Side effects | Written to an outbox in the same transaction as the events, delivered afterwards with retries | Nothing is lost or sent for a decision that wasn't saved. Delivery can repeat, so receivers need the key |
 | D6 Timers | A table that workers poll and lock by row | Survives restarts, works with several workers |
 | D7 Versions | Published versions never change; a request stays on its version | Old requests stay explainable |
-| D8 Store | Postgres only | One transaction covers events, outbox and timers. DotFlow's many providers cost a lot of work |
+| D8 Store | Postgres; SQLite for tests, demos and one small server ([decided later](12c-task-service.md#sqlite)) | One transaction covers events, outbox and timers. DotFlow's many providers cost a lot of work |
 | D9 Link to DotFlow | HTTP API only, no shared assemblies or tables | Each can be released and replaced separately |
 | D10 Akka.NET | Not used at first | With D3 there is no live state for an actor to hold |
 
@@ -104,8 +106,8 @@ the rule row that matched.
 - **Personal data** is kept apart from the events and referenced by them, so it can be erased without breaking the trail.
 - **Export** of one request: timeline, forms, decisions and the process version, readable without the system.
 
-Sign-in is always required, through OpenID Connect with groups from the company directory. No anonymous mode, not even for
-development: use test users.
+Sign-in is always required, through OpenID Connect with groups from the company directory. *Changed 2026-12-27:* an installation can
+also run without sign-in, for trying it out; its answers are stored as not verified ([12c](12c-task-service.md#sign-in)).
 
 ## Usable without code
 
@@ -132,18 +134,18 @@ Test this with real BAs from the mock-up in milestone 0 on. It is the riskiest a
 
 ## Milestones
 
-First process: **purchase request.** Submit a form → a rule checks the amount → the manager approves, rejects or sends it back
+The four cases and which milestone each proves: [12a](12a-cases-and-products.md#the-order). First process: **purchase request.** Submit a form → a rule checks the amount → the manager approves, rejects or sends it back
 → above a limit, Finance and Legal approve in parallel → DotFlow creates the order → end. An unanswered approval escalates
 after two days.
 
 | # | Delivers | Done when |
 | --- | --- | --- |
-| 0 | Two real cases of each kind written down, a product comparison, clickable designer mock-up | Q1 to Q4 of plan 11 are answered; two BAs have tried the mock-up |
-| 1 | **Task service:** event store, timers, outbox, sign-in, simple forms, inbox | A DotFlow workflow waits for an approval from the inbox; restarting either system loses and repeats nothing (needs P3, P5 and the wait node from plan 11) |
+| 0 | Four real cases and a product comparison ([done](12a-cases-and-products.md)); clickable [mock-up](../mockups/process/README.md) of inbox, task, request and designer (built, not tried yet) | A few people, two BAs among them, have tried the mock-up with the four cases |
+| 1 | **Task service:** event store, timers, outbox, sign-in, simple forms, inbox, [templates](12b-templates.md) for what people see. Design: [12c](12c-task-service.md) | A DotFlow workflow waits for an approval from the inbox; restarting either system loses and repeats nothing (needs P3, P5 and the wait node from plan 11) |
 | 2 | Process core and API; process defined in a file | The purchase request runs through every path, with a simulated automation; killing the process at any point loses and repeats nothing in the core |
 | 3 | Full forms, request history, parallel approvals in the inbox | Real people complete a request without help |
 | 4 | DotFlow link for automation steps (needs P1 to P5) | Restarting either system during an automation gives exactly one run and one result |
-| 5 | Designer, rules, versions, publish approval | A BA changes the approval limit and publishes it without a developer |
+| 5 | Designer ([requirements](12d-designer-requirements.md)), rules, versions, publish approval | A BA changes the approval limit and publishes it without a developer |
 | 6 | Test scenarios and simulation | A QA finds a deliberately planted mistake before publishing |
 | 7 | Audit export, dashboards, retention, separation of duties | An auditor can explain a finished request from the export alone |
 
@@ -166,7 +168,7 @@ the engine is still useful with developers as designers.
 
 | # | Question | Suggested answer |
 | --- | --- | --- |
-| Q1 | Same repository or a new one? | New one. D9 is easier to keep when a project reference isn't possible |
+| Q1 | Same repository or a new one? | **Decided 2026-12-27: this one,** in the folder `process`. D9 is kept by a test: no project of one side may use one of the other |
 | Q2 | UI technology? | Blazor, as in DotFlow, unless the team prefers otherwise. Forms and inbox must work on a phone |
 | Q3 | Is the hash chain needed? | Decide with the audit requirement (plan 11, Q3). Adding the field from the start is cheap |
 | Q4 | Several organisations in one installation? | Not in version 1, but put a tenant id on every row |

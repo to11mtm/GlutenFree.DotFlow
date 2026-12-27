@@ -6,8 +6,8 @@ by a red test in [`Workflow.Tests/Findings/`](../../../Workflow.Tests/Findings/R
 2026-09-29 before any plan was written.
 
 Each plan states, per finding: the evidence (with the guard test), the root cause, the options with
-trade-offs, a recommendation, acceptance checks, and blast radius. They are proposals — nothing is
-built yet.
+trade-offs, a recommendation, acceptance checks, and blast radius. **Plans 01 to 10, 13 and 14 are built**; 11 and 12 are
+decided and in progress; 15 is a proposal that waits for them.
 
 | Plan | Covers | Severity |
 | --- | --- | --- |
@@ -20,10 +20,15 @@ built yet.
 | [07 — Module package signing](07-module-package-signing.md) | signed module packages, trusted publishers (Stage 7.4) | Medium |
 | [08 — Secrets at rest](08-secrets-at-rest.md) | encrypted write-only secret variables, Data Protection key storage | Medium |
 | [09 — Run-after edges](09-run-after-edges.md) | sequencing into modules without feeding data (found fixing the stale samples) | Medium |
-| [11 — Business processes: options](11-business-process-options.md) | covering both approvals in automations and long processes: a wait in DotFlow, one shared task service, a process solution | Proposal |
-| [12 — Business process solution](12-process-engine-solution.md) | the process solution: task service, architecture, audit, non-developer use, milestones | Proposal |
+| [11 — Business processes: options](11-business-process-options.md) | covering both approvals in automations and long processes: a wait in DotFlow, one shared task service, a process solution | Decided; steps 1 and 2 built |
+| [12 — Business process solution](12-process-engine-solution.md) | the process solution: task service, architecture, audit, non-developer use, milestones | Decided; milestone 0 in progress |
+| [12a — Cases and products](12a-cases-and-products.md) | four real cases, comparison with Elsa, Camunda and others, UX principles, what changes in plan 12 | Milestone 0 |
+| [12b — Templates](12b-templates.md) | a small template language for what people see in tasks, requests and e-mails; shared parts | Built |
+| [12c — Task service](12c-task-service.md) | milestone 1: tasks, types, events, delivery, sign-in, steps S1 to S8 | Accepted; S1 and S2 built |
+| [12d — Designer requirements](12d-designer-requirements.md) | what the process designer and the template designer have to do, by number, and how it is checked | Requirements |
 | [13 — Run groundwork](13-run-groundwork.md) | definition revisions, audit log, run record first, outputs, idempotent start, completion notices | Built |
 | [14 — Durable wait](14-durable-wait.md) | a node that waits for an answer or a deadline without using memory, through restarts and upgrades | Built (W1 to W6) |
+| [15 — Answer triggers](15-answer-triggers.md) | continuing a waiting run from a custom UI, a webhook, NATS, MQTT or AWS: names and keys, one answer service, listeners | Proposal |
 
 ## Coverage
 

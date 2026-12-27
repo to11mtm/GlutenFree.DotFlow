@@ -8,7 +8,8 @@
 > Up: [architecture findings](../README.md#findings-at-a-glance) ·
 > [01 — Execution lifecycle §12](../01-execution-lifecycle.md#12-findings-to-verify)
 
-**Status:** proposed. Nothing here is built yet.
+**Status:** built. The text below describes the state before the fixes; what was fixed, and when, is in the
+[findings table](../README.md#findings-at-a-glance).
 
 | # | Finding | Sev | Guard test |
 | --- | --- | :-: | --- |

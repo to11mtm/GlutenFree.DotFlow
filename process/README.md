@@ -1,0 +1,48 @@
+# The process solution
+
+Approvals and business processes for people, on top of DotFlow. It is a product of its own that lives in this repository: it shares the build
+rules, but **no code**. The two talk over HTTP. `IndependenceTests` fails when a project of one side uses one of the other.
+
+Plans: [the whole](../docs/architecture/plans/12-process-engine-solution.md), [cases and products](../docs/architecture/plans/12a-cases-and-products.md),
+[templates](../docs/architecture/plans/12b-templates.md), [task service](../docs/architecture/plans/12c-task-service.md),
+[designers](../docs/architecture/plans/12d-designer-requirements.md). There is a
+[mock-up to click](../docs/architecture/mockups/process/README.md).
+
+| Project | What |
+| --- | --- |
+| `Processes.Templates` | What people see: turns a template and values into blocks to show. No dependencies |
+| `Processes.Core` | The rules of tasks: who may decide, when enough people did, what a rejection does, several tasks about one subject, looking up again who decides. No database and no clock |
+| `Processes.Tests` | Their tests. The shared template examples are the ones of the mock-up |
+
+```powershell
+dotnet test process/Processes.sln
+```
+
+Warnings are errors here.
+
+## Using a template
+
+```csharp
+var template = Template.Read(text);                    // never throws for a bad template
+var problems = template.Check(parts);                  // mistakes, with their line, before publishing
+var page = template.Render(values, parts);             // values: a JsonElement
+var mail = PlainText.Write(page);
+```
+
+A page is **text in blocks, not HTML**. Whoever draws it has to encode it; Blazor does.
+
+## Working with the rules
+
+```mermaid
+flowchart LR
+    E[(Events)] --> F["TaskState.From"] --> S[State]
+    S --> D["TaskDecisions.Answer,<br/>Refresh, Tick, …"]
+    W["What somebody wants"] --> D
+    D --> N["New events<br/>or a refusal"]
+    N --> E
+```
+
+- **Everything is a function:** state and wish in, events out. The caller brings the time, the people and their groups, and stores the events.
+- **Events are for ever.** `TaskEventJson` has their names. A property can be added with a default; one that has to mean something else needs a new event.
+  `stored-events.json` in the tests is what the first version wrote: add to it, never change it.
+- `RandomTasksTests` does random things to 10,000 tasks and checks each promise after every step. A new rule belongs there too.
