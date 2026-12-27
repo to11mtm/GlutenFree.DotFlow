@@ -65,4 +65,11 @@ builder.Services.AddScoped(sp => new RealTimeClient(
     sp.GetRequiredService<ApiClientOptions>(),
     sp.GetRequiredService<AuthState>()));
 
-await builder.Build().RunAsync();
+var host = builder.Build();
+
+// Before RunAsync, so before any page: pages send their first requests as soon as they render.
+await Workflow.UI.Client.Services.SavedCredential.RestoreAsync(
+    host.Services.GetRequiredService<AuthState>(),
+    host.Services.GetRequiredService<Workflow.UI.Client.Services.ILocalStorage>());
+
+await host.RunAsync();

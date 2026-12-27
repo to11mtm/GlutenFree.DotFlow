@@ -6,6 +6,7 @@
 @inject Workflow.UI.Client.Api.ApiClientOptions ApiOptions
 @inject Workflow.UI.Client.Services.ILocalStorage Storage
 @inject Workflow.UI.Client.Services.ToastService Toasts
+@using Workflow.UI.Client.Services
 @using Workflow.UI.Client.Settings.Components
 
 <PageTitle>Settings · DotFlow</PageTitle>
@@ -78,9 +79,6 @@
 </div>
 
 @code {
-    private const string TokenKey = "dotflow.token";
-    private const string ApiKeyKey = "dotflow.apikey";
-
     private string token = string.Empty;
     private string apiKey = string.Empty;
     private bool remember = true;
@@ -91,6 +89,10 @@
 
     protected override async Task OnInitializedAsync()
     {
+        await SavedCredential.RestoreAsync(Auth, Storage);
+        this.token = Auth.Token ?? string.Empty;
+        this.apiKey = Auth.ApiKey ?? string.Empty;
+
         try
         {
             this.keys = await System.GetKeyStorageAsync();
@@ -98,19 +100,6 @@
         catch (Exception)
         {
             this.keys = null; // older server or unreachable: no card~
-        }
-
-        var savedToken = await Storage.GetAsync(TokenKey);
-        var savedKey = await Storage.GetAsync(ApiKeyKey);
-        if (!string.IsNullOrWhiteSpace(savedToken))
-        {
-            this.token = savedToken;
-            Auth.SetToken(savedToken);
-        }
-        else if (!string.IsNullOrWhiteSpace(savedKey))
-        {
-            this.apiKey = savedKey;
-            Auth.SetApiKey(savedKey);
         }
     }
 
@@ -121,8 +110,8 @@
             Auth.SetToken(this.token);
             if (this.remember)
             {
-                await Storage.SetAsync(TokenKey, this.token.Trim());
-                await Storage.RemoveAsync(ApiKeyKey);
+                await Storage.SetAsync(SavedCredential.TokenKey, this.token.Trim());
+                await Storage.RemoveAsync(SavedCredential.ApiKeyKey);
             }
         }
         else if (!string.IsNullOrWhiteSpace(this.apiKey))
@@ -130,8 +119,8 @@
             Auth.SetApiKey(this.apiKey);
             if (this.remember)
             {
-                await Storage.SetAsync(ApiKeyKey, this.apiKey.Trim());
-                await Storage.RemoveAsync(TokenKey);
+                await Storage.SetAsync(SavedCredential.ApiKeyKey, this.apiKey.Trim());
+                await Storage.RemoveAsync(SavedCredential.TokenKey);
             }
         }
 
@@ -143,8 +132,8 @@
         Auth.Clear();
         this.token = string.Empty;
         this.apiKey = string.Empty;
-        await Storage.RemoveAsync(TokenKey);
-        await Storage.RemoveAsync(ApiKeyKey);
+        await Storage.RemoveAsync(SavedCredential.TokenKey);
+        await Storage.RemoveAsync(SavedCredential.ApiKeyKey);
         Toasts.Info("Credential cleared");
     }
 
