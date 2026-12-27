@@ -152,7 +152,7 @@ API can't change or delete rows.
 | `POST /workflows/{id}/execute/sync?timeoutSeconds=` | Start & wait; `200` final status, `202` + poll URL on timeout |
 | `POST /workflows/execute/{name}?version=`       | Start by name (newest active, optional version pin)        |
 | …`?revision=n` on any of the three              | Run that saved [revision](#revisions) instead of the current one |
-| `GET /executions/{executionId}`                 | Status (state/progress/node states/error/outputs)          |
+| `GET /executions/{executionId}`                 | Status (state/progress/node states/error/outputs/outputsSaved) |
 | `POST /executions/{executionId}/cancel`         | Cancel a running execution                                 |
 | `GET /executions?workflowId=&status=&from=&to=` | List execution history for a workflow (paginated)          |
 
@@ -160,6 +160,10 @@ The execution lifecycle states are `Pending → Running → (Completed | Failed 
 
 - **`Pending`** means accepted, but no step has run yet. You can see it right after a start, and you can cancel such a run.
 - **A refused start** (for example an invalid workflow) is in the history as a `Failed` run with the reason.
+- **`outputs`** are the results of a `Completed` run: the outputs of its last nodes, named `{nodeId}.{port}`. Values of secret
+  variables are masked. Failed and cancelled runs have none; look at their nodes.
+- **`outputsSaved: false`** on a completed run means that its result was not saved: a value couldn't be stored, or the run is
+  from before results were saved. A run without results has `outputs: {}` and `outputsSaved: true`.
 - **`503` on a start** means that the run couldn't be recorded or no server could take it in time. It didn't run; try again later.
   A repeated request is a new run.
 - **After a crash** of a server without clustering, its unfinished runs are marked `Failed` when it is back, up to a minute after

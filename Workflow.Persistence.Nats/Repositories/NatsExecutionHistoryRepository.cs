@@ -102,6 +102,7 @@ public sealed class NatsExecutionHistoryRepository : IExecutionHistoryRepository
         DateTimeOffset endTime,
         string? error = null,
         ExecutionState? onlyFrom = null,
+        IReadOnlyDictionary<string, object?>? outputs = null,
         CancellationToken ct = default)
     {
         ExecutionStates.RequireTerminal(state);
@@ -118,7 +119,7 @@ public sealed class NatsExecutionHistoryRepository : IExecutionHistoryRepository
                 return EndExecutionResult.Unchanged;
             }
 
-            if (await TryReplaceAsync(existing with { State = state, CompletedAt = endTime, Error = error }, revision, ct).ConfigureAwait(false))
+            if (await TryReplaceAsync(existing with { State = state, CompletedAt = endTime, Error = error, Outputs = outputs }, revision, ct).ConfigureAwait(false))
             {
                 return EndExecutionResult.Ended;
             }

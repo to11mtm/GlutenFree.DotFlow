@@ -110,6 +110,7 @@ public class InMemoryExecutionHistory : IExecutionHistoryRepository
         DateTimeOffset endTime,
         string? error = null,
         ExecutionState? onlyFrom = null,
+        IReadOnlyDictionary<string, object?>? outputs = null,
         CancellationToken ct = default)
     {
         ExecutionStates.RequireTerminal(state);
@@ -126,7 +127,7 @@ public class InMemoryExecutionHistory : IExecutionHistoryRepository
                 return Task.FromResult(EndExecutionResult.Unchanged);
             }
 
-            this.runs[executionId] = known with { State = state, CompletedAt = endTime, Error = error };
+            this.runs[executionId] = known with { State = state, CompletedAt = endTime, Error = error, Outputs = outputs };
             return Task.FromResult(EndExecutionResult.Ended);
         }
     }

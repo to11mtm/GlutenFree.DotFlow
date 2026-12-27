@@ -41,11 +41,17 @@ public record ExecutionStatusDto(
     string? Error,
     IReadOnlyDictionary<string, object?>? Outputs)
 {
+    /// <summary>
+    /// Gets a value indicating whether <c>outputs</c> is the run's result. False for a completed run means that its result
+    /// could not be saved, or that it is from before results were saved.
+    /// </summary>
+    public bool OutputsSaved { get; init; }
+
     /// <summary>Projects an <see cref="ExecutionStatusResult"/> into the DTO~ 📊.</summary>
     /// <param name="r">The status result.</param>
     /// <returns>The DTO.</returns>
     public static ExecutionStatusDto From(ExecutionStatusResult r)
-        => new(r.ExecutionId, r.State.ToString(), r.Progress, r.NodeStates, r.StartTime, r.EndTime, r.Error, r.Outputs);
+        => new(r.ExecutionId, r.State.ToString(), r.Progress, r.NodeStates, r.StartTime, r.EndTime, r.Error, r.Outputs) { OutputsSaved = r.OutputsSaved };
 }
 
 /// <summary>⚡ Execution list row (Phase 2.7.2)~ ✨.</summary>
@@ -94,6 +100,12 @@ public record ExecutionDetailDto(
     string? TriggeredBy,
     int? WorkflowRevision = null)
 {
+    /// <summary>
+    /// Gets a value indicating whether <c>outputs</c> is the run's result. False for a completed run means that its result
+    /// could not be saved, or that it is from before results were saved.
+    /// </summary>
+    public bool OutputsSaved => this.Outputs is not null;
+
     /// <summary>Projects an <see cref="Workflow.Persistence.Models.ExecutionRecord"/> into the DTO~ 📊.</summary>
     /// <param name="r">The execution record.</param>
     /// <returns>The DTO.</returns>

@@ -6,3 +6,4 @@ when things fail.
 | Step | What it does | Page |
 | --- | --- | --- |
 | G3 | A run is recorded before it runs, and every run gets an end | [g3-run-record.md](g3-run-record.md) |
+| G4 | A completed run keeps its outputs | [g4-final-outputs.md](g4-final-outputs.md) |

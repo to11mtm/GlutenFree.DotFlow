@@ -170,7 +170,7 @@ public sealed class SingleNodeRunCleanupService : BackgroundService
 
                 // It may have ended by itself between the two questions; then its own end stays.
                 if (await this.history()
-                    .EndExecutionAsync(run.ExecutionId, ExecutionState.Failed, DateTimeOffset.UtcNow, LeftBehindRuns.ProcessStopped, onlyFrom: ExecutionState.Running, ct)
+                    .EndExecutionAsync(run.ExecutionId, ExecutionState.Failed, DateTimeOffset.UtcNow, LeftBehindRuns.ProcessStopped, onlyFrom: ExecutionState.Running, ct: ct)
                     .ConfigureAwait(false) == EndExecutionResult.Ended)
                 {
                     ended++;

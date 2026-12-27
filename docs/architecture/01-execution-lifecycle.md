@@ -236,7 +236,8 @@ After a skip propagates, the owner checks for completion. A run is complete when
 - no loop, parallel, try/catch or transaction is pending
 - `completed + failed + skipped ≥ node count`
 
-Workflow outputs are gathered from **end nodes** (no successors) as `"{nodeId}.{port}"`.
+Workflow outputs are gathered from **end nodes** (no successors) as `"{nodeId}.{port}"`. A completed run's record keeps them as
+JSON with secrets masked (`RunOutputs`). If they can't be saved, the run still ends as `Completed`, without outputs.
 
 ---
 
@@ -389,7 +390,7 @@ are written; the executor stays alive for that. Every other failure is logged an
 | Run starts | `QueueBeginRun` | `BeginExecutionAsync`: `Pending` → `Running`, for one executor only |
 | Node completes or fails | `QueueRecordNodeExecution` | node record (inputs, outputs or error, duration, loop metadata) |
 | Node emits variable updates | `QueuePersistVariableUpdates` | `IVariableStore.SetVariableAsync` in the `Execution` scope, the `Workflow` scope, or both (`VariableWriteMode`) |
-| State changes to terminal | `QueueEndRun` | `EndExecutionAsync`: status, end time, error; the first end stays |
+| State changes to terminal | `QueueEndRun` | `EndExecutionAsync`: status, end time, error, outputs of a completed run; the first end stays |
 | Pause, cancel, complete, fail | `SaveSnapshotAsync` | `IExecutionStateStore.SaveSnapshotAsync`. Always `InMemoryExecutionStateStore` today. |
 | Inside sub-graphs | `SubGraphExecutor.QueuePersistNode` | node records for body nodes |
 

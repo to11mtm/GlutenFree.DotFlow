@@ -22,6 +22,12 @@ using Workflow.Persistence.Models;
 /// <remarks>
 /// Both writes are conditional. A failed database call is not the same as "the condition didn't hold": the first is
 /// tried again, the second is an answer.
+/// <para>
+/// Whether a run starts, and how it ended, never depends on its inputs or outputs. A store can refuse a value (Postgres
+/// a null character, NATS more than its message limit), and that looks like any other failed call. So from the third
+/// attempt on, one that fails is repeated at once without the values. If the database is away, that fails as well, and
+/// the values are still there for the next attempt.
+/// </para>
 /// </remarks>
 public partial class WorkflowExecutor
 {
@@ -83,7 +89,15 @@ public partial class WorkflowExecutor
                     {
                         try
                         {
-                            var ours = await history.BeginExecutionAsync(record).ConfigureAwait(false);
+                            var (ours, bare) = await WriteAsync(
+                                attempt,
+                                () => history.BeginExecutionAsync(record),
+                                () => history.BeginExecutionAsync(record with { Inputs = null })).ConfigureAwait(false);
+                            if (ours && bare)
+                            {
+                                log.Warning("⚠️ The inputs of {0} could not be saved with its record", record.ExecutionId);
+                            }
+
                             return new RunBegun(ours ? BeginOutcome.Begun : BeginOutcome.Taken, null);
                         }
                         catch (Exception ex)
@@ -144,14 +158,18 @@ public partial class WorkflowExecutor
         OnPersistenceAck();
     }
 
-    private void QueueEndRun(ExecutionState state, DateTimeOffset endTime, string? error = null)
+    private void QueueEndRun(
+        ExecutionState state,
+        DateTimeOffset endTime,
+        string? error = null,
+        IReadOnlyList<KeyValuePair<string, Dictionary<string, object?>>>? endNodes = null)
     {
         if (_executionHistoryRepository is null)
         {
             return;
         }
 
-        _endToWrite = new RunEnd(state, endTime, Secrets.Text(error));
+        _endToWrite = new RunEnd(state, endTime, Secrets.Text(error), endNodes, Secrets);
         _endUnwritten = true;
 
         // Not both at once: the begin could land after the end was refused for lack of a record.
@@ -173,6 +191,7 @@ public partial class WorkflowExecutor
         Task.Run(
             async () =>
             {
+                var outputs = StoredOutputs(end, executionId, log);
                 for (var attempt = 0; ; attempt++)
                 {
                     try
@@ -182,7 +201,15 @@ public partial class WorkflowExecutor
                             return new RunEndWritten(end.State, NoLongerOwned);
                         }
 
-                        var result = await history.EndExecutionAsync(executionId, end.State, end.At, end.Error).ConfigureAwait(false);
+                        var (result, bare) = await WriteAsync(
+                            attempt,
+                            () => history.EndExecutionAsync(executionId, end.State, end.At, end.Error, outputs: outputs),
+                            outputs is null ? null : () => history.EndExecutionAsync(executionId, end.State, end.At, end.Error)).ConfigureAwait(false);
+                        if (bare && result == EndExecutionResult.Ended)
+                        {
+                            log.Warning("⚠️ The outputs of {0} could not be saved with its record", executionId);
+                        }
+
                         return new RunEndWritten(end.State, result switch
                         {
                             EndExecutionResult.Unchanged => "it already had an end, which stays",
@@ -231,6 +258,37 @@ public partial class WorkflowExecutor
         StopSelf("persistence acks timed out");
     }
 
+    // Bare: the values were left out, because the store took the record only without them.
+    private static async Task<(T Result, bool Bare)> WriteAsync<T>(int attempt, Func<Task<T>> write, Func<Task<T>>? withoutValues)
+    {
+        try
+        {
+            return (await write().ConfigureAwait(false), false);
+        }
+        catch (Exception) when (attempt >= 2 && withoutValues is not null)
+        {
+            return (await withoutValues().ConfigureAwait(false), true);
+        }
+    }
+
+    private static Dictionary<string, object?>? StoredOutputs(RunEnd end, Guid executionId, ILoggingAdapter log)
+    {
+        if (end.EndNodes is null)
+        {
+            return null;
+        }
+
+        try
+        {
+            return RunOutputs.ToStored(end.EndNodes, end.Secrets);
+        }
+        catch (Exception ex)
+        {
+            log.Warning("⚠️ The outputs of {0} can't be saved, only that it completed: {1}", executionId, end.Secrets.Text(ex.Message));
+            return null;
+        }
+    }
+
     // False when it was cancelled.
     private static async Task<bool> DelayAsync(TimeSpan delay, CancellationToken ct)
     {
@@ -245,7 +303,12 @@ public partial class WorkflowExecutor
         }
     }
 
-    private sealed record RunEnd(ExecutionState State, DateTimeOffset At, string? Error);
+    private sealed record RunEnd(
+        ExecutionState State,
+        DateTimeOffset At,
+        string? Error,
+        IReadOnlyList<KeyValuePair<string, Dictionary<string, object?>>>? EndNodes,
+        SecretRedactor Secrets);
 
     private sealed record RunBegun(BeginOutcome Outcome, string? Error);
 

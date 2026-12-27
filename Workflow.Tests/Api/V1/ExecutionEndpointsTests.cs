@@ -232,6 +232,30 @@ public sealed class ExecutionEndpointsTests : IClassFixture<ExecutionEndpointsTe
     }
 
     [Fact]
+    public async Task ExecuteSync_ReturnsTheOutputs_AndSoDoStatusAndDetail()
+    {
+        var client = this.factory.CreateClient();
+        var wfId = await this.CreateWorkflowAsync(client, "outputs-" + Guid.NewGuid().ToString("N"));
+
+        var start = await client.PostAsJsonAsync($"/api/v1/workflows/{wfId}/execute/sync?timeoutSeconds=30", new { inputs = new { greeting = "hi" } });
+        var result = await start.Content.ReadFromJsonAsync<JsonElement>();
+        var id = result.GetProperty("executionId").GetGuid();
+
+        foreach (var body in new[]
+        {
+            result,
+            await client.GetFromJsonAsync<JsonElement>($"/api/v1/executions/{id}"),
+            await client.GetFromJsonAsync<JsonElement>($"/api/v1/executions/{id}/detail"),
+        })
+        {
+            body.GetProperty("state").GetString().Should().Be("Completed");
+            body.GetProperty("outputsSaved").GetBoolean().Should().BeTrue();
+            body.GetProperty("outputs").EnumerateObject().Should().NotBeEmpty().And.OnlyContain(o => o.Name.StartsWith("n1."));
+            body.GetProperty("outputs").GetRawText().Should().Contain("hi");
+        }
+    }
+
+    [Fact]
     public async Task ARun_HasOneRecord_UnderTheIdItWasAcceptedWith()
     {
         var client = this.factory.CreateClient();

@@ -1,6 +1,6 @@
 # Plan 13: groundwork, runs that can be explained and linked
 
-**Status:** design, 2026-12-19; Q1, Q2, Q3 and Q5 accepted by the owner the same day. G0 to G3 are done; G4 to G6 are not built. This is step 1 of [plan 11](11-business-process-options.md#order) (P1 to P6).
+**Status:** design, 2026-12-19; Q1, Q2, Q3 and Q5 accepted by the owner the same day. G0 to G4 are done; G5 and G6 are not built. This is step 1 of [plan 11](11-business-process-options.md#order) (P1 to P6).
 Written against `feature/phase-4.4-shared-stores` @ `6cd720d`, by reading the code, not by running it.
 
 ## Result
@@ -247,6 +247,18 @@ loses cleanly, because Begin is conditional.
 On NATS, Begin and End use the key's revision for the same effect.
 
 ## G4: final outputs
+
+**Built 2026-12-26** (no migration: the column existed). Where it differs from the design below, or adds to it:
+
+- **`outputsSaved` isn't stored.** A completed run with saved outputs has a map, which is empty if the run had none; without
+  saved outputs it has null.
+- **Outputs are masked per node, as JSON.** `{nodeId}.{port}` never equals a secret's name, and the redactor can't look into
+  typed objects.
+- **A store can refuse a value that serialises fine**: Postgres a null character in a text, NATS more than its message limit.
+  Retrying that would never end. From the third attempt on, a failed End is repeated at once without the outputs. During an
+  outage both fail, so the outputs aren't lost by it.
+- **Begin does the same with the inputs.** Since G3 such an input kept the run from starting; now it runs, and its record has no inputs.
+- **`GET /executions/{id}`** also reads the record of a run that has just ended, and waits up to 1 s for it.
 
 **Today:** `ExecutionRecord.Outputs` exists in the model, tables and API, but the engine never writes it. A live status has no
 outputs either. Because `execute/sync` usually reads the live status of a just-finished run, it returns `outputs: null`.
