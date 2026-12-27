@@ -1,0 +1,11 @@
+{"kind":"machine","command":"api --store sqlite --out benchmarks/results/2026-12-27","smoke":false,"at":"2026-12-27T02:08:25.1443884\u002B00:00","commit":"d3da03b","cpu":"AMD64 Family 25 Model 97 Stepping 2, AuthenticAMD","logicalProcessors":32,"memoryGb":63.2,"os":"Microsoft Windows 10.0.22631","runtime":".NET 10.0.11","serverGc":true,"build":"Release"}
+{"kind":"result","scenario":"api","name":"execute/sync, chain1, sqlite","calls":200,"p50Ms":62.232,"p95Ms":63.376,"maxMs":78.49,"allocatedKbPerCall":870.998,"statementsPerCall":13.045}
+{"kind":"result","scenario":"api","name":"execute, chain1, sqlite","calls":200,"p50Ms":3.578,"p95Ms":361.172,"maxMs":707.14,"allocatedKbPerCall":840.871,"statementsPerCall":12.16}
+{"kind":"result","scenario":"api","name":"execute/sync, chain10, sqlite","calls":200,"p50Ms":563.785,"p95Ms":777.342,"maxMs":1192.965,"allocatedKbPerCall":1874.751,"statementsPerCall":31.715}
+{"kind":"result","scenario":"api","name":"execute, chain10, sqlite","calls":200,"p50Ms":31.109,"p95Ms":870.518,"maxMs":1293.125,"allocatedKbPerCall":1480.382,"statementsPerCall":21.17}
+{"kind":"result","scenario":"api","name":"execute, 32 at once, chain10, sqlite","runs":200,"acceptedPerSecond":16.75,"runsPerSecond":14.001,"statementsPerRun":21.095}
+{"kind":"result","scenario":"api","name":"status of a loop over 200, sqlite","calls":30,"p50Ms":0.197,"p95Ms":0.221,"maxMs":0.251,"allocatedKbPerCall":53.943,"statementsPerCall":1,"responseKb":0.31}
+{"kind":"result","scenario":"api","name":"nodes of a loop over 200, sqlite","calls":30,"p50Ms":1.803,"p95Ms":187.11,"maxMs":249.707,"allocatedKbPerCall":1196.716,"statementsPerCall":1.033,"responseKb":73.047}
+{"kind":"result","scenario":"api","name":"list of 50 runs, sqlite","calls":30,"p50Ms":1.165,"p95Ms":1.635,"maxMs":16.793,"allocatedKbPerCall":158.091,"statementsPerCall":2,"responseKb":14.214}
+{"kind":"result","scenario":"api","name":"workflow, chain10, sqlite","calls":30,"p50Ms":0.278,"p95Ms":0.468,"maxMs":0.478,"allocatedKbPerCall":89.88,"statementsPerCall":1,"responseKb":3.218}
+{"kind":"result","scenario":"api","name":"idle, sqlite","seconds":60,"statementsPerMinute":51,"cpuMsPerSecond":0.521}

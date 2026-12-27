@@ -422,3 +422,6 @@ FodyWeavers.xsd
 App_Data/
 *.db-shm
 *.db-wal
+
+# Results of benchmarks/
+benchmark-results/

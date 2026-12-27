@@ -1,0 +1,9 @@
+{"kind":"machine","command":"parked --store postgres --out benchmarks/results/2026-12-27","smoke":false,"at":"2026-12-27T01:59:56.1380914\u002B00:00","commit":"d3da03b","cpu":"AMD64 Family 25 Model 97 Stepping 2, AuthenticAMD","logicalProcessors":32,"memoryGb":63.2,"os":"Microsoft Windows 10.0.22631","runtime":".NET 10.0.11","serverGc":true,"build":"Release"}
+{"kind":"result","scenario":"parked","name":"10000 parked, postgres, no cluster","runs":10000,"parkedPerSecond":1245.709,"parkCallMs":30.674,"statementsPerRun":17,"kbPerRun":0.564}
+{"kind":"result","scenario":"parked","name":"wake one at a time with 10000 parked, postgres, no cluster","runs":200,"p50Ms":10.19,"p95Ms":12.477,"p99Ms":13.436,"statementsPerRun":17}
+{"kind":"result","scenario":"parked","name":"1000 answers found by the scan only, postgres, no cluster","runs":1000,"seconds":21.39}
+{"kind":"result","scenario":"parked","name":"1000 waiting in memory, postgres, no cluster","runs":1000,"kbPerRun":24.599}
+{"kind":"result","scenario":"parked","name":"10000 parked, postgres, 1 node(s)","runs":10000,"parkedPerSecond":1688.722,"parkCallMs":21.365,"statementsPerRun":17,"kbPerRun":1.363}
+{"kind":"result","scenario":"parked","name":"wake one at a time with 10000 parked, postgres, 1 node(s)","runs":200,"p50Ms":10.056,"p95Ms":11.658,"p99Ms":12.247,"statementsPerRun":22}
+{"kind":"result","scenario":"parked","name":"1000 answers found by the scan only, postgres, 1 node(s)","runs":1000,"seconds":24.345}
+{"kind":"result","scenario":"parked","name":"1000 waiting in memory, postgres, 1 node(s)","runs":1000,"kbPerRun":32.114}

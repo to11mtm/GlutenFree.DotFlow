@@ -1,0 +1,10 @@
+{"kind":"machine","command":"due --store sqlite --out benchmarks/results/2026-12-27","smoke":false,"at":"2026-12-27T02:01:48.4401595\u002B00:00","commit":"d3da03b","cpu":"AMD64 Family 25 Model 97 Stepping 2, AuthenticAMD","logicalProcessors":32,"memoryGb":63.2,"os":"Microsoft Windows 10.0.22631","runtime":".NET 10.0.11","serverGc":true,"build":"Release"}
+{"kind":"result","scenario":"due","name":"nothing due, 100 parked, sqlite","calls":50,"p50Ms":0.538,"p95Ms":0.608,"maxMs":2.806,"allocatedKbPerCall":179.527,"statementsPerCall":1}
+{"kind":"result","scenario":"due","name":"all due, 100 parked, sqlite","calls":50,"p50Ms":0.602,"p95Ms":0.64,"maxMs":3.966,"allocatedKbPerCall":192.63,"statementsPerCall":1}
+{"kind":"result","scenario":"due","name":"orphan scan, 100 parked, sqlite","calls":50,"p50Ms":0.124,"p95Ms":0.18,"maxMs":0.19,"allocatedKbPerCall":12.007,"statementsPerCall":1}
+{"kind":"result","scenario":"due","name":"nothing due, 10000 parked, sqlite","calls":50,"p50Ms":1.474,"p95Ms":2.652,"maxMs":3.069,"allocatedKbPerCall":179.515,"statementsPerCall":1}
+{"kind":"result","scenario":"due","name":"all due, 10000 parked, sqlite","calls":50,"p50Ms":9.578,"p95Ms":10.585,"maxMs":14.237,"allocatedKbPerCall":205.55,"statementsPerCall":1}
+{"kind":"result","scenario":"due","name":"orphan scan, 10000 parked, sqlite","calls":50,"p50Ms":2.754,"p95Ms":3.038,"maxMs":3.084,"allocatedKbPerCall":12.007,"statementsPerCall":1}
+{"kind":"result","scenario":"due","name":"nothing due, 100000 parked, sqlite","calls":50,"p50Ms":16.93,"p95Ms":19.123,"maxMs":24.719,"allocatedKbPerCall":179.51,"statementsPerCall":1}
+{"kind":"result","scenario":"due","name":"all due, 100000 parked, sqlite","calls":50,"p50Ms":92.384,"p95Ms":105.457,"maxMs":106.234,"allocatedKbPerCall":205.213,"statementsPerCall":1}
+{"kind":"result","scenario":"due","name":"orphan scan, 100000 parked, sqlite","calls":50,"p50Ms":31.574,"p95Ms":39.894,"maxMs":43.088,"allocatedKbPerCall":11.835,"statementsPerCall":1}

@@ -6,6 +6,8 @@ behind those guides, not how to use the product.
 
 What recent feature branches added, one page per step: [change pages](changes/README.md).
 
+How fast it is, what limits it and what to do about it: [performance analysis](performance-analysis.md).
+
 Everything here was written from the source at commit `7b8011e` (branch `feature/FSL`). The overview (00) has been
 updated since, and its header says for what. Each page
 names its source files at the top. When code and docs disagree, trust the code, then fix the page.

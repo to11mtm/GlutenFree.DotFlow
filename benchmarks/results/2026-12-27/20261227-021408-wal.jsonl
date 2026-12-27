@@ -1,0 +1,5 @@
+{"kind":"machine","command":"wal --out benchmarks/results/2026-12-27","smoke":false,"at":"2026-12-27T02:14:08.1612957\u002B00:00","commit":"d3da03b","cpu":"AMD64 Family 25 Model 97 Stepping 2, AuthenticAMD","logicalProcessors":32,"memoryGb":63.2,"os":"Microsoft Windows 10.0.22631","runtime":".NET 10.0.11","serverGc":true,"build":"Release"}
+{"kind":"result","scenario":"wal","name":"a file","outcome":"wal, later connections: wal, synchronous 2"}
+{"kind":"result","scenario":"wal","name":"a file, while somebody writes","outcome":"wal, later connections: wal, synchronous 2"}
+{"kind":"result","scenario":"wal","name":"a named in-memory database, shared cache","outcome":"memory, later connections: memory, synchronous 2"}
+{"kind":"result","scenario":"wal","name":"a named in-memory database, shared cache, while somebody writes","outcome":"memory, later connections: memory, synchronous 2"}
