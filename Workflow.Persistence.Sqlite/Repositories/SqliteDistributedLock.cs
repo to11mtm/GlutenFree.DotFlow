@@ -9,6 +9,7 @@ using LinqToDB.Async;
 using LinqToDB.Data;
 using Workflow.Persistence.Abstractions;
 using Workflow.Persistence.Sqlite.Data;
+using Workflow.Persistence.Sqlite.Data.Entities;
 
 /// <summary>
 /// <see cref="IDistributedLock"/> over the <c>distributed_locks</c> table. "Now" is SQLite's own
@@ -45,22 +46,26 @@ public sealed class SqliteDistributedLock : IDistributedLock
         // when its reader is disposed, which the driver doesn't retry: contention would throw "locked".
         await using var tx = await db.BeginTransactionAsync(ct).ConfigureAwait(false);
 
-        // SQL, because linq2db has no upsert with a condition, and one statement must decide who gets the lock.
-        var acquired = await db.ExecuteAsync<long?>(
-            $"""
-            INSERT INTO distributed_locks (name, owner_id, fencing_token, expires_at)
-            VALUES (@name, @owner, 1, {SqliteFunctions.UnixMillisecondsSql} + @length)
-            ON CONFLICT (name) DO UPDATE SET
-                owner_id = excluded.owner_id,
-                fencing_token = distributed_locks.fencing_token + 1,
-                expires_at = excluded.expires_at
-            WHERE distributed_locks.expires_at <= {SqliteFunctions.UnixMillisecondsSql}
-            RETURNING fencing_token;
-            """,
-            ct,
-            new DataParameter("name", name),
-            new DataParameter("owner", owner),
-            new DataParameter("length", length)).ConfigureAwait(false);
+        // Takes over a lease that has expired, or adds the row of a new name.
+        var taken = await db.DistributedLocks
+            .Where(l => l.Name == name && l.ExpiresAt <= SqliteFunctions.UnixMilliseconds())
+            .Set(l => l.OwnerId, owner)
+            .Set(l => l.FencingToken, l => l.FencingToken + 1)
+            .Set(l => l.ExpiresAt, () => SqliteFunctions.UnixMilliseconds() + length)
+            .UpdateWithOutputAsync((_, l) => l.FencingToken)
+            .ToListAsync(ct)
+            .ConfigureAwait(false);
+        long? acquired = taken is [var next] ? next : null;
+        if (acquired is null && await db.DistributedLocks
+            .InsertOrUpdateAsync(
+                () => new DistributedLockEntity { Name = name, OwnerId = owner, FencingToken = 1, ExpiresAt = SqliteFunctions.UnixMilliseconds() + length },
+                null,
+                ct)
+            .ConfigureAwait(false) == 1)
+        {
+            acquired = 1;
+        }
+
         await tx.CommitAsync(ct).ConfigureAwait(false);
         return acquired is { } token
             ? new DistributedLockLease(name, token, (more, c) => RenewAsync(name, owner, token, more, c), c => ReleaseAsync(name, owner, token, c))

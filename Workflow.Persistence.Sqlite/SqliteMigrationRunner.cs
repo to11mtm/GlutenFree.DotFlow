@@ -65,6 +65,7 @@ public static class SqliteMigrationRunner
         await using var conn = new SqliteConnection(connectionString);
         await conn.OpenAsync(ct).ConfigureAwait(false);
         await using var cmd = conn.CreateCommand();
+        // A setting of the file, not a query, so there is nothing for linq2db to do.
         cmd.CommandText = "PRAGMA journal_mode=WAL;";
         await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
     }

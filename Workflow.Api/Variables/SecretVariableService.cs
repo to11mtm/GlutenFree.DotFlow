@@ -149,8 +149,7 @@ public sealed class SecretVariableService : ISecretVariableCatalog
 
         if (scope.Kind == VariableScopeKind.Workflow && scope.WorkflowId is { } workflowId)
         {
-            var definition = await repository.GetByIdAsync(workflowId, ct).ConfigureAwait(false);
-            return definition is not null && DeclaresSecret(definition, name);
+            return (await this.DeclaredSecretsAsync(workflowId, ct).ConfigureAwait(false)).Contains(name);
         }
 
         if (this.declaredAnywhere is not { } cached || this.clock() - cached.At > DeclarationCacheTtl)
@@ -161,7 +160,7 @@ public sealed class SecretVariableService : ISecretVariableCatalog
                 var batch = await repository.GetAllAsync(new WorkflowFilter(), new Pagination(page, 200), ct).ConfigureAwait(false);
                 foreach (var definition in batch.Items)
                 {
-                    names.UnionWith(definition.Variables.Values.Where(v => v.IsSecret).Select(v => v.Name));
+                    names.UnionWith(SecretNamesOf(definition));
                 }
 
                 if (batch.Items.Count < 200)
@@ -174,6 +173,18 @@ public sealed class SecretVariableService : ISecretVariableCatalog
         }
 
         return cached.Names.Contains(name);
+    }
+
+    /// <summary>The names that one workflow declares secret. They ignore case.</summary>
+    /// <param name="workflowId">The workflow.</param>
+    /// <param name="ct">A cancellation token.</param>
+    /// <returns>The names; none when there is no such workflow.</returns>
+    public async Task<IReadOnlySet<string>> DeclaredSecretsAsync(Guid workflowId, CancellationToken ct = default)
+    {
+        var definition = this.workflows() is { } repository
+            ? await repository.GetByIdAsync(workflowId, ct).ConfigureAwait(false)
+            : null;
+        return SecretNamesOf(definition).ToHashSet(StringComparer.OrdinalIgnoreCase);
     }
 
     /// <summary>Forgets the cached workflow declarations (a workflow was saved).</summary>
@@ -275,8 +286,8 @@ public sealed class SecretVariableService : ISecretVariableCatalog
         return affected;
     }
 
-    private static bool DeclaresSecret(WorkflowDefinition definition, string name)
-        => definition.Variables.Values.Any(v => v.IsSecret && string.Equals(v.Name, name, StringComparison.OrdinalIgnoreCase));
+    private static IEnumerable<string> SecretNamesOf(WorkflowDefinition? definition)
+        => definition is null ? Enumerable.Empty<string>() : definition.Variables.Values.Where(v => v.IsSecret).Select(v => v.Name);
 
     private async Task UpdateAsync(VariableScope scope, string name, Action<SecretVariableState> change, string by, string action, CancellationToken ct)
     {

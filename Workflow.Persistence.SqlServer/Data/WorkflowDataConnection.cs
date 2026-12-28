@@ -1,0 +1,66 @@
+﻿// <copyright file="WorkflowDataConnection.cs" company="GlutenFree">
+// Copyright (c) GlutenFree. All rights reserved.
+// </copyright>
+
+namespace Workflow.Persistence.SqlServer.Data;
+
+using LinqToDB;
+using LinqToDB.Data;
+using Workflow.Persistence.SqlServer.Data.Entities;
+
+/// <summary>
+/// 🗄️ Linq2Db DataConnection for SQL Server with typed table accessors~ ✨💖
+/// </summary>
+public class WorkflowDataConnection : DataConnection
+{
+    /// <summary>
+    /// Initializes a new instance of the <see cref="WorkflowDataConnection"/> class~ 🔌.
+    /// </summary>
+    /// <param name="options">The Linq2Db data connection options.</param>
+    public WorkflowDataConnection(DataOptions options)
+        : base(options)
+    {
+    }
+
+    /// <summary>Gets the <c>workflows</c> table~ 📋.</summary>
+    public ITable<WorkflowEntity> Workflows => this.GetTable<WorkflowEntity>();
+
+    /// <summary>Gets the <c>workflow_revisions</c> table.</summary>
+    public ITable<WorkflowRevisionEntity> WorkflowRevisions => this.GetTable<WorkflowRevisionEntity>();
+
+    /// <summary>Gets the <c>audit_log</c> table.</summary>
+    public ITable<AuditEntity> AuditLog => this.GetTable<AuditEntity>();
+
+    /// <summary>Gets the <c>run_waits</c> table.</summary>
+    public ITable<RunWaitEntity> RunWaits => this.GetTable<RunWaitEntity>();
+
+    /// <summary>Gets the <c>execution_ownership</c> table.</summary>
+    public ITable<ExecutionOwnerEntity> ExecutionOwners => this.GetTable<ExecutionOwnerEntity>();
+
+    /// <summary>Gets the <c>distributed_locks</c> table.</summary>
+    public ITable<DistributedLockEntity> DistributedLocks => this.GetTable<DistributedLockEntity>();
+
+    /// <summary>Gets the <c>table_catalog</c> table.</summary>
+    public ITable<TableCatalogEntity> TableCatalog => this.GetTable<TableCatalogEntity>();
+
+    /// <summary>Gets the <c>webhook_registrations</c> table.</summary>
+    public ITable<WebhookRegistrationEntity> WebhookRegistrations => this.GetTable<WebhookRegistrationEntity>();
+
+    /// <summary>Gets the <c>db_connections</c> table.</summary>
+    public ITable<DbConnectionEntity> DbConnections => this.GetTable<DbConnectionEntity>();
+
+    /// <summary>Gets the <c>completion_notices</c> table.</summary>
+    public ITable<CompletionNoticeEntity> CompletionNotices => this.GetTable<CompletionNoticeEntity>();
+
+    /// <summary>Gets the <c>executions</c> table~ 📊.</summary>
+    public ITable<ExecutionEntity> Executions => this.GetTable<ExecutionEntity>();
+
+    /// <summary>Gets the <c>execution_nodes</c> table~ 🌸.</summary>
+    public ITable<ExecutionNodeEntity> ExecutionNodes => this.GetTable<ExecutionNodeEntity>();
+
+    /// <summary>Gets the <c>variables</c> table~ 💾.</summary>
+    public ITable<VariableEntity> Variables => this.GetTable<VariableEntity>();
+
+    /// <summary>Gets the <c>blobs</c> table~ 🗃️.</summary>
+    public ITable<BlobEntity> Blobs => this.GetTable<BlobEntity>();
+}

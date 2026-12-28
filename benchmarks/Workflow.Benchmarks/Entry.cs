@@ -13,6 +13,7 @@ internal static class Entry
         {
             ["shapes"] = ("one run at a time: 1, 10 and 100 nodes in a row, 100 side by side, a loop over 1,000 items", RunScenarios.ShapesAsync),
             ["concurrency"] = ("many runs at once: 1, 8, 32 and 128", RunScenarios.ConcurrencyAsync),
+            ["matrix"] = ("every store with every shape and load, to compare the stores; 'table <folder>' makes tables of it", RunScenarios.MatrixAsync),
             ["sustained"] = ("the same load for minutes: what the 60 seconds that finished executors stay do to a busy server", RunScenarios.SustainedAsync),
             ["payload"] = ("outputs of 1 KB, 100 KB and 5 MB through 10 nodes", RunScenarios.PayloadAsync),
             ["echo"] = ("builtin.passthrough in a row: does each one store the same amount?", RunScenarios.EchoAsync),
@@ -27,12 +28,13 @@ internal static class Entry
             ["due"] = ("the scans for due waits and for orphans, with 100 to 100,000 parked runs", StoreScenarios.DueAsync),
             ["history"] = ("lists, details and counts with 10,000 and 500,000 runs of history", StoreScenarios.HistoryAsync),
             ["variables"] = ("reading the stored variables at the start of a run", StoreScenarios.VariablesAsync),
+            ["writes"] = ("saving variables and taking locks, by one and by many", StoreScenarios.WritesAsync),
             ["api"] = ("the whole API host in memory: start, execute/sync, status, and what it does when idle", ApiScenarios.ApiAsync),
         };
 
         if (args.Length == 0 || args[0] is "list" or "--help")
         {
-            Console.WriteLine("dotnet run -c Release --project benchmarks/Workflow.Benchmarks -- <scenario> [--store none,sqlite,sqlite-wal,postgres] [--smoke] [--out folder]\n");
+            Console.WriteLine("dotnet run -c Release --project benchmarks/Workflow.Benchmarks -- <scenario> [--store none,sqlite,sqlite-wal,postgres,sqlserver] [--smoke] [--out folder]\n");
             foreach (var (name, (what, _)) in scenarios)
             {
                 Console.WriteLine($"  {name,-12} {what}");
@@ -40,7 +42,13 @@ internal static class Entry
 
             Console.WriteLine($"  {"micro",-12} small pieces of the engine, with BenchmarkDotNet; its own options, such as --filter *Ancestry*");
             Console.WriteLine($"  {"compare",-12} compare <before> <after>: two result files, or two folders with them");
+            Console.WriteLine($"  {"table",-12} table <folder or files>: the results of matrix as Markdown tables");
             return 0;
+        }
+
+        if (args[0] == "table")
+        {
+            return Table.Run(args[1..]);
         }
 
         if (args[0] == "compare")

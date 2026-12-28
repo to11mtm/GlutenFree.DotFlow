@@ -366,7 +366,7 @@ public sealed class ExecutorCheckpointTests : TestKit
 
         history.Ends.Select(e => e.State).Contains(ExecutionState.Completed).Should().Be(stillOwned);
         variables.Verify(
-            v => v.SetVariableAsync(Moq.It.IsAny<VariableScope>(), "v", Moq.It.IsAny<object?>(), Moq.It.IsAny<CancellationToken>()),
+            v => v.SetVariablesAsync(Moq.It.IsAny<VariableScope>(), Moq.It.Is<IReadOnlyDictionary<string, object?>>(d => d.ContainsKey("v")), Moq.It.IsAny<CancellationToken>()),
             stillOwned ? Moq.Times.AtLeastOnce() : Moq.Times.Never());
     }
 

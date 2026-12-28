@@ -155,7 +155,8 @@ public class InMemoryExecutionHistory : IExecutionHistoryRepository
         lock (this.sync)
         {
             return Task.FromResult<IReadOnlyList<ExecutionRecord>>(
-                this.runs.Values.Where(r => r.State == state && r.StartedAt < startedBefore).OrderBy(r => r.StartedAt).Take(limit).ToList());
+                this.runs.Values.Where(r => r.State == state && r.StartedAt < startedBefore).OrderBy(r => r.StartedAt).Take(limit)
+                    .Select(r => r with { Inputs = null, Outputs = null }).ToList());
         }
     }
 
@@ -172,7 +173,7 @@ public class InMemoryExecutionHistory : IExecutionHistoryRepository
                 .OrderByDescending(r => r.StartedAt)
                 .ToList();
             return Task.FromResult(new PagedResult<ExecutionRecord>(
-                all.Skip(pagination.Skip).Take(pagination.PageSize).ToList(), all.Count, pagination.Page, pagination.PageSize));
+                all.Skip(pagination.Skip).Take(pagination.PageSize).Select(r => r with { Inputs = null, Outputs = null }).ToList(), all.Count, pagination.Page, pagination.PageSize));
         }
     }
 

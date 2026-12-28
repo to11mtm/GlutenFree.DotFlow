@@ -25,7 +25,7 @@ Choose with `DataProtection:KeyStorage`:
 
 | Option | Where the keys live | Safe for |
 | --- | --- | --- |
-| **`PersistenceStore`** *(default)* | One key ring in the configured persistence store's blobs (`settings/dataprotection-keys.xml`), shared by every server | restarts, containers, several servers, as long as blobs are durable: SQLite with a file, Postgres, or NATS with JetStream on disk |
+| **`PersistenceStore`** *(default)* | One key ring in the configured persistence store's blobs (`settings/dataprotection-keys.xml`), shared by every server | restarts, containers, several servers, as long as blobs are durable: SQLite with a file, Postgres, SQL Server, or NATS with JetStream on disk |
 | **`Folder`** | `DataProtection:KeysPath`, e.g. a mounted volume | restarts, and several servers if they share the folder |
 | **`Default`** ⚠️ | ASP.NET's own default: the user profile, or `~/.aspnet/DataProtection-Keys` | a single machine whose profile survives. **Dangerous** in containers or with more than one server: keys can vanish on a restart, or differ between servers |
 
@@ -102,7 +102,9 @@ Each stored variable has a **secret mode**:
 ### How it's stored
 
 - The value is encrypted with the Data Protection keys above (`dp:v1:` + ciphertext), and each
-  write replaces the previous version.
+  write replaces the previous version in one step: a run that starts meanwhile gets the old value or
+  the new one, and if the write fails, the old value stays
+  ([how](architecture/changes/secret-replacement.md)).
 - Each variable's mode and its who/when trail are kept in the persistence store
   (`settings/secret-variables.json`). The variable tables themselves didn't change.
 
@@ -111,7 +113,7 @@ Each stored variable has a **secret mode**:
 ## Webhook signing secrets
 
 The secret that checks a webhook's signature (`secretKey`) is encrypted with the keys above
-(`dp:v1:` + ciphertext) before it reaches the database, in SQLite and Postgres alike.
+(`dp:v1:` + ciphertext) before it reaches the database, in SQLite, Postgres and SQL Server alike.
 
 - **Write-only:** `/api/webhooks` responses show `••••••` in place of a secret. To change one, send a
   new `secretKey` with `PUT /api/webhooks/{webhookId}`. Leaving it out, or sending the mask back,

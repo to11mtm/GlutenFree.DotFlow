@@ -282,20 +282,20 @@ owns it, and no node of a resumable run starts before its checkpoint is saved.
 | 3 | **Keep `__incomingBranches__` out of node records** and store each input once | 4 copies of each value | Small | Low. Old records stay as they are |
 | 4 | **SQLite: write-ahead logging and one writer per process**, for all writes and not only the history | 6 to 9 → 125 runs/s | Medium | Medium. Two more files next to the database, which backups must include; not for network drives |
 | 5 | **Loop and branch records: limit how many are under way, and log the lost ones** (`SubGraphExecutor.QueuePersistNode`) | A run can be saved as ended before they are; failures are silent | Small | Low |
-| 6 | **Save node records together** in one background writer. Whoever waits for a record still waits for its commit | Half the statements, a third more runs/s; SQLite 250 runs/s with #4 | Medium | Medium. Needs several writers on Postgres, and a small batch must not wait |
+| 6 | **Done** ([fewer round trips](changes/sql-round-trips.md)). **Save node records together** in one background writer. Whoever waits for a record still waits for its commit | Half the statements, a third more runs/s; SQLite 250 runs/s with #4 | Medium | Medium. Needs several writers on Postgres, and a small batch must not wait |
 | 7 | **`execute/sync`: wait for the end event**, and poll only as a fallback | 62 ms for a run of 3 to 6 ms | Medium | Low. In a cluster the event comes from another node |
 | 8 | **Checkpoints: save only what is new** since the last one | 100 nodes 118 instead of 16 ms; 5 MB 5.3 s | Large | High. New format, and resuming has to put the parts together. The save itself must stay before the node starts |
 | 9 | **The scan for due waits: ask again at once after a full batch** | 40 runs a second at most | Small | Low |
 | 10 | **Retention** for runs, node records, variable versions and delivered notices, off by default | Nothing is ever deleted | Medium | The owner has to decide what may go |
 | 11 | **Drop the snapshot of a finished run**, once its record is saved | Nothing reads it | Small | Low |
 | 12 | **Shorten the 60 seconds** of finished executors, once their record is saved | 27 KB per run, 4 GB at full speed | Small | Medium. Many tests rely on it. #1, which had to come first, is done |
-| 13 | **Read stored variables with one query** | 50 variables: 35 ms per start | Small | Low |
+| 13 | **Done** ([fewer round trips](changes/sql-round-trips.md)). **Read stored variables with one query** | 50 variables: 35 ms per start | Small | Low |
 | 14 | **Cluster: skip two writes.** The end is written twice, and an ownership check protects only the in-memory snapshot | N + 17 statements | Small | Medium. The second end is a safety net; do it only if the first one failed |
 | 15 | **State a pool size** per server in the settings and docs | All 100 connections used by one server | Small | Low |
 | 16 | **An index on workflow and start time**, and no exact count for long lists | 35 to 55 ms at 500,000 runs | Small | Low. Not urgent |
 | 17 | **Cache by workflow id and revision** what is derived from a definition | 1.2 ms and 4 MB for 100 nodes | Medium | Low. Not urgent |
 
-#1 and #2 are done. #3 is small and next. #4 decides whether SQLite is good for more than a trial.
+#1, #2, #6 and #13 are done. #3 is small and next. #4 decides whether SQLite is good for more than a trial.
 
 ## What a laptop can't tell
 

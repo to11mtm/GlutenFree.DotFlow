@@ -80,24 +80,58 @@ public interface IExecutionHistoryRepository
     /// <param name="startedBefore">The time (exclusive).</param>
     /// <param name="limit">The most runs to return.</param>
     /// <param name="ct">Cancellation token.</param>
-    /// <returns>The runs, oldest first.</returns>
+    /// <returns>The runs, oldest first, without their inputs and outputs, like <see cref="GetExecutionSummaryAsync"/>.</returns>
     Task<IReadOnlyList<ExecutionRecord>> GetExecutionsInStateAsync(
         ExecutionState state,
         DateTimeOffset startedBefore,
         int limit,
         CancellationToken ct = default);
 
-    /// <summary>Gets an execution record by ID. Returns <c>null</c> if not found~ 🔍.</summary>
+    /// <summary>
+    /// Gets an execution record by ID, with its inputs and outputs, which can be megabytes. Returns <c>null</c> if not found~ 🔍.
+    /// If you don't need them, use <see cref="GetExecutionSummaryAsync"/>.
+    /// </summary>
     Task<ExecutionRecord?> GetExecutionAsync(Guid executionId, CancellationToken ct = default);
 
-    /// <summary>Gets a filtered, paginated list of executions for a given workflow~ 📄.</summary>
+    /// <summary>
+    /// Gets everything about a run but its inputs and outputs: they are <c>null</c> here even if there are some, so don't conclude anything
+    /// from that. Like the full record, it has all that was saved before the call.
+    /// </summary>
+    /// <param name="executionId">The run.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns>The run, or <c>null</c>.</returns>
+    async Task<ExecutionRecord?> GetExecutionSummaryAsync(Guid executionId, CancellationToken ct = default)
+        => await GetExecutionAsync(executionId, ct).ConfigureAwait(false) is { } record ? record with { Inputs = null, Outputs = null } : null;
+
+    /// <summary>Gets several runs like <see cref="GetExecutionSummaryAsync"/>. Fails as a whole if one of them can't be read.</summary>
+    /// <param name="executionIds">The runs.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns>Those that exist, by id.</returns>
+    async Task<IReadOnlyDictionary<Guid, ExecutionRecord>> GetExecutionSummariesAsync(IReadOnlyCollection<Guid> executionIds, CancellationToken ct = default)
+    {
+        var found = new Dictionary<Guid, ExecutionRecord>();
+        foreach (var id in executionIds.Distinct())
+        {
+            if (await GetExecutionSummaryAsync(id, ct).ConfigureAwait(false) is { } run)
+            {
+                found.Add(id, run);
+            }
+        }
+
+        return found;
+    }
+
+    /// <summary>Gets a filtered, paginated list of executions for a given workflow, like <see cref="FindExecutionsAsync"/>~ 📄.</summary>
     Task<PagedResult<ExecutionRecord>> GetExecutionsForWorkflowAsync(
         Guid workflowId,
         ExecutionFilter filter,
         Pagination pagination,
         CancellationToken ct = default) => FindExecutionsAsync(workflowId, filter, pagination, ct);
 
-    /// <summary>Gets a filtered, paginated list of the runs of one workflow or of all, newest first.</summary>
+    /// <summary>
+    /// Gets a filtered, paginated list of the runs of one workflow or of all, newest first. Without their inputs and outputs, which are
+    /// <c>null</c> here even if there are some: <see cref="GetExecutionAsync"/> has them.
+    /// </summary>
     /// <param name="workflowId">The workflow; <c>null</c> for all.</param>
     /// <param name="filter">The filter.</param>
     /// <param name="pagination">The page.</param>
@@ -109,10 +143,25 @@ public interface IExecutionHistoryRepository
         Pagination pagination,
         CancellationToken ct = default);
 
-    /// <summary>Records a node-level execution event (insert or upsert)~ 🌸.</summary>
+    /// <summary>
+    /// Records a node-level execution event~ 🌸. Each call adds a record. It returns when the record is saved; a store may save those of
+    /// several calls together.
+    /// </summary>
     Task RecordNodeExecutionAsync(NodeExecutionRecord nodeRecord, CancellationToken ct = default);
 
-    /// <summary>Gets all node execution records for a given execution~ 📋.</summary>
+    /// <summary>
+    /// Gets all node execution records for a given execution, with what went in and came out of each~ 📋. If you only need to know how they went,
+    /// use <see cref="GetNodeStatesAsync"/>.
+    /// </summary>
     Task<IReadOnlyList<NodeExecutionRecord>> GetNodeExecutionsAsync(Guid executionId, CancellationToken ct = default);
+
+    /// <summary>Gets how the nodes of a run went: an entry for each record, in the same order as <see cref="GetNodeExecutionsAsync"/>.</summary>
+    /// <param name="executionId">The run.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns>The states.</returns>
+    async Task<IReadOnlyList<NodeState>> GetNodeStatesAsync(Guid executionId, CancellationToken ct = default)
+        => (await GetNodeExecutionsAsync(executionId, ct).ConfigureAwait(false))
+            .Select(n => new NodeState(n.NodeId, n.State, n.StartedAt, n.CompletedAt))
+            .ToList();
 }
 

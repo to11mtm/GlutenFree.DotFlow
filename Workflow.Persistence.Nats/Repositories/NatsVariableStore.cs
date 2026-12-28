@@ -4,6 +4,9 @@
 
 namespace Workflow.Persistence.Nats.Repositories;
 
+using NATS.Client.Core;
+using NATS.Client.JetStream;
+using NATS.Client.JetStream.Models;
 using NATS.Client.KeyValueStore;
 using Workflow.Persistence.Abstractions;
 using Workflow.Persistence.Models;
@@ -22,12 +25,16 @@ using Workflow.Persistence.Nats.Internal;
 /// </list>
 /// Each <c>SetVariableAsync</c> call creates a new NATS KV revision (version). The
 /// <see cref="NatsVariableDocument.Version"/> field is the sequential 1-based version counter.
+/// <see cref="ReplaceVariableAsync"/> starts again at 1.
 /// NATS KV <c>PurgeAsync</c> is used for <see cref="DeleteVariableAsync"/> (removes all revisions).
 /// </remarks>
 public sealed class NatsVariableStore : IVariableStore
 {
     /// <summary>NATS KV bucket name for variables~ 💾.</summary>
     public const string BucketName = "WF_VARIABLES";
+
+    // The most subjects that the server puts into one answer.
+    private const int SubjectsPerPage = 100_000;
 
     private readonly INatsKVStore _store;
 
@@ -81,6 +88,30 @@ public sealed class NatsVariableStore : IVariableStore
                 throw written.Error;
             }
         }
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// The client's key-value API can only write a value or purge, not both. So this publishes the value to the key's
+    /// subject itself, with the header with which a purge drops what was before it: the server does both in one step.
+    /// </remarks>
+    public async Task ReplaceVariableAsync(VariableScope scope, string name, object? value, CancellationToken ct = default)
+    {
+        var now = DateTimeOffset.UtcNow.ToString("O");
+        var doc = NatsJsonHelper.Serialize(new NatsVariableDocument(
+            Value: value,
+            ValueTypeName: value is null ? "null" : value.GetType().FullName ?? "unknown",
+            Version: 1,
+            CreatedAt: now,
+            UpdatedAt: now));
+
+        // Whatever is there goes, so it doesn't matter who wrote last. A SetVariableAsync at the same time notices the new revision.
+        var ack = await _store.JetStreamContext.PublishAsync(
+            $"$KV.{_store.Bucket}.{BuildKey(scope, name)}",
+            doc,
+            headers: new NatsHeaders { ["Nats-Rollup"] = "sub" },
+            cancellationToken: ct).ConfigureAwait(false);
+        ack.EnsureSuccess();
     }
 
     /// <inheritdoc/>
@@ -143,13 +174,8 @@ public sealed class NatsVariableStore : IVariableStore
         var prefix = BuildScopePrefix(scope);
         var result = new Dictionary<string, object?>();
 
-        await foreach (var key in _store.GetKeysAsync(cancellationToken: ct).ConfigureAwait(false))
+        foreach (var key in await GetKeysAsync(prefix, ct).ConfigureAwait(false))
         {
-            if (!key.StartsWith(prefix, StringComparison.Ordinal))
-            {
-                continue;
-            }
-
             var varName = ExtractNameFromKey(key, prefix);
             var entry = await GetLatestEntryAsync(key, scope, varName, ct).ConfigureAwait(false);
 
@@ -222,6 +248,29 @@ public sealed class NatsVariableStore : IVariableStore
         catch (NatsKVKeyNotFoundException)
         {
             return null;
+        }
+    }
+
+    /// <summary>
+    /// The keys that start with a prefix, also deleted ones. From the stream itself, because <c>GetKeysAsync</c> of the
+    /// bucket reads message by message, and misses a key whose message is replaced meanwhile.
+    /// </summary>
+    private async Task<List<string>> GetKeysAsync(string prefix, CancellationToken ct)
+    {
+        var subjectPrefix = $"$KV.{_store.Bucket}.";
+        var keys = new List<string>();
+        while (true)
+        {
+            var stream = await _store.JetStreamContext.GetStreamAsync(
+                $"KV_{_store.Bucket}",
+                new StreamInfoRequest { SubjectsFilter = $"{subjectPrefix}{prefix}>", Offset = keys.Count },
+                ct).ConfigureAwait(false);
+            var page = stream.Info.State.Subjects;
+            keys.AddRange((page?.Keys ?? Enumerable.Empty<string>()).Select(subject => subject[subjectPrefix.Length..]));
+            if (page is null || page.Count < SubjectsPerPage)
+            {
+                return keys;
+            }
         }
     }
 
