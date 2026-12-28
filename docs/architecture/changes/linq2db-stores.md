@@ -4,6 +4,8 @@ Some stores in `Workflow.Persistence.Sqlite` and `Workflow.Persistence.Postgres`
 the project's data access library is linq2db. They now work like their neighbours. What they do, the tables and the stored formats
 haven't changed, and there is no migration.
 
+Four statements stayed SQL then. They have been replaced since, see [the last raw SQL](linq2db-postgres-sqlite.md).
+
 ## How a store works
 
 ```mermaid
@@ -13,11 +15,10 @@ flowchart LR
     Db -->|"tables, e.g. RunWaits"| Entities["Entity classes in Data/Entities"]
     Db -->|"BeginTransactionAsync, if there are several statements"| Tx[Transaction]
     Entities --> Query["LINQ: Where, Set, UpdateAsync"]
-    Functions["SqliteFunctions, PostgresFunctions: database clock, lower"] --> Query
-    Raw["Kept SQL: db.ExecuteAsync"] --> Database[(Database)]
-    Query --> Database
+    Functions["SqliteFunctions, PostgresFunctions: database clock, lower, advisory locks"] --> Query
+    Query --> Database[(Database)]
     Tx --> Database
-    Db --> Raw
+    Query -->|"ToSqlQuery, several at once"| Batch["StatementBatch (Postgres)"] --> Database
 ```
 
 A conditional write is one statement, and its affected-row count is the answer. If it takes more than one, the store holds the
@@ -25,23 +26,28 @@ lock of the run's row in `executions` (Postgres) or of the database (SQLite) mea
 
 ## The stores
 
-| Store | What it uses now | What stayed SQL, and why |
-| --- | --- | --- |
-| `ExecutionOwnershipStore` (both) | LINQ; `InsertOrUpdateAsync` without an update to create a row only once | Nothing |
-| `RunWaitStore` (both) | LINQ in a transaction that locks the run first. The upsert with a condition is an update, then an insert if there is no row; both under the lock | Nothing |
-| `DistributedLock` (both) | LINQ to renew and release, with the database's clock | The statement that acquires: an upsert with a condition, which linq2db can't write. No lock is held at that point, so it has to be one statement. SQLite holds its write lock, but uses the same statement |
-| `SqliteWorkflowTableCatalog` | LINQ, `InsertOrUpdateAsync` | Nothing |
-| `PostgresWorkflowTableCatalog` | LINQ to list and remove | The upsert: its conflict is on an index on `lower(...)`, which linq2db can't name |
-| `PostgresWebhookRegistrationRepository` | LINQ to read, update and delete | The insert, for the same reason |
-| `PostgresDbConnectionRegistry` | LINQ to read and delete | The upsert, for the same reason |
+| Store | How it uses linq2db |
+| --- | --- |
+| `ExecutionOwnershipStore` (both) | LINQ; `InsertOrUpdateAsync` without an update to create a row only once |
+| `RunWaitStore` (both) | LINQ in a transaction that locks the run first. The upsert with a condition is an update, then an insert if there is no row; both under the lock |
+| `DistributedLock` (both) | LINQ with the database's clock. To acquire: an update of a lease that has ended, then `InsertOrUpdateAsync` without an update for a new name |
+| `SqliteWorkflowTableCatalog` | LINQ, `InsertOrUpdateAsync` |
+| `PostgresWorkflowTableCatalog` | LINQ; `UniqueIndex` for the upsert, because linq2db can't name an index on `lower(...)` as the conflict |
+| `PostgresWebhookRegistrationRepository` | LINQ; `UniqueIndex` for the insert |
+| `PostgresDbConnectionRegistry` | LINQ; `UniqueIndex` for the upsert |
+| `PostgresVariableStore` | LINQ; `StatementBatch` sends the locks of the names and the insert together |
 
-The migration runners and the health checks (`SELECT 1`) keep their SQL; they aren't stores.
+The migration lock and the health checks use linq2db too. `PRAGMA journal_mode` in the SQLite runner is a setting and stays.
 
 ## For whoever writes the next store
 
 | Topic | What to know |
 | --- | --- |
 | Insert only if absent | `InsertOrUpdateAsync(insert, null)` is `ON CONFLICT (primary key) DO NOTHING`; it returns 1 or 0. The entity needs `[PrimaryKey]` |
+| Insert only if there is no such row | Take the values from a list: `new[] { id }.AsQueryable(db, ids => ids.Parameterize()).Where(id => !table.Any(…)).Into(table)`. **From `db.SelectQuery(() => …)`, linq2db drops the `Where` without an error** and always inserts |
+| Postgres: an index on an expression decides | `UniqueIndex`: update, insert if there was no row, and update again if the index refuses the insert. Not in a transaction, which would be lost with the refusal |
+| Postgres: several statements in one round trip | `db.ExecuteTogetherAsync(statements)` with `ToSqlQuery()` of each. All or none. linq2db has no `ToSqlQuery()` for deletes |
+| Postgres: a lock without a row | `PostgresFunctions.LockUntilCommit`. It has to be a statement of its own before those that rely on it, not a part of them: a statement sees what was committed when it began, before it waited |
 | Upsert | `InsertOrUpdateAsync(insert, update)` is one statement, but takes no condition. `InsertOrReplaceAsync` doesn't write the key columns, so a changed casing would be lost |
 | `Merge` | Not supported for SQLite. On Postgres, two at once can fail with a duplicate key, which `ON CONFLICT` doesn't |
 | SQLite transactions | `BeginTransactionAsync()` takes the write lock at once (`BEGIN IMMEDIATE`). With `IsolationLevel.ReadUncommitted` it doesn't |

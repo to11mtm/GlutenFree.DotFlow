@@ -31,6 +31,23 @@ public abstract class DistributedLockContract
     }
 
     [Fact]
+    public async Task Of_many_who_want_a_lease_that_has_ended_exactly_one_gets_it()
+    {
+        var name = Unique();
+        var lease = (await Lock.TryAcquireAsync(name, Long))!;
+        for (var round = 0; round < 10; round++)
+        {
+            await lease.ReleaseAsync();
+
+            var results = await Task.WhenAll(Enumerable.Range(0, 24).Select(_ => Task.Run(() => Lock.TryAcquireAsync(name, Long))));
+
+            var next = results.Where(r => r is not null).Should().ContainSingle().Subject!;
+            next.FencingToken.Should().Be(lease.FencingToken + 1);
+            lease = next;
+        }
+    }
+
+    [Fact]
     public async Task Held_lease_blocks_until_released_then_can_be_taken()
     {
         var name = Unique();

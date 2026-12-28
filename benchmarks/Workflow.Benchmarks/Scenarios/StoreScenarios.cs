@@ -173,6 +173,47 @@ internal static class StoreScenarios
         }
     }
 
+    /// <summary>Saving variables and taking locks. Runs of workflows that do nothing, as in matrix, do neither.</summary>
+    public static async Task WritesAsync(Options options, Report report)
+    {
+        var seconds = options.Number("seconds", 2, 1);
+        for (var pass = 1; pass <= options.Number("passes", 3, 1); pass++)
+        {
+            foreach (var kind in options.List("store", "postgres,sqlserver,sqlserver-snapshot,sqlite"))
+            {
+                await using var store = await Store.OpenAsync(kind);
+                var variables = store.Provider!.Variables;
+                var locks = store.Provider.Locks!;
+                async Task CallAsync(string name, int atOnce, Func<int, Task> call)
+                    => report.Add($"{name}, {atOnce} at once, {kind}, pass {pass}", await Measure.CallsAtOnceAsync(atOnce, TimeSpan.FromSeconds(seconds), call));
+
+                foreach (var atOnce in options.Numbers("at-once", kind.StartsWith("sqlite", StringComparison.Ordinal) ? "1,4" : "1,32", "1,2"))
+                {
+                    foreach (var count in new[] { 1, 10 })
+                    {
+                        var values = Enumerable.Range(0, count).ToDictionary(i => $"v{i}", i => (object?)$"value {i}");
+                        var own = Enumerable.Range(0, atOnce).Select(_ => VariableScope.ForWorkflow(Guid.NewGuid())).ToArray();
+                        await CallAsync($"set {count}, own scope", atOnce, i => variables.SetVariablesAsync(own[i], values));
+                        if (atOnce > 1)
+                        {
+                            await CallAsync($"set {count}, same scope", atOnce, _ => variables.SetVariablesAsync(own[0], values));
+                        }
+                    }
+
+                    var scopes = Enumerable.Range(0, atOnce).Select(_ => VariableScope.ForWorkflow(Guid.NewGuid())).ToArray();
+                    await CallAsync("replace", atOnce, i => variables.ReplaceVariableAsync(scopes[i], "secret", "value"));
+
+                    var names = Enumerable.Range(0, atOnce).Select(_ => $"lock-{Guid.NewGuid():N}").ToArray();
+                    await CallAsync("take and release a lock", atOnce, async i => await (await locks.TryAcquireAsync(names[i], TimeSpan.FromMinutes(1)))!.ReleaseAsync());
+
+                    var held = $"held-{Guid.NewGuid():N}";
+                    await locks.TryAcquireAsync(held, TimeSpan.FromHours(1));
+                    await CallAsync("ask for a held lock", atOnce, _ => locks.TryAcquireAsync(held, TimeSpan.FromMinutes(1)));
+                }
+            }
+        }
+    }
+
     private static Task SeedParkedAsync(Store store, int from, int to)
     {
         // Checkpoints of 4 KB: a small workflow with small values.

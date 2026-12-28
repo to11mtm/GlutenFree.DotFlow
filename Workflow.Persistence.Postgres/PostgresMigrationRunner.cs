@@ -5,8 +5,11 @@
 namespace Workflow.Persistence.Postgres;
 
 using FluentMigrator.Runner;
+using LinqToDB;
+using LinqToDB.Async;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
+using Workflow.Persistence.Postgres.Data;
 using Workflow.Persistence.Postgres.Migrations;
 
 /// <summary>
@@ -31,15 +34,9 @@ public static class PostgresMigrationRunner
     {
         // Unpooled, so closing it ends the session and frees the lock.
         var lockConnectionString = new NpgsqlConnectionStringBuilder(connectionString) { Pooling = false }.ConnectionString;
-        await using var lockConnection = new NpgsqlConnection(lockConnectionString);
-        await lockConnection.OpenAsync(ct).ConfigureAwait(false);
-        await using (var acquire = lockConnection.CreateCommand())
-        {
-            acquire.CommandText = "SELECT pg_advisory_lock(@key)";
-            acquire.CommandTimeout = 0; // another node may be running a long migration
-            acquire.Parameters.AddWithValue("key", MigrationLockKey);
-            await acquire.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
-        }
+        await using var lockConnection = new WorkflowDataConnectionFactory(lockConnectionString).Create();
+        lockConnection.CommandTimeout = 0; // another node may be running a long migration
+        await lockConnection.SelectAsync(() => PostgresFunctions.LockForSession(MigrationLockKey), ct).ConfigureAwait(false);
 
         using var serviceProvider = BuildMigratorServices(connectionString);
         var runner = serviceProvider.GetRequiredService<IMigrationRunner>();
