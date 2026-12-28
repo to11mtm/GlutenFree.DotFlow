@@ -35,6 +35,27 @@ public sealed class SqliteVariableStoreTests : VariableStoreContract, IAsyncLife
         File.Delete(this.path);
     }
 
+    /// <summary>The earlier versions only go together with the write of the new one.</summary>
+    [Fact]
+    public async Task A_replacement_that_fails_changes_nothing()
+    {
+        await this.Provider.Variables.SetVariableAsync(VariableScope.Global, "kept", "first");
+        await this.Provider.Variables.SetVariableAsync(VariableScope.Global, "kept", "second");
+        await using (var conn = new SqliteConnection(this.provider!.ConnectionString))
+        {
+            await conn.OpenAsync();
+            await using var cmd = conn.CreateCommand();
+            cmd.CommandText = "CREATE TRIGGER refuse BEFORE INSERT ON variables BEGIN SELECT RAISE(ABORT, 'refused'); END";
+            await cmd.ExecuteNonQueryAsync();
+        }
+
+        var replace = () => this.Provider.Variables.ReplaceVariableAsync(VariableScope.Global, "kept", "third");
+
+        await replace.Should().ThrowAsync<SqliteException>().WithMessage("*refused*");
+        (await this.Provider.Variables.GetVariableHistoryAsync(VariableScope.Global, "kept"))
+            .Select(v => v.Value!.ToString()).Should().Equal("first", "second");
+    }
+
     /// <summary>Such rows are from before writes at the same time were put in order.</summary>
     [Fact]
     public async Task Of_two_old_rows_with_one_version_the_later_one_counts_everywhere()

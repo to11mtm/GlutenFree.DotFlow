@@ -130,6 +130,38 @@ public sealed class PostgresVariableStore : IVariableStore
     }
 
     /// <inheritdoc/>
+    public async Task ReplaceVariableAsync(VariableScope scope, string name, object? value, CancellationToken ct = default)
+    {
+        await using var db = _factory.Create();
+        var (scopeKind, scopeId) = GetScopeColumns(scope);
+        var now = DateTimeOffset.UtcNow;
+        var entity = new VariableEntity
+        {
+            ScopeKind = scopeKind,
+            ScopeId = scopeId,
+            Name = name,
+            Value = value is not null ? JsonSerializer.Serialize(value, JsonOptions) : null,
+            ValueType = value is null ? "null" : value.GetType().FullName ?? value.GetType().Name,
+            Version = 1,
+            CreatedAt = now,
+            UpdatedAt = now,
+        };
+
+        // Takes its turn like the other writers, so that the delete also sees the version of one that was just before it.
+        await using var tx = await db.BeginTransactionAsync(ct).ConfigureAwait(false);
+        await db.ExecuteAsync(
+            "SELECT pg_advisory_xact_lock(hashtextextended(@variable, 0));",
+            ct,
+            new DataParameter("variable", $"variable {scopeKind} {scopeId} {name}")).ConfigureAwait(false);
+        await db.Variables
+            .Where(v => v.ScopeKind == scopeKind && v.ScopeId == scopeId && v.Name == name)
+            .DeleteAsync(token: ct)
+            .ConfigureAwait(false);
+        await db.InsertAsync(entity, token: ct).ConfigureAwait(false);
+        await tx.CommitAsync(ct).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc/>
     public async Task<VariableEntry?> GetVariableAsync(
         VariableScope scope,
         string name,

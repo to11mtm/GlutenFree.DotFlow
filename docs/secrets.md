@@ -102,7 +102,9 @@ Each stored variable has a **secret mode**:
 ### How it's stored
 
 - The value is encrypted with the Data Protection keys above (`dp:v1:` + ciphertext), and each
-  write replaces the previous version.
+  write replaces the previous version in one step: a run that starts meanwhile gets the old value or
+  the new one, and if the write fails, the old value stays
+  ([how](architecture/changes/secret-replacement.md)).
 - Each variable's mode and its who/when trail are kept in the persistence store
   (`settings/secret-variables.json`). The variable tables themselves didn't change.
 

@@ -117,6 +117,34 @@ public sealed class SqliteVariableStore : IVariableStore
     }
 
     /// <inheritdoc/>
+    public async Task ReplaceVariableAsync(VariableScope scope, string name, object? value, CancellationToken ct = default)
+    {
+        await using var db = _factory.Create();
+        var (scopeKind, scopeId) = GetScopeColumns(scope);
+        var now = DateTimeOffset.UtcNow.ToString("O");
+        var entity = new VariableEntity
+        {
+            ScopeKind = scopeKind,
+            ScopeId = scopeId,
+            Name = name,
+            Value = value is not null ? JsonSerializer.Serialize(value, JsonOptions) : null,
+            ValueType = value is null ? "null" : value.GetType().FullName ?? value.GetType().Name,
+            Version = 1,
+            CreatedAt = now,
+            UpdatedAt = now,
+        };
+
+        // Takes the write lock, like above.
+        await using var tx = await db.BeginTransactionAsync(ct).ConfigureAwait(false);
+        await db.Variables
+            .Where(v => v.ScopeKind == scopeKind && v.ScopeId == scopeId && v.Name == name)
+            .DeleteAsync(token: ct)
+            .ConfigureAwait(false);
+        await db.InsertAsync(entity, token: ct).ConfigureAwait(false);
+        await tx.CommitAsync(ct).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc/>
     public async Task<VariableEntry?> GetVariableAsync(
         VariableScope scope,
         string name,
