@@ -4,7 +4,8 @@ Some store methods sent a query for each row. With a database on another machine
 
 | Call | Commands before | Now |
 | --- | --- | --- |
-| Read all variables of a scope, twice at the start of every run | 1, and 1 for each variable | 1 |
+| Read all variables of a scope, twice at the start of every run | 1, and 1 for each variable | 1, or a part of one (Postgres) |
+| Read a workflow, twice at the start of every run | 1 | 1, or a part of one (Postgres) |
 | Save the variables that a node sets, for each scope | 2 for each variable, and a commit | 3, and a commit |
 | Take the notices that are due | 1, and 2 for each notice | 1 (SQLite: a look first, so that it takes the write lock only if there are some) |
 | Purge a workflow | 12 with one run, 132 with 25 | 12 |
@@ -41,6 +42,37 @@ Three things differ from Akka.Persistence.Sql:
 
 A batch is only split up if the database refused it **before the commit**. After a commit without an answer the records may be there, and would be doubled.
 
+## Reads at the same time share a query (Postgres)
+
+Every start of a run reads its workflow twice, the global variables and those of its workflow. With hundreds of runs at once, those are hundreds of
+small queries. [ReadQueue](../../../Workflow.Persistence/ReadQueue.cs) puts up to 25 of them into one. The idea is from
+[a draft for Akka.Persistence.Sql](https://github.com/akkadotnet/Akka.Persistence.Sql/pull/434) that does it for snapshots.
+
+```mermaid
+sequenceDiagram
+    participant A as Run 1
+    participant B as Runs 2 to 9
+    participant Q as Queue
+    participant D as Postgres
+    A->>Q: workflow a
+    Q->>D: a
+    B->>Q: workflows a, b, c
+    Note over Q: all readers are busy: these wait
+    D-->>Q: a
+    Q-->>A: a
+    Q->>D: a, b, c in one query
+    D-->>Q: a, b, c
+    Q-->>B: each its own
+```
+
+- **It isn't a cache.** A call only joins a query that hasn't started yet, so it sees whatever was saved before it. That is why workflow `a` is read again above.
+- **Nothing waits for company.** With few runs, each read is a query of its own, as before. There are 4 readers for workflows and 4 for variables.
+- Every call gets an answer, also for an id that doesn't exist. A workflow that can't be read fails only those who asked for it.
+- In a cluster, each server has its own queue.
+- SQLite doesn't have it. It is in the same process, so there is no way to save.
+
+It fits reads by id that many do at the same time. It doesn't fit lists, or reads in a transaction: those must see what their own transaction wrote.
+
 ## Also fixed
 
 - **Searching workflows by tag.** Postgres filtered after paging, so pages were short or empty and the total counted all workflows. SQLite also found tags that only
@@ -75,6 +107,18 @@ at times, so compare within a row only.
 | Postgres, one run with 100 nodes side by side, p50 | **13 ms** | **17 ms** |
 | Postgres, one run with 100 nodes in a row, p50 | 30 ms | 29 ms |
 
-- One run at a time is no faster on Postgres, and one with many nodes side by side is a little slower.
+The shared reads by themselves, against the version just before them. 10 variables in each scope, 256 runs at once:
+
+| | Before | After |
+| --- | ---: | ---: |
+| One workflow, runs/s | 1,512 to 1,520 | 2,184 to 2,209 |
+| 400 workflows, runs/s | 2,003 to 2,085 | 2,165 to 2,656 |
+| 400 workflows, statements per run | 9.1 | 5.8 |
+| 400 workflows, 3 servers in one process, statements per run | 15.1 | 12.2 |
+| The same, runs/s | 1,355 to 1,357 | 1,321 to 1,524 |
+| 400 workflows, **one run at a time**, p50 | 6.9 to 7.1 ms | 7.2 to 7.7 ms |
+
+- For a cluster this shows fewer statements, but not more speed: all three servers shared one machine with the database.
+- One run at a time is no faster on Postgres, and the shared reads add about 0.3 ms to it. One run with many nodes side by side is a little slower too (first table).
 - With 4 writers, runs at 128 at once were saved after 309 to 373 ms. 16 were no better than 8.
 - SQLite is still slow. [Write-ahead logging](../performance-analysis.md#recommendations) for all writes is the next step there.

@@ -496,7 +496,7 @@ FluentMigrator applies them in `InitializeAsync`. They are in `Migrations/` of e
 
 ### Queries: linq2db is the rule
 
-SQL stores use `WorkflowDataConnectionFactory.Create()`, one connection per call, with the tables of `WorkflowDataConnection` and the entity classes in
+SQL stores use `WorkflowDataConnectionFactory.Create()`, one connection per call (or per batch, for what goes through a `WriteQueue` or `ReadQueue`), with the tables of `WorkflowDataConnection` and the entity classes in
 `Data/Entities`. Raw SQL is only for what linq2db can't express without losing atomicity: today, taking a lock (also the one for writers of a variable in
 Postgres), and in Postgres an upsert whose conflict is on an index on `lower(...)`. Then only that statement is SQL, it runs through the same connection, and a comment says why.
 The pitfalls are listed in [linq2db stores](changes/linq2db-stores.md#for-whoever-writes-the-next-store).
