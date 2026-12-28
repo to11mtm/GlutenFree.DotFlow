@@ -63,6 +63,14 @@ internal sealed class TimedHistory : IExecutionHistoryRepository
     public Task<ExecutionRecord?> GetExecutionAsync(Guid executionId, CancellationToken ct = default)
         => Probe.TimeAsync("history.get", () => inner.GetExecutionAsync(executionId, ct));
 
+    public Task<ExecutionRecord?> GetExecutionSummaryAsync(Guid executionId, CancellationToken ct = default)
+        => Probe.TimeAsync("history.summary", () => inner.GetExecutionSummaryAsync(executionId, ct));
+
+    public Task<IReadOnlyDictionary<Guid, ExecutionRecord>> GetExecutionSummariesAsync(IReadOnlyCollection<Guid> executionIds, CancellationToken ct = default)
+        => inner.GetExecutionSummariesAsync(executionIds, ct);
+
+    public Task<IReadOnlyList<NodeState>> GetNodeStatesAsync(Guid executionId, CancellationToken ct = default) => inner.GetNodeStatesAsync(executionId, ct);
+
     public Task<PagedResult<ExecutionRecord>> FindExecutionsAsync(Guid? workflowId, ExecutionFilter filter, Pagination pagination, CancellationToken ct = default)
         => inner.FindExecutionsAsync(workflowId, filter, pagination, ct);
 
