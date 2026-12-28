@@ -22,7 +22,7 @@ using Xunit;
 /// <summary>
 /// 🧪 Phase 3.3.b.0 — Palette rendering/search + drag-to-create (AddNodeCommand) specs~ ✨.
 /// </summary>
-public sealed class PaletteTests : TestContext
+public sealed class PaletteTests : UiTestContext
 {
     public PaletteTests() => this.JSInterop.Mode = JSRuntimeMode.Loose;
 
@@ -42,7 +42,7 @@ public sealed class PaletteTests : TestContext
             new("builtin.http.request", "HTTP Request", "HTTP", "d", "🌐", "1.0.0"),
             new("builtin.condition", "Condition", "Control Flow", "d", "◇", "1.0.0"));
 
-        var cut = this.RenderComponent<ModulePalette>();
+        var cut = this.Render<ModulePalette>();
 
         cut.WaitForAssertion(() => cut.Markup.Should().Contain("HTTP").And.Contain("Control Flow"));
         cut.Markup.Should().Contain("HTTP Request").And.Contain("Condition");
@@ -55,7 +55,7 @@ public sealed class PaletteTests : TestContext
             new("builtin.http.request", "HTTP Request", "HTTP", "makes requests", "🌐", "1.0.0"),
             new("builtin.log", "Log", "Core", "logs stuff", "📝", "1.0.0"));
 
-        var cut = this.RenderComponent<ModulePalette>();
+        var cut = this.Render<ModulePalette>();
         cut.WaitForAssertion(() => cut.Markup.Should().Contain("HTTP Request"));
 
         cut.Find(".df-palette__search input").Input("log");

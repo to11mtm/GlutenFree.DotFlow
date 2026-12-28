@@ -27,7 +27,7 @@ using Xunit;
 /// in the upload dialog, and the Trusted publishers page (server entries locked, saves send only the
 /// editable ones, reasons shown when refused).
 /// </summary>
-public sealed class ModuleTrustUiTests : TestContext
+public sealed class ModuleTrustUiTests : UiTestContext
 {
     private const string View = """
         {
@@ -62,7 +62,7 @@ public sealed class ModuleTrustUiTests : TestContext
             Trust = new ModuleTrustDto(status, publisher, "ABCD", null, new List<string> { "why it isn't verified" }, DateTimeOffset.UtcNow),
         };
 
-        var cut = this.RenderComponent<ModuleCard>(p => p.Add(x => x.Module, module));
+        var cut = this.Render<ModuleCard>(p => p.Add(x => x.Module, module));
 
         var badge = cut.Find("[data-testid=trust-sample\\.log]");
         badge.TextContent.Should().Be(label);
@@ -76,7 +76,7 @@ public sealed class ModuleTrustUiTests : TestContext
     [Fact]
     public void ABuiltInModuleCard_HasNoTrustBadge()
     {
-        var cut = this.RenderComponent<ModuleCard>(p => p.Add(x => x.Module, new ModuleSummaryDto("builtin.log", "Log", "Test", "d", "📝", "1.0.0")));
+        var cut = this.Render<ModuleCard>(p => p.Add(x => x.Module, new ModuleSummaryDto("builtin.log", "Log", "Test", "d", "📝", "1.0.0")));
 
         cut.FindAll("[data-testid^=trust-]").Should().BeEmpty();
     }
@@ -93,7 +93,7 @@ public sealed class ModuleTrustUiTests : TestContext
             Trust = new ModuleTrustDto(status, "Acme Modules", "ABCD", status == "verified" ? "pinnedCertificate" : null, new List<string>(), DateTimeOffset.UtcNow),
         };
         var handler = FakeHttpMessageHandler.Json(JsonSerializer.Serialize(result, ApiHttp.Json));
-        var cut = this.RenderComponent<UploadDialog>(p => p.Add(x => x.Modules, new ModulesClient(handler.CreateClient())));
+        var cut = this.Render<UploadDialog>(p => p.Add(x => x.Modules, new ModulesClient(handler.CreateClient())));
 
         cut.FindComponent<InputFile>().UploadFiles(InputFileContent.CreateFromText("PK", "sample.wfmod"));
         cut.Find("[data-testid=upload-submit]").Click();
@@ -106,7 +106,7 @@ public sealed class ModuleTrustUiTests : TestContext
     public void ThePublishersPage_LocksServerEntries_AndSavesOnlyTheEditableOnes()
     {
         var handler = this.UsePublishersApi();
-        var cut = this.RenderComponent<TrustedPublishersSettings>();
+        var cut = this.Render<TrustedPublishersSettings>();
         cut.WaitForAssertion(() => cut.FindAll("[data-testid=tp-publishers-1]").Should().ContainSingle());
 
         cut.Find("[data-testid=tp-locked-publishers-0]").TextContent.Should().Contain("server's configuration");
@@ -135,7 +135,7 @@ public sealed class ModuleTrustUiTests : TestContext
         {
             Content = new StringContent("""{"title":"One or more validation errors occurred.","status":400,"errors":{"publishers":["Publisher 1: the thumbprint must be a SHA-256 (64 hex digits) or SHA-1 (40 hex digits) thumbprint."]}}""", System.Text.Encoding.UTF8, "application/problem+json"),
         });
-        var cut = this.RenderComponent<TrustedPublishersSettings>();
+        var cut = this.Render<TrustedPublishersSettings>();
         cut.WaitForAssertion(() => cut.FindAll("[data-testid=tp-save]").Should().ContainSingle());
 
         cut.Find("[data-testid=tp-save]").Click();

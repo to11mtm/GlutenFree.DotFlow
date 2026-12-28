@@ -17,7 +17,7 @@ using Xunit;
 /// A node has a history row per run (each loop iteration, each retry attempt). Every row can be
 /// opened, and a failed attempt that was retried is marked.
 /// </summary>
-public sealed class NodeInspectorRunsTests : TestContext
+public sealed class NodeInspectorRunsTests : UiTestContext
 {
     private static readonly DateTimeOffset T0 = new(2026, 11, 11, 12, 0, 0, TimeSpan.Zero);
 
@@ -46,7 +46,7 @@ public sealed class NodeInspectorRunsTests : TestContext
         };
         var selected = new List<string>();
 
-        var cut = this.RenderComponent<NodeInspector>(p => p
+        var cut = this.Render<NodeInspector>(p => p
             .Add(x => x.Nodes, nodes)
             .Add(x => x.OnSelect, (string id) => selected.Add(id)));
 
@@ -77,7 +77,7 @@ public sealed class NodeInspectorRunsTests : TestContext
             Run(1, "Completed", 4) with { LoopId = "inner", ScopePath = "outer#3/inner#1" },
         };
 
-        var cut = this.RenderComponent<NodeInspector>(p => p.Add(x => x.Nodes, nodes));
+        var cut = this.Render<NodeInspector>(p => p.Add(x => x.Nodes, nodes));
 
         cut.FindAll("[data-testid=node-scope]").Select(e => e.TextContent)
             .Should().Equal("#1 › #1", "#2 › #1", "#3 › #1", "#3 › #1");

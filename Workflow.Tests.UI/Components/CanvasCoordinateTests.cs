@@ -17,7 +17,7 @@ using Xunit;
 /// coordinates, because offset coordinates are relative to the event target (a node/port when
 /// hovering one), which snapped the ghost to the top-left corner~ ✨.
 /// </summary>
-public sealed class CanvasCoordinateTests : TestContext
+public sealed class CanvasCoordinateTests : UiTestContext
 {
     public CanvasCoordinateTests()
     {
@@ -41,7 +41,7 @@ public sealed class CanvasCoordinateTests : TestContext
             .SetResult(new ViewportRect(1200, 800, 200, 50));
 
         var doc = TwoNodeDoc();
-        var cut = this.RenderComponent<CanvasView>(p => p
+        var cut = this.Render<CanvasView>(p => p
             .Add(x => x.Document, doc)
             .Add(x => x.Selection, new SelectionState())
             .Add(x => x.Commands, new CommandStack(doc)));
@@ -71,7 +71,7 @@ public sealed class CanvasCoordinateTests : TestContext
     {
         // Loose JS returns default(ViewportRect) → width 0 → rect unknown → offset fallback.
         var doc = TwoNodeDoc();
-        var cut = this.RenderComponent<CanvasView>(p => p
+        var cut = this.Render<CanvasView>(p => p
             .Add(x => x.Document, doc)
             .Add(x => x.Selection, new SelectionState())
             .Add(x => x.Commands, new CommandStack(doc)));
@@ -91,7 +91,7 @@ public sealed class CanvasCoordinateTests : TestContext
 
         var doc = TwoNodeDoc();
         var selection = new SelectionState();
-        var cut = this.RenderComponent<CanvasView>(p => p
+        var cut = this.Render<CanvasView>(p => p
             .Add(x => x.Document, doc)
             .Add(x => x.Selection, selection)
             .Add(x => x.Commands, new CommandStack(doc)));
