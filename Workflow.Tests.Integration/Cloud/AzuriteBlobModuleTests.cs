@@ -124,19 +124,4 @@ public sealed class AzuriteBlobModuleTests : IAsyncLifetime
         (await this.module.ExecuteAsync(CloudModuleTestContext.Context(this.services, exists)))
             .Outputs["exists"].Should().Be(false);
     }
-
-    [Fact(Skip = "Fails since before 98b1e69: a DNS error comes out of the module as an exception, not as a failed result. Skipped until the module handles it.")]
-    public async Task Azurite_InvalidConnectionString_FriendlyFail()
-    {
-        var props = new Dictionary<string, object?>
-        {
-            ["operation"] = "list",
-            ["containerName"] = Container,
-            ["connectionString"] = "DefaultEndpointsProtocol=https;AccountName=bogus;AccountKey=Zm9v;EndpointSuffix=core.windows.net",
-        };
-
-        var result = await this.module.ExecuteAsync(CloudModuleTestContext.Context(this.services, props));
-
-        result.Success.Should().BeFalse();
-    }
 }

@@ -8,6 +8,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Azure;
@@ -150,6 +151,12 @@ public sealed class AzureBlobModule : IWorkflowModule
         catch (RequestFailedException ex)
         {
             return ModuleResult.Fail($"🫐 Azure Blob {operation} failed ({ex.Status}/{ex.ErrorCode}): {ex.Message}~ 💔");
+        }
+        catch (AggregateException ex) when (ex.InnerExceptions.Count > 0 && ex.InnerExceptions.All(e => e is RequestFailedException))
+        {
+            // The account can't be reached: after its retries, the SDK throws the errors of all attempts together~
+            return ModuleResult.Fail(
+                $"🫐 Azure Blob {operation} failed after {ex.InnerExceptions.Count} attempts: {ex.InnerExceptions[^1].Message}~ 💔", ex);
         }
         catch (CloudModuleException ex)
         {
