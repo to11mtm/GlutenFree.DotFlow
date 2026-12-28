@@ -16,7 +16,7 @@ using Xunit;
 /// <summary>
 /// 🧪 FanOut clarity K2 — canvas ports surface their schema descriptions as tooltips~ 🔌.
 /// </summary>
-public sealed class PortTooltipTests : TestContext
+public sealed class PortTooltipTests : UiTestContext
 {
     public PortTooltipTests()
     {
@@ -43,7 +43,7 @@ public sealed class PortTooltipTests : TestContext
         var doc = new DesignerDocument { Name = "wf" };
         doc.Nodes.Add(new DesignerNode { Id = "fan", ModuleId = "builtin.fanout", Name = "Fan", Schema = Schema() });
 
-        var cut = this.RenderComponent<CanvasView>(p => p.Add(x => x.Document, doc));
+        var cut = this.Render<CanvasView>(p => p.Add(x => x.Document, doc));
 
         cut.Find("[data-port-in=items]").GetAttribute("title").Should().Contain("each element becomes one parallel run");
         cut.Find("[data-port-out=branch]").GetAttribute("title").Should().Contain("once per item");
@@ -55,7 +55,7 @@ public sealed class PortTooltipTests : TestContext
         var doc = new DesignerDocument { Name = "wf" };
         doc.Nodes.Add(new DesignerNode { Id = "fan", ModuleId = "builtin.fanout", Name = "Fan", Schema = Schema() });
 
-        var cut = this.RenderComponent<CanvasView>(p => p.Add(x => x.Document, doc));
+        var cut = this.Render<CanvasView>(p => p.Add(x => x.Document, doc));
 
         cut.Find("[data-port-out=done]").HasAttribute("title").Should().BeFalse();
     }
@@ -66,7 +66,7 @@ public sealed class PortTooltipTests : TestContext
         var doc = new DesignerDocument { Name = "wf" };
         doc.Nodes.Add(new DesignerNode { Id = "x", ModuleId = "nope", Name = "X", Schema = null });
 
-        var cut = this.RenderComponent<CanvasView>(p => p.Add(x => x.Document, doc));
+        var cut = this.Render<CanvasView>(p => p.Add(x => x.Document, doc));
 
         cut.Find("[data-port-in=input]").HasAttribute("title").Should().BeFalse();
     }

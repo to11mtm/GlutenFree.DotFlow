@@ -20,7 +20,7 @@ using Xunit;
 /// §10.1 — the properties panel explains a <c>{{node.port}}</c> to a node that isn't upstream and
 /// offers "wire it in" and "pass it via a variable"; nothing changes unless one is clicked.
 /// </summary>
-public sealed class NonUpstreamReferencePanelTests : TestContext
+public sealed class NonUpstreamReferencePanelTests : UiTestContext
 {
     public NonUpstreamReferencePanelTests()
     {
@@ -53,7 +53,7 @@ public sealed class NonUpstreamReferencePanelTests : TestContext
         var sel = new SelectionState();
         sel.SelectNode("sink");
         var setVariableSchema = new ModuleSchemaDto(new List<PortDefinitionDto> { Port("value") }, new(), new());
-        var cut = this.RenderComponent<PropertiesPanel>(p => p
+        var cut = this.Render<PropertiesPanel>(p => p
             .Add(x => x.Document, doc)
             .Add(x => x.Selection, sel)
             .Add(x => x.Commands, new CommandStack(doc))

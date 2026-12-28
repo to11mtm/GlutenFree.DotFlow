@@ -15,7 +15,7 @@ using Xunit;
 /// <summary>
 /// 📜 Phase 3.5.4 — bUnit tests for the run-log viewer (level filter, search, copy/download)~ ✨.
 /// </summary>
-public sealed class LogViewerTests : TestContext
+public sealed class LogViewerTests : UiTestContext
 {
     public LogViewerTests() => this.JSInterop.Mode = JSRuntimeMode.Loose;
 
@@ -31,7 +31,7 @@ public sealed class LogViewerTests : TestContext
     }
 
     private IRenderedComponent<LogViewer> Render()
-        => this.RenderComponent<LogViewer>(p => p.Add(x => x.Entries, Sample()));
+        => this.Render<LogViewer>(p => p.Add(x => x.Entries, Sample()));
 
     [Fact]
     public void Logs_RendersAll_ByDefault()

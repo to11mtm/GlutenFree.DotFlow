@@ -33,7 +33,7 @@ using Xunit;
 /// saved with "Remember on this device" must be back before the first page sends its first request,
 /// whichever page that is.
 /// </summary>
-public sealed class SavedCredentialReloadTests : TestContext
+public sealed class SavedCredentialReloadTests : UiTestContext
 {
     private readonly AuthState auth = new();
     private readonly InMemoryLocalStorage storage = new();
@@ -83,7 +83,7 @@ public sealed class SavedCredentialReloadTests : TestContext
         this.storage.Store[key] = saved;
 
         await this.StartAppAsync();
-        var cut = this.RenderComponent<WorkflowList>();
+        var cut = this.Render<WorkflowList>();
 
         cut.WaitForAssertion(() => this.api.Requests.Should().NotBeEmpty());
         this.api.Requests.Select(Credential).Should().OnlyContain(c => c == expected);
@@ -97,7 +97,7 @@ public sealed class SavedCredentialReloadTests : TestContext
         this.storage.Store["dotflow.token"] = "jwt-abc";
 
         await this.StartAppAsync();
-        var cut = this.RenderComponent<Settings>();
+        var cut = this.Render<Settings>();
 
         cut.WaitForAssertion(() => cut.Find("#token").GetAttribute("value").Should().Be("jwt-abc"));
     }
@@ -106,7 +106,7 @@ public sealed class SavedCredentialReloadTests : TestContext
     public async Task Settings_SignsInWithAKey_AndAReloadGoesOnWithTheSession()
     {
         this.UsePageServices("http://localhost");
-        var cut = this.RenderComponent<Settings>();
+        var cut = this.Render<Settings>();
         cut.Find("#apikey").Change("key-abc");
         cut.FindAll("button").Single(b => b.TextContent == "Save credential").Click();
 
@@ -123,7 +123,7 @@ public sealed class SavedCredentialReloadTests : TestContext
     public void Settings_SaysWhenAKeyIsRefused()
     {
         this.UsePageServices("http://localhost");
-        var cut = this.RenderComponent<Settings>();
+        var cut = this.Render<Settings>();
         cut.Find("#apikey").Change("wrong");
         cut.FindAll("button").Single(b => b.TextContent == "Save credential").Click();
 
@@ -140,7 +140,7 @@ public sealed class SavedCredentialReloadTests : TestContext
         await this.StartAppAsync();
         await this.session.SignInAsync("key-abc", remember: false);
 
-        var cut = this.RenderComponent<Settings>();
+        var cut = this.Render<Settings>();
 
         cut.WaitForAssertion(() => cut.Find("[data-testid=settings-session]"));
         this.auth.Token.Should().BeNull();
@@ -156,7 +156,7 @@ public sealed class SavedCredentialReloadTests : TestContext
         this.storage.Store["dotflow.token"] = "jwt-abc";
 
         await this.StartAppAsync();
-        this.RenderComponent<ExecutionMonitor>();
+        this.Render<ExecutionMonitor>();
 
         var headers = await firstRequest.WaitAsync(TimeSpan.FromSeconds(30));
         headers.Should().Contain("/hubs/workflow/negotiate").And.Contain("Authorization: Bearer jwt-abc");
@@ -174,7 +174,7 @@ public sealed class SavedCredentialReloadTests : TestContext
         this.auth.Clear();
 
         await this.StartAppAsync();
-        this.RenderComponent<ExecutionMonitor>();
+        this.Render<ExecutionMonitor>();
         var first = Bearer(await firstRequest.WaitAsync(TimeSpan.FromSeconds(30)));
 
         // The refused start left the connection closed: the next subscription connects again.

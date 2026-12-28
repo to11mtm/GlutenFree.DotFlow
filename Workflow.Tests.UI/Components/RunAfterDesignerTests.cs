@@ -19,7 +19,7 @@ using Xunit;
 /// Plan 09 — drawing and editing run-after edges: drop a wire on a node's body, see a dotted
 /// "after" edge, and switch an edge between Data and Run after in the inspector.
 /// </summary>
-public sealed class RunAfterDesignerTests : TestContext
+public sealed class RunAfterDesignerTests : UiTestContext
 {
     public RunAfterDesignerTests()
     {
@@ -44,7 +44,7 @@ public sealed class RunAfterDesignerTests : TestContext
     }
 
     private IRenderedComponent<CanvasView> Canvas(DesignerDocument doc, CommandStack cmd)
-        => this.RenderComponent<CanvasView>(p => p
+        => this.Render<CanvasView>(p => p
             .Add(x => x.Document, doc)
             .Add(x => x.Selection, new SelectionState())
             .Add(x => x.Commands, cmd));
@@ -85,7 +85,7 @@ public sealed class RunAfterDesignerTests : TestContext
         var doc = Doc(Schema("value"));
         doc.Connections.Add(RunAfterEdges.Create("a", "out", "b"));
 
-        var cut = this.RenderComponent<EdgeLayer>(p => p.Add(x => x.Document, doc).Add(x => x.Selection, new SelectionState()));
+        var cut = this.Render<EdgeLayer>(p => p.Add(x => x.Document, doc).Add(x => x.Selection, new SelectionState()));
 
         cut.Find("[data-edge-kind=RunAfter]").GetAttribute("stroke-dasharray").Should().NotBeNullOrEmpty();
         cut.Markup.Should().Contain(">after<");
@@ -100,7 +100,7 @@ public sealed class RunAfterDesignerTests : TestContext
         selection.SelectConnection(doc.Connections[0].Key);
         var cmd = new CommandStack(doc);
 
-        var cut = this.RenderComponent<PropertiesPanel>(p => p.Add(x => x.Document, doc).Add(x => x.Selection, selection).Add(x => x.Commands, cmd));
+        var cut = this.Render<PropertiesPanel>(p => p.Add(x => x.Document, doc).Add(x => x.Selection, selection).Add(x => x.Commands, cmd));
 
         cut.Find("[data-testid=conn-to]").TextContent.Should().Contain("after (no data)");
         cut.Find("[data-testid=conn-kind-help]").TextContent.Should().Contain("{{a.out}}");

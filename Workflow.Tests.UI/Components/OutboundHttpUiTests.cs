@@ -24,7 +24,7 @@ using Xunit;
 /// Stage 7.3 — the outbound HTTP setup screen (locked fields, saving, validation, address check) and
 /// the designer banner shown while a channel is unconfigured.
 /// </summary>
-public sealed class OutboundHttpUiTests : TestContext
+public sealed class OutboundHttpUiTests : UiTestContext
 {
     private const string View = """
         {
@@ -70,7 +70,7 @@ public sealed class OutboundHttpUiTests : TestContext
     {
         this.UsePolicyApi();
 
-        var cut = this.RenderComponent<OutboundHttpSettings>();
+        var cut = this.Render<OutboundHttpSettings>();
 
         cut.WaitForAssertion(() => cut.FindAll("[data-testid=ob-unconfigured-HttpModule]").Should().ContainSingle());
         cut.FindAll("[data-testid=ob-unconfigured-Scripts]").Should().BeEmpty();
@@ -83,7 +83,7 @@ public sealed class OutboundHttpUiTests : TestContext
     public void Saving_SendsOnlyEditableFields()
     {
         var handler = this.UsePolicyApi();
-        var cut = this.RenderComponent<OutboundHttpSettings>();
+        var cut = this.Render<OutboundHttpSettings>();
         cut.WaitForAssertion(() => cut.FindAll("[data-testid=ob-mode-HttpModule]").Should().ContainSingle());
 
         cut.Find("[data-testid=ob-mode-HttpModule]").Change("InternalOnly");
@@ -108,7 +108,7 @@ public sealed class OutboundHttpUiTests : TestContext
         {
             Content = new StringContent("""{"title":"One or more validation errors occurred.","status":400,"errors":{"policy":["HttpModule: '10.0.0.0/33' isn't an address or address range (e.g. 10.20.0.0/16)."]}}""", System.Text.Encoding.UTF8, "application/problem+json"),
         });
-        var cut = this.RenderComponent<OutboundHttpSettings>();
+        var cut = this.Render<OutboundHttpSettings>();
         cut.WaitForAssertion(() => cut.FindAll("[data-testid=ob-save]").Should().ContainSingle());
 
         cut.Find("[data-testid=ob-save]").Click();
@@ -120,7 +120,7 @@ public sealed class OutboundHttpUiTests : TestContext
     public void CheckingAnAddress_ShowsTheOutcome()
     {
         this.UsePolicyApi(checkJson: """{ "allowed": false, "reason": "127.0.0.1 is an internal address and the mode is PublicOnly", "addresses": [ { "address": "127.0.0.1", "allowed": false, "reason": "internal" } ] }""");
-        var cut = this.RenderComponent<OutboundHttpSettings>();
+        var cut = this.Render<OutboundHttpSettings>();
         cut.WaitForAssertion(() => cut.FindAll("[data-testid=ob-check-run]").Should().ContainSingle());
 
         cut.Find("[data-testid=ob-check-url]").Change("http://localhost/x");
@@ -135,7 +135,7 @@ public sealed class OutboundHttpUiTests : TestContext
     public void APreset_FillsTheModesForReview_KeepsLockedValues_AndSavesOnlyWhenAsked()
     {
         var handler = this.UsePolicyApi();
-        var cut = this.RenderComponent<OutboundHttpSettings>();
+        var cut = this.Render<OutboundHttpSettings>();
         cut.WaitForAssertion(() => cut.FindAll("[data-testid=ob-preset-saas-scripts-locked]").Should().ContainSingle());
         cut.FindAll("[data-preset]").Should().HaveCount(5, "one per mode, plus scripts locked down");
 
@@ -162,7 +162,7 @@ public sealed class OutboundHttpUiTests : TestContext
     public void APreset_ChangesModesOnly_LeavingListsAndMetadata_AndHintsAtWhatToAdd()
     {
         this.UsePolicyApi();
-        var cut = this.RenderComponent<OutboundHttpSettings>();
+        var cut = this.Render<OutboundHttpSettings>();
         cut.WaitForAssertion(() => cut.FindAll("[data-testid=ob-preset-onprem]").Should().ContainSingle());
 
         cut.Find("[data-testid=ob-AllowedHosts-HttpModule]").Change("api.partner.com");
@@ -179,7 +179,7 @@ public sealed class OutboundHttpUiTests : TestContext
     public void UseTheDefault_SaysWhatTheDefaultIs_AndTheChannelShowsWhatSavingWillPutInForce()
     {
         this.UsePolicyApi();
-        var cut = this.RenderComponent<OutboundHttpSettings>();
+        var cut = this.Render<OutboundHttpSettings>();
         cut.WaitForAssertion(() => cut.FindAll("[data-testid=ob-mode-HttpModule]").Should().ContainSingle());
 
         cut.Find("[data-testid=ob-mode-HttpModule] option[value='']").TextContent.Should().Contain("PublicOnly", "nothing sets the default, so it's the unconfigured mode");
@@ -196,7 +196,7 @@ public sealed class OutboundHttpUiTests : TestContext
     public void Discard_PutsBackWhatWasLoaded()
     {
         this.UsePolicyApi();
-        var cut = this.RenderComponent<OutboundHttpSettings>();
+        var cut = this.Render<OutboundHttpSettings>();
         cut.WaitForAssertion(() => cut.FindAll("[data-testid=ob-mode-HttpModule]").Should().ContainSingle());
         cut.FindAll("[data-testid=ob-unsaved]").Should().BeEmpty();
 
@@ -215,7 +215,7 @@ public sealed class OutboundHttpUiTests : TestContext
     public void TheModes_CanBeCompared()
     {
         this.UsePolicyApi();
-        var cut = this.RenderComponent<OutboundHttpSettings>();
+        var cut = this.Render<OutboundHttpSettings>();
         cut.WaitForAssertion(() => cut.FindAll("[data-testid=ob-modes-table]").Should().ContainSingle());
 
         var table = cut.Find("[data-testid=ob-modes-table]").TextContent;
@@ -264,7 +264,7 @@ public sealed class OutboundHttpUiTests : TestContext
         this.Services.AddSingleton<Workflow.UI.Client.Services.IFileDownloader>(new NoopFileDownloader());
         this.Services.AddSingleton(sp => new RealTimeClient(sp.GetRequiredService<ApiClientOptions>(), TestSession.For(sp.GetRequiredService<AuthState>())));
 
-        var cut = this.RenderComponent<Designer>(p => p.Add(x => x.Id, id.ToString()));
+        var cut = this.Render<Designer>(p => p.Add(x => x.Id, id.ToString()));
 
         if (bannerExpected)
         {
