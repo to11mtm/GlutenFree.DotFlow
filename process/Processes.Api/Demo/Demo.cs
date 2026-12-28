@@ -88,6 +88,7 @@ internal static class Demo
             ["Demo:Caller"] = "true",
             ["Mail:Host"] = string.Empty,
             ["Logging:LogLevel:Default"] = "Error",
+            ["Logging:LogLevel:Microsoft.AspNetCore"] = "Error",
         };
     }
 
