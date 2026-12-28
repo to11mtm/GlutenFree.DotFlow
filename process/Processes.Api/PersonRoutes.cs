@@ -150,7 +150,7 @@ internal static class PersonRoutes
 
         try
         {
-            var result = await SystemRoutes.LookUpAgainAsync(catalog, http.User.FindFirstValue(Access.TenantClaim)!, database, task, null, RefreshReason.Person, person, now, ct);
+            var result = await Refresher.RefreshAsync(catalog, database, http.User.FindFirstValue(Access.TenantClaim)!, task, null, RefreshReason.Person, person, now, ct);
             return result.Refused is { } refused ? Problems.Of(refused) : Results.Ok(await ShowAsync((await Store(http, database).ReadAsync(id, ct))!, http, catalog, now, ct));
         }
         catch (Types.TypeException e)

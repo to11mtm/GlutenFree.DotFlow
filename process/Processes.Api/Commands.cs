@@ -8,6 +8,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
+using Processes.Core;
 using Processes.Store;
 using Processes.Types;
 
@@ -21,6 +22,9 @@ internal static class Commands
           system remove <name>                              Switches a system off
           system list                                       Lists the systems
           types check <folder>                              Checks task types, without publishing them
+          person set <local:anna> --name <name> [--email <address>] [--groups local:a,local:b]
+          person erase <local:anna>                         Erases name, address and groups. What they decided stays
+          person list                                       Lists the people
         """;
 
     /// <summary>Runs a command.</summary>
@@ -33,6 +37,11 @@ internal static class Commands
         if (args is ["types", "check", var folder])
         {
             return Check(folder, output);
+        }
+
+        if (args is ["person", ..])
+        {
+            return await PersonAsync(args, settings, output);
         }
 
         if (args is not (["system", "list"] or ["system", "add" or "remove", _, ..]) || (args.Count > 2 && (args[2].StartsWith('-') || args[2].Length > 100)))
@@ -82,6 +91,49 @@ internal static class Commands
         await output.WriteLineAsync(await systems.AddAsync(settings.Tenant, args[2], types, mayPublish, now));
         await output.WriteLineAsync("Keep this key now. It can't be shown again.");
         return 0;
+    }
+
+    private static async Task<int> PersonAsync(IReadOnlyList<string> args, Settings settings, TextWriter output)
+    {
+        var options = new Dictionary<string, string>();
+        for (var i = 3; i + 1 < args.Count && args[i] is "--name" or "--email" or "--groups"; i += 2)
+        {
+            options[args[i]] = args[i + 1];
+        }
+
+        PersonRef? person = null;
+        var good = args is ["person", "list"]
+            || (args is ["person", "erase", var gone] && Names.TryPerson(gone, out person))
+            || (args is ["person", "set", var who, ..] && Names.TryPerson(who, out person) && options.ContainsKey("--name") && args.Count == 3 + (options.Count * 2));
+        var groups = options.GetValueOrDefault("--groups")?.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries) ?? [];
+        if (!good || groups.Any(g => !Names.TryGroup(g, out _)) || (options.TryGetValue("--email", out var email) && !MimeKit.MailboxAddress.TryParse(email, out _)))
+        {
+            await output.WriteLineAsync(Help);
+            return 1;
+        }
+
+        var database = settings.Database();
+        await database.MigrateAsync();
+        var people = new PeopleStore(database, settings.Tenant);
+        switch (args[1])
+        {
+            case "list":
+                foreach (var known in await people.ListAsync(1000))
+                {
+                    await output.WriteLineAsync($"{Names.Of(known.Seat.Person)}  {known.Name}  {known.Email}");
+                }
+
+                return 0;
+            case "erase":
+                var there = await people.EraseAsync(person!);
+                await output.WriteLineAsync(there ? "Erased." : "There is nobody with this id.");
+                return there ? 0 : 1;
+            default:
+                await people.SaveAsync(
+                    new KnownPerson(new Seat(person!, [.. groups.Select(g => Names.TryGroup(g, out var group) ? group : null).OfType<GroupRef>()]), options["--name"], options.GetValueOrDefault("--email")),
+                    TimeProvider.System.GetUtcNow());
+                return 0;
+        }
     }
 
     private static int Check(string folder, TextWriter output)

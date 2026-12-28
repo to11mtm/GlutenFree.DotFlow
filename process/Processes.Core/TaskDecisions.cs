@@ -274,6 +274,20 @@ public static class TaskDecisions
             : new Result([new TaskWorkFinished(now)]);
     }
 
+    /// <summary>Notes what came of telling the caller.</summary>
+    /// <param name="task">The task.</param>
+    /// <param name="result">What came of it.</param>
+    /// <param name="text">Why it was given up.</param>
+    /// <param name="now">The time.</param>
+    /// <returns>What happens. The same again does nothing, and so does giving up what was delivered.</returns>
+    public static Result Told(TaskState task, TellResult result, string? text, DateTimeOffset now)
+    {
+        ArgumentNullException.ThrowIfNull(task);
+        return !task.HasEnded ? No(RefusalKind.Invalid, "It hasn’t ended, so there is nothing to tell.")
+            : task.Told == result || task.Told == TellResult.Delivered ? Result.Nothing
+            : new Result([new TaskCallerTold(now, result, text)]);
+    }
+
     // Whose place the actor takes: their own, or that of somebody who is away.
     private static (Seat? Seat, Result? Refused) SeatFor(TaskState task, Actor actor, PersonRef? onBehalfOf)
     {

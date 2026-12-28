@@ -372,6 +372,74 @@ public abstract class TaskStoreContract
     }
 
     [Fact]
+    public async Task OneMessage_BecomesOnePerPerson_OnceAndAllOrNothing()
+    {
+        var database = await this.OpenAsync();
+        var (store, work) = (new TaskStore(database, "a"), new PendingWork(database));
+        await store.CreateAsync(New(Rules(Ask(1, Anna))), Start);
+        var message = (await work.TakeMessagesAsync(TaskMessages.Mail, 1, TimeSpan.FromMinutes(1), Start)).Should().ContainSingle().Subject;
+        TaskMessages.Read<MailMessage>(message.Json).Version.Should().Be(2, "it was made, and then opened");
+        for (var at = 1; at <= 2; at++)
+        {
+            var failing = new PendingWork(database.Watched(new Watcher { FailAt = at }));
+            await FluentActions.Awaiting(() => failing.SplitAsync(message, TaskMessages.MailTo, ["1", "2"], Start)).Should().ThrowAsync<InvalidOperationException>();
+            (await work.TakeMessagesAsync(TaskMessages.MailTo, 10, TimeSpan.FromMinutes(1), Start)).Should().BeEmpty();
+        }
+
+        var split = await Task.WhenAll(Enumerable.Range(0, 5).Select(_ => Task.Run(() => work.SplitAsync(message, TaskMessages.MailTo, ["1", "2", "3"], Start))));
+        split.Count(s => s).Should().Be(1);
+        (await work.TakeMessagesAsync(TaskMessages.MailTo, 10, TimeSpan.FromMinutes(1), Start)).Select(m => m.Json).Should().BeEquivalentTo("1", "2", "3");
+        (await work.TakeMessagesAsync(TaskMessages.Mail, 10, TimeSpan.FromMinutes(1), Start + TimeSpan.FromDays(1))).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task WhatIsPostponed_IsDueLater_ButNotOnceItHasEnded()
+    {
+        var database = await this.OpenAsync();
+        var (store, work) = (new TaskStore(database, "a"), new PendingWork(database));
+        var (open, ended) = (New(Rules(Ask(1, Anna))), New(Rules(Ask(1, Anna))));
+        await store.CreateAsync(open, Start);
+        await store.CreateAsync(ended, Start);
+        var late = Start + TimeSpan.FromDays(2);
+        var due = await work.TakeDueAsync(10, TimeSpan.FromMinutes(1), late);
+        await store.ChangeAsync(ended.Id, t => TaskDecisions.Answer(t, As(Anna), "approve", null, late), late);
+        foreach (var task in due)
+        {
+            await work.PostponeAsync(task, late + TimeSpan.FromHours(1), default);
+        }
+
+        (await work.TakeDueAsync(10, TimeSpan.FromMinutes(1), late + TimeSpan.FromMinutes(59))).Should().BeEmpty();
+        (await work.TakeDueAsync(10, TimeSpan.FromMinutes(1), late + TimeSpan.FromHours(1))).Should().ContainSingle().Which.Id.Should().Be(open.Id);
+    }
+
+    [Fact]
+    public async Task People_AreFoundByNameAndByGroup_AndCanBeErased()
+    {
+        var database = await this.OpenAsync();
+        var (people, others) = (new PeopleStore(database, "a"), new PeopleStore(database, "b"));
+        KnownPerson Known(PersonRef who, params GroupRef[] groups) => new(new Seat(who, groups), who.Id, $"{who.Id}@example.com");
+        await people.SaveAsync(Known(Anna, Finance, Finance), Start);
+        await people.SaveAsync(Known(Tom), Start);
+        await people.SaveAsync(Known(new PersonRef("ad", Anna.Id), new GroupRef("local", "finance")), Start);
+        await others.SaveAsync(Known(Tom, Finance), Start);
+
+        async Task<IEnumerable<PersonRef>> Of(Audience who) => (await people.OfAsync(who, 100)).Select(p => p.Seat.Person);
+        (await Of(new Audience([Tom], [Finance]))).Should().BeEquivalentTo([Tom, Anna], "the same id or group from elsewhere is somebody else");
+        (await Of(new Audience([Anna, Tom], []))).Should().BeEquivalentTo([Anna, Tom]);
+        (await Of(new Audience([Anna], [Finance]))).Should().Equal(Anna);
+        (await people.OfAsync(new Audience([], [Finance]), 100)).Single().Seat.Groups.Should().Equal(Finance);
+
+        await people.SaveAsync(Known(Anna) with { Name = "Anna B.", Email = null }, Start);
+        (await Of(new Audience([], [Finance]))).Should().BeEmpty("she left the group");
+        (await people.OfAsync(Audience.Of(Anna), 1)).Should().ContainSingle().Which.Should().Match<KnownPerson>(p => p.Name == "Anna B." && p.Email == null);
+
+        (await people.EraseAsync(Tom)).Should().BeTrue();
+        (await people.EraseAsync(Tom)).Should().BeFalse();
+        (await Of(Audience.Of(Tom))).Should().BeEmpty();
+        (await others.OfAsync(Audience.Of(Tom), 1)).Should().ContainSingle("that is another tenant's");
+    }
+
+    [Fact]
     public async Task WhatIsDue_GoesToOneTakerEach()
     {
         var database = await this.OpenAsync();

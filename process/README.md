@@ -13,11 +13,12 @@ Plans: [the whole](../docs/architecture/plans/12-process-engine-solution.md), [c
 | `Processes.Templates` | What people see: turns a template and values into blocks to show. No dependencies |
 | `Processes.Core` | The rules of tasks: who may decide, when enough people did, what a rejection does, several tasks about one subject, looking up again who decides. No database and no clock |
 | `Processes.Types` | Task types: who decides, what they see and what follows, as [files](api.md#task-types) |
-| `Processes.Api` | The [API](api.md) for systems and people |
+| `Processes.Api` | The [API](api.md) for systems and people, and the [workers](work.md) that send answers, mails and reminders |
 | `Processes.Store` | Keeps tasks on Postgres or SQLite: [how it works](store.md) |
 | `Processes.Tests` | Tests of templates, rules and types. The shared template examples are the ones of the mock-up |
 | `Processes.Tests.Store` | Tests of the store, on both databases. Postgres needs Docker |
-| `Processes.Tests.Api` | Tests of the API, with the real server |
+| `Processes.Tests.Api` | Tests of the API and the workers, with the real server |
+| `Processes.Tests.DotFlow` | The whole way with a real DotFlow server, while both are killed. Not in the solution: [how to run it](work.md#tests) |
 | `Processes.Measure` | Measures how fast the store is |
 
 ```powershell

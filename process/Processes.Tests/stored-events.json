@@ -11,5 +11,6 @@
   {"name":"decided","json":{"at":"2027-01-14T09:00:00+00:00","outcome":"approve","agrees":true}},
   {"name":"work-finished","json":{"at":"2027-01-14T09:00:00+00:00"}},
   {"name":"withdrawn","json":{"at":"2027-01-14T09:00:00+00:00","by":null,"reason":"not needed"}},
-  {"name":"replaced","json":{"at":"2027-01-14T09:00:00+00:00","newer":"11111111-2222-3333-4444-555555555555"}}
+  {"name":"replaced","json":{"at":"2027-01-14T09:00:00+00:00","newer":"11111111-2222-3333-4444-555555555555"}},
+  {"name":"caller-told","json":{"at":"2027-01-14T09:00:00+00:00","result":"givenUp","text":"The caller answered 404."}}
 ]

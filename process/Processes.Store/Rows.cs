@@ -154,6 +154,49 @@ internal sealed class SystemRow
     public long? DisabledAt { get; set; }
 }
 
+/// <summary>A person.</summary>
+[Table("people")]
+internal sealed class PersonRow
+{
+    [PrimaryKey(0), Column("tenant", CanBeNull = false)]
+    public string Tenant { get; set; } = string.Empty;
+
+    [PrimaryKey(1), Column("provider", CanBeNull = false)]
+    public string Provider { get; set; } = string.Empty;
+
+    [PrimaryKey(2), Column("id", CanBeNull = false)]
+    public string Id { get; set; } = string.Empty;
+
+    [Column("name", CanBeNull = false)]
+    public string Name { get; set; } = string.Empty;
+
+    [Column("email"), Nullable]
+    public string? Email { get; set; }
+
+    [Column("changed_at", CanBeNull = false)]
+    public long ChangedAt { get; set; }
+}
+
+/// <summary>That a person is in a group.</summary>
+[Table("person_groups")]
+internal sealed class PersonGroupRow
+{
+    [PrimaryKey(0), Column("tenant", CanBeNull = false)]
+    public string Tenant { get; set; } = string.Empty;
+
+    [PrimaryKey(1), Column("provider", CanBeNull = false)]
+    public string Provider { get; set; } = string.Empty;
+
+    [PrimaryKey(2), Column("id", CanBeNull = false)]
+    public string Id { get; set; } = string.Empty;
+
+    [PrimaryKey(3), Column("group_provider", CanBeNull = false)]
+    public string GroupProvider { get; set; } = string.Empty;
+
+    [PrimaryKey(4), Column("group_id", CanBeNull = false)]
+    public string GroupId { get; set; } = string.Empty;
+}
+
 /// <summary>A key of the server.</summary>
 [Table("server_keys")]
 internal sealed class ServerKeyRow

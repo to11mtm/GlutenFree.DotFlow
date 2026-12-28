@@ -10,10 +10,11 @@ using Microsoft.AspNetCore.DataProtection.KeyManagement;
 using Microsoft.AspNetCore.DataProtection.Repositories;
 using Microsoft.Extensions.Options;
 using Processes.Api;
+using Processes.Api.Work;
 using Processes.Store;
 using Processes.Types;
 
-if (args is ["system" or "types" or "help" or "--help", ..])
+if (args is ["system" or "types" or "person" or "help" or "--help", ..])
 {
     // The same settings as the server: otherwise a key could go into another database than the one the server reads.
     var configuration = WebApplication.CreateBuilder(new WebApplicationOptions { ContentRootPath = AppContext.BaseDirectory }).Configuration;
@@ -32,6 +33,16 @@ services.AddSingleton(TimeProvider.System);
 services.AddSingleton<IXmlRepository, ServerKeys>();
 services.AddDataProtection().SetApplicationName("Processes");
 services.AddSingleton<IConfigureOptions<KeyManagementOptions>>(s => new ConfigureOptions<KeyManagementOptions>(o => o.XmlRepository = s.GetRequiredService<IXmlRepository>()));
+services.AddSingleton<Bell>();
+services.AddHttpClient(AnswerWorker.Client, c =>
+{
+    c.Timeout = TimeSpan.FromSeconds(10);
+    c.DefaultRequestHeaders.UserAgent.ParseAdd("Processes");
+}).ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false }).RemoveAllLoggers();
+services.AddSingleton<AnswerWorker>().AddHostedService(s => s.GetRequiredService<AnswerWorker>());
+services.AddSingleton<MailSplitter>().AddHostedService(s => s.GetRequiredService<MailSplitter>());
+services.AddSingleton<MailWorker>().AddHostedService(s => s.GetRequiredService<MailWorker>());
+services.AddSingleton<DueWorker>().AddHostedService(s => s.GetRequiredService<DueWorker>());
 services.AddProblemDetails(o => o.CustomizeProblemDetails = Problems.Explain);
 
 // The same everywhere: otherwise a wrong request is an error of the server on a developer's computer, and has no explanation elsewhere.
@@ -64,6 +75,16 @@ app.UseExceptionHandler();
 app.UseStatusCodePages();
 app.UseAuthentication();
 app.UseAuthorization();
+
+// Whatever was changed can have something to send. The workers would find it anyway, a little later.
+app.Use(async (http, next) =>
+{
+    await next(http);
+    if (http.Request.Method != "GET" && http.Response.StatusCode < 300)
+    {
+        http.RequestServices.GetRequiredService<Bell>().Ring();
+    }
+});
 app.MapGet("/health/live", () => Results.Ok(new { status = "ok" })).AllowAnonymous();
 app.MapGet("/health/ready", async (ProcessesDatabase database, CancellationToken ct) =>
 {
@@ -76,6 +97,11 @@ app.MapPersonRoutes();
 var settings = app.Services.GetRequiredService<Settings>();
 await app.Services.GetRequiredService<ProcessesDatabase>().MigrateAsync();
 app.Logger.LogInformation("Tasks are kept in {Database}", settings.DatabaseName);
+if (settings.Mail is null)
+{
+    app.Logger.LogInformation("No mails are sent: Mail:Host isn't set");
+}
+
 if (settings.TypesFolder is { } folder)
 {
     foreach (var (name, source) in TypeFolder.Read(folder))

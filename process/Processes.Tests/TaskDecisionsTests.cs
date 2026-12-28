@@ -211,6 +211,19 @@ public sealed class TaskDecisionsTests
     }
 
     [Fact]
+    public void WhatCameOfTellingTheCaller_IsNotedOnce_AndADeliveryStays()
+    {
+        var story = new Story(Rules(Ask(1, Anna)));
+        story.Do(t => TaskDecisions.Told(t, TellResult.Delivered, null, Start)).Refused.Should().NotBeNull("it hasn't ended");
+        story.Answer(As(Anna), "approve");
+        story.Do(t => TaskDecisions.Told(t, TellResult.GivenUp, "404", Start)).Events.Should().ContainSingle();
+        story.Do(t => TaskDecisions.Told(t, TellResult.Delivered, null, Start)).Events.Should().ContainSingle("an administrator tried again");
+        story.Do(t => TaskDecisions.Told(t, TellResult.Delivered, null, Start)).Should().Be(Result.Nothing);
+        story.Do(t => TaskDecisions.Told(t, TellResult.GivenUp, "x", Start)).Should().Be(Result.Nothing);
+        story.Task.Told.Should().Be(TellResult.Delivered);
+    }
+
+    [Fact]
     public void WhenItIsLate_OthersAreAskedOnce_AndRemindersEnd()
     {
         var story = new Story(Rules(Ask(1, Anna)) with { Late = new WhenLate(Audience.Of(Priya)) });

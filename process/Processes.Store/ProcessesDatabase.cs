@@ -175,6 +175,10 @@ internal sealed class Db(DataOptions options) : DataConnection(options)
 
     public ITable<SystemRow> Systems => this.GetTable<SystemRow>();
 
+    public ITable<PersonRow> Persons => this.GetTable<PersonRow>();
+
+    public ITable<PersonGroupRow> PersonGroups => this.GetTable<PersonGroupRow>();
+
     public ITable<ServerKeyRow> ServerKeys => this.GetTable<ServerKeyRow>();
 
     public ITable<OutboxRow> Outbox => this.GetTable<OutboxRow>();

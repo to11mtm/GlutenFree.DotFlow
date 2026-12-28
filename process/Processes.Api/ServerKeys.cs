@@ -6,6 +6,7 @@ namespace Processes.Api;
 
 using System.Collections.Generic;
 using System.Linq;
+using System.Security.Cryptography;
 using System.Xml.Linq;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.DataProtection.Repositories;
@@ -30,5 +31,18 @@ internal sealed class AnswerAddresses(IDataProtectionProvider protection)
 
     public string Protect(string address) => this.protector.Protect(address);
 
-    public string Read(string text) => this.protector.Unprotect(text);
+    /// <summary>Reads an address.</summary>
+    /// <param name="text">The address, encrypted.</param>
+    /// <returns>The address; <c>null</c>: the key it was encrypted with isn't there any more.</returns>
+    public string? Read(string text)
+    {
+        try
+        {
+            return this.protector.Unprotect(text);
+        }
+        catch (CryptographicException)
+        {
+            return null;
+        }
+    }
 }

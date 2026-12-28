@@ -92,6 +92,25 @@ public sealed record TaskWithdrawn(DateTimeOffset At, PersonRef? By, string Reas
 /// <param name="Newer">The other task.</param>
 public sealed record TaskReplaced(DateTimeOffset At, Guid Newer) : TaskEvent(At);
 
+/// <summary>The caller was told how it ended, or couldn't be.</summary>
+/// <param name="At">When.</param>
+/// <param name="Result">What came of it.</param>
+/// <param name="Text">Why it was given up.</param>
+public sealed record TaskCallerTold(DateTimeOffset At, TellResult Result, string? Text = null) : TaskEvent(At);
+
+/// <summary>What came of telling the caller.</summary>
+public enum TellResult
+{
+    /// <summary>It has the answer.</summary>
+    Delivered,
+
+    /// <summary>It doesn't wait any more: its run is over.</summary>
+    NobodyWaits,
+
+    /// <summary>It couldn't be reached, or didn't want the answer. An administrator has to look.</summary>
+    GivenUp,
+}
+
 /// <summary>What caused a refresh.</summary>
 public enum RefreshReason
 {

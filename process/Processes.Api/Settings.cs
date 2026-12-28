@@ -7,7 +7,9 @@ namespace Processes.Api;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using MailKit.Security;
 using Microsoft.Extensions.Configuration;
+using MimeKit;
 using Processes.Store;
 
 /// <summary>Reads the settings, and refuses what can't work.</summary>
@@ -22,6 +24,15 @@ internal sealed class Settings(IConfiguration configuration)
     /// <summary>Gets where answers may be sent.</summary>
     public AllowedAddresses Answers { get; } = new(configuration.GetSection("Answers:Allowed").GetChildren().Select(c => c.Value ?? string.Empty));
 
+    /// <summary>Gets how mails are sent; <c>null</c>: they aren't.</summary>
+    public MailSettings? Mail { get; } = MailSettings.Read(configuration);
+
+    /// <summary>Gets a value indicating whether this server sends and reminds. Another one can do it instead.</summary>
+    public bool Works => configuration.GetValue("Work:Enabled", true);
+
+    /// <summary>Gets how long to wait before looking for work again.</summary>
+    public TimeSpan WorkEvery => TimeSpan.FromSeconds(Math.Clamp(configuration.GetValue("Work:EverySeconds", 2.0), 0.05, 300));
+
     /// <summary>Gets where the tasks are kept, without a password, for the log.</summary>
     public string DatabaseName => configuration["Database:Kind"]?.ToUpperInvariant() == "SQLITE" ? $"SQLite, {this.File}. For one server" : "Postgres";
 
@@ -35,6 +46,42 @@ internal sealed class Settings(IConfiguration configuration)
         "POSTGRES" => ProcessesDatabase.Postgres(configuration["Database:ConnectionString"] is { Length: > 0 } to ? to : throw new InvalidOperationException("Set Database:ConnectionString.")),
         var other => throw new InvalidOperationException($"Database:Kind is '{other}'. It can be sqlite or postgres."),
     };
+}
+
+/// <summary>How mails are sent.</summary>
+/// <param name="Host">The mail server.</param>
+/// <param name="Port">Its port.</param>
+/// <param name="Security">How the connection is protected.</param>
+/// <param name="From">Whom they are from.</param>
+/// <param name="User">The user; empty: the server doesn't ask.</param>
+/// <param name="Password">The password.</param>
+/// <param name="PublicUrl">Where people find this service, for the link.</param>
+internal sealed record MailSettings(string Host, int Port, SecureSocketOptions Security, MailboxAddress From, string User, string Password, Uri PublicUrl)
+{
+    public static MailSettings? Read(IConfiguration configuration)
+    {
+        if (configuration["Mail:Host"] is not { Length: > 0 } host)
+        {
+            return null;
+        }
+
+        var security = configuration["Mail:Security"]?.ToUpperInvariant() switch
+        {
+            "STARTTLS" or null or "" => SecureSocketOptions.StartTls,
+            "TLS" => SecureSocketOptions.SslOnConnect,
+            "NONE" => SecureSocketOptions.None,
+            var other => throw new InvalidOperationException($"Mail:Security is '{other}'. It can be startTls, tls or none."),
+        };
+        var user = configuration["Mail:User"] ?? string.Empty;
+        return new MailSettings(
+            host,
+            configuration.GetValue("Mail:Port", 587),
+            security == SecureSocketOptions.None && user.Length > 0 ? throw new InvalidOperationException("Mail:Security is none, so Mail:Password would be sent readable for everybody. Use startTls or tls.") : security,
+            MailboxAddress.TryParse(configuration["Mail:From"], out var from) ? from : throw new InvalidOperationException("Mail:From has to be an address, such as Approvals <approvals@example.com>."),
+            user,
+            configuration["Mail:Password"] ?? string.Empty,
+            Uri.TryCreate(configuration["PublicUrl"], UriKind.Absolute, out var url) && url.Scheme is "https" or "http" ? url : throw new InvalidOperationException("Set PublicUrl to where people find this service. Mails have a link to it."));
+    }
 }
 
 /// <summary>
