@@ -28,7 +28,7 @@ DotFlow lets you build **workflows** — directed graphs of **nodes** (each back
 - **📡 Real-time hub** — a SignalR hub streaming execution & node lifecycle events to clients.
 - **🖥️ Web UI** (Blazor WebAssembly) — a **visual designer**, a **Script Studio**, an **execution
   monitor**, and a **module manager**.
-- **💾 Pluggable persistence** — SQLite, PostgreSQL and NATS providers, individually or
+- **💾 Pluggable persistence** — SQLite, PostgreSQL, SQL Server and NATS providers, individually or
   **composed** (e.g. workflows in Postgres, variables in NATS). An S3 blob provider exists, but the API can't select it yet.
   See [how the stores work](architecture/05-persistence.md).
 
@@ -41,7 +41,7 @@ DotFlow lets you build **workflows** — directed graphs of **nodes** (each back
 ## Prerequisites
 
 - **.NET 10 SDK** (the whole solution targets `net10.0`).
-- Optional, only for non-default persistence: **PostgreSQL**, a **NATS** server, or an **S3**-compatible
+- Optional, only for non-default persistence: **PostgreSQL**, **SQL Server**, a **NATS** server, or an **S3**-compatible
   store. The default configuration uses **in-memory SQLite** and needs nothing extra.
 
 ---
@@ -123,8 +123,9 @@ Configured via `Workflow.Api/appsettings*.json` (and environment variables). The
 
 | Section | Purpose |
 |---------|---------|
-| `Persistence:Provider` | `sqlite` (default), `postgres`, `nats`, or `composite` |
+| `Persistence:Provider` | `sqlite` (default), `postgres`, `sqlserver`, `nats`, or `composite` |
 | `Persistence:ConnectionString` | provider connection string (default `:memory:`) |
+| `Persistence:ServerVersion` | SQL Server only: `auto` (default), `2019`, `2022` or `2025`. See [SQL Server](architecture/changes/sql-server.md) |
 | `Persistence:Composite` | per-concern providers (Workflows / ExecutionHistory / Variables / Blobs) |
 | `Api:Auth:Require` | `false` in dev (anonymous); set `true` to enforce policies |
 | `Api:Auth:ApiKeys` | hashed API keys for the `X-API-Key` header |
@@ -144,7 +145,7 @@ Workflow.Core            domain models (workflows, nodes, connections, variables
 Workflow.Engine          Akka.NET execution engine (executors, error boundaries, loops)
 Workflow.Modules*        module abstractions + built-ins (HTTP, database, transform, …)
 Workflow.Scripting*      scripting engine + JS/C#/Lua executors + libraries
-Workflow.Persistence*    persistence abstractions + SQLite/Postgres/NATS/S3 providers
+Workflow.Persistence*    persistence abstractions + SQLite/Postgres/SQL Server/NATS/S3 providers
 Workflow.Api             the REST API + SignalR hub + OpenAPI (the app you run)
 Workflow.UI              Blazor Web App host  ─┐  the web UI
 Workflow.UI.Client       Blazor WebAssembly    ─┘  (designer, script studio, monitor, modules)

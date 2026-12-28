@@ -40,4 +40,6 @@ public sealed class SqliteExecutionRecordTests : ExecutionRecordContract, IAsync
 public sealed class InMemoryExecutionRecordTests : ExecutionRecordContract
 {
     protected override IExecutionHistoryRepository History { get; } = new InMemoryExecutionHistory();
+
+    protected override bool RefusesARecordWithoutANode => false;
 }

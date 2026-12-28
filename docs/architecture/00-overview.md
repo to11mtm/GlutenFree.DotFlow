@@ -67,9 +67,9 @@ flowchart TB
 
     subgraph Persist["Workflow.Persistence — IPersistenceProvider"]
         Stores["Workflows + revisions · Audit log<br/>Execution history · Variables<br/>Blobs · Webhooks · DB connections"]
-        Backends["SQLite (default) · PostgreSQL · NATS · Composite"]
+        Backends["SQLite (default) · PostgreSQL · SQL Server · NATS · Composite"]
     end
-    Outside["<b>Systems workflows reach</b><br/>REST APIs · SQL (Postgres/SQLite/Oracle)<br/>S3 · Azure Blob · local files · spill store"]
+    Outside["<b>Systems workflows reach</b><br/>REST APIs · SQL (Postgres/SQLite/SQL Server/Oracle)<br/>S3 · Azure Blob · local files · spill store"]
 
     UIHost -- "serves bundle" --> Browser
     Client -- "① REST / JSON" --> Endpoints
@@ -218,7 +218,7 @@ flowchart LR
 | Project | Modules it contributes | Notes |
 | --- | --- | --- |
 | `Workflow.Modules` | **Flow:** start, end, condition, switch, foreach, while, break, continue, parallel, fan-out, fan-in, partition, try/catch, throw, delay, passthrough.<br/>**Transform:** map, join, aggregate, query, JSON query, XML query, JSON transform, string, validate, split.<br/>**HTTP:** request, webhook trigger.<br/>**File:** read/write, CSV, JSON, XML, compress/decompress.<br/>**Stream:** from-items, collect.<br/>**Misc:** set/get variable, JSON value, log, script. | Also hosts the plugin machinery, the `PropertyBinder`, and the streaming primitives (`SpillableItemBuffer`, `BoundedAccumulator`). |
-| `Workflow.Modules.Database` | query, execute, bulk insert, transaction | Raw-SQL family on linq2db (Postgres, SQLite, Oracle). |
+| `Workflow.Modules.Database` | query, execute, bulk insert, transaction | Raw-SQL family on linq2db (Postgres, SQLite, SQL Server, Oracle). |
 | `Workflow.Modules.Database.Linq` | typed LINQ query (`builtin.database.linq`) | Roslyn-compiled, HMAC-signed, cached in the blob store. |
 | `Workflow.Modules.Cloud` | S3, Azure Blob | Named storage connections. |
 | `Workflow.Modules.Transform.Script` | typed C# transform (`builtin.transform.script`) | Built on `Workflow.Scripting.Roslyn`. |
@@ -251,7 +251,7 @@ flowchart BT
     Engine["Engine — 3"]
 
     Linq["Modules.Database.Linq — 4"]
-    Sql["Persistence.Sqlite / Postgres — 4"]
+    Sql["Persistence.Sqlite / Postgres / SqlServer — 4"]
 
     Api["<b>Api</b> — host"]
     UI["UI → UI.Client<br/>(no project refs)"]
@@ -275,13 +275,13 @@ flowchart BT
 ```
 
 The dotted edges are the two references that cross family lines in less obvious ways. `Api`
-references 12 projects; only the highest-level ones are drawn.
+references 13 projects; only the highest-level ones are drawn.
 
 | Project | Core | Scripting | Persistence | Modules | Mod.Database | Roslyn | Also references |
 | --- | :-: | :-: | :-: | :-: | :-: | :-: | --- |
 | Engine | ● | | ● | ● | | | Akka, Akka.Streams, Akka.Cluster (sharding, singleton, pub-sub), Jint, DynamicExpresso |
 | Modules | ● | ● | | | | | Polly.Core, JsonPath.Net, JsonSchema.Net, CsvHelper |
-| Modules.Database | ● | | | ● | | | linq2db (+PostgreSQL, Oracle), Npgsql, Microsoft.Data.Sqlite |
+| Modules.Database | ● | | | ● | | | linq2db (+PostgreSQL, Oracle), Npgsql, Microsoft.Data.Sqlite, Microsoft.Data.SqlClient |
 | Modules.Database.Linq | | | ● | ● | ● | ● | Microsoft.CodeAnalysis.CSharp (own Roslyn host) |
 | Modules.Cloud | ● | | | ● | | | AWSSDK.S3, Azure.Storage.Blobs |
 | Modules.Transform.Script | | | | ● | | ● | |
@@ -289,6 +289,7 @@ references 12 projects; only the highest-level ones are drawn.
 | Scripting.Lua | | ● | | | | | MoonSharp |
 | Persistence.Sqlite | | | ● | | ● | | linq2db, FluentMigrator (16 migrations) |
 | Persistence.Postgres | | | ● | | ● | | linq2db, Npgsql, FluentMigrator (15 migrations) |
+| Persistence.SqlServer | | | ● | | ● | | linq2db, Microsoft.Data.SqlClient, FluentMigrator (1 migration) |
 | Persistence.Nats | | | ● | | | | NATS.Net (KV + Object Store) |
 | Persistence.S3 | | | ● | | | | AWSSDK.S3 |
 | UI.Client | | | | | | | Blazor WebAssembly, SignalR client, Monaco via JS interop |
@@ -296,7 +297,7 @@ references 12 projects; only the highest-level ones are drawn.
 Tests aren't drawn:
 
 - `Workflow.Tests` references nearly everything.
-- `Workflow.Tests.Integration` runs Testcontainers for NATS, Postgres, MinIO and Azurite.
+- `Workflow.Tests.Integration` runs Testcontainers for NATS, Postgres, SQL Server, MinIO and Azurite.
 - `Workflow.Tests.UI` uses bUnit on the client.
 
 ---
@@ -306,19 +307,20 @@ Tests aren't drawn:
 This is the short version. [Persistence and the stores](05-persistence.md) has the details: what a run writes and when, what is
 guaranteed, the whole schema, and how to add a store.
 
-`Persistence:Provider` selects `sqlite`, `postgres`, `nats` or `composite`. A composite provider
+`Persistence:Provider` selects `sqlite`, `postgres`, `sqlserver`, `nats` or `composite`. A composite provider
 assigns a backend to each of Workflows, ExecutionHistory, Variables and Blobs separately; without a `Blobs` part, blobs are in memory. When the
 chosen provider has no webhook repository or connection registry, the API uses in-memory versions
-instead. The Linq Studio table catalog is stored by SQLite and PostgreSQL (also as
-part of a composite, for PostgreSQL), and is in memory otherwise.
+instead. The Linq Studio table catalog is stored by SQLite, PostgreSQL and SQL Server (also as
+part of a composite, except for SQLite), and is in memory otherwise.
 
 | Backend | Workflows | Revisions | Audit log | Execution history | Variables | Blobs | Webhooks | DB connections | Notes |
 | --- | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: | --- |
 | SQLite | ● | ● | ● | ● | ● | ● | ● | ● | Default. `appsettings.json` uses `:memory:`. Connection strings are encrypted with Data Protection. |
 | PostgreSQL | ● | ● | ● | ● | ● | ● | ● | ● | FluentMigrator schema, linq2db entities. Connection strings are encrypted with Data Protection. |
+| SQL Server | ● | ● | ● | ● | ● | ● | ● | ● | 2019 and later, and Azure SQL. See [SQL Server](changes/sql-server.md). |
 | NATS | ● | ● | | ● | ● | ● | | | JetStream KV for documents, Object Store for blobs. |
 | S3 | | | | | | ● | | | Integration-tested against MinIO. Not in `Workflow.sln`, and the API can't select it yet. |
-| Composite | per store | with workflows | with workflows | per store | per store | per store | first provider that has it | the PostgreSQL part, if any | Sample config: Postgres for workflows and history, NATS for variables. |
+| Composite | per store | with workflows | with workflows | per store | per store | per store | first provider that has it | the PostgreSQL or SQL Server part, if any | Sample config: Postgres for workflows and history, NATS for variables. |
 
 The blob store does a lot of quiet work. It holds:
 
@@ -445,7 +447,7 @@ a save is two writes in an order that is safe to interrupt, instead of one trans
 
 ## 7. Several nodes
 
-With `Cluster:Enabled`, several API processes form one Akka cluster over a shared PostgreSQL database. It is off by
+With `Cluster:Enabled`, several API processes form one Akka cluster over a shared PostgreSQL or SQL Server database. It is off by
 default, and then none of this is started. Guide: [clustering](../clustering.md).
 
 ```mermaid

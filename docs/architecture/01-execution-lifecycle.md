@@ -394,7 +394,7 @@ even logged. All stores, and the calls of waits and checkpoints: [Persistence an
 | --- | --- | --- |
 | Run starts | `QueueBeginRun` | `BeginExecutionAsync`: `Pending` → `Running`, for one executor only |
 | Node completes or fails | `QueueRecordNodeExecution` | node record (inputs, outputs or error, duration, loop metadata) |
-| Node emits variable updates | `QueuePersistVariableUpdates` | `IVariableStore.SetVariableAsync` in the `Execution` scope, the `Workflow` scope, or both (`VariableWriteMode`) |
+| Node emits variable updates | `QueuePersistVariableUpdates` | `IVariableStore.SetVariablesAsync` in the `Execution` scope, the `Workflow` scope, or both (`VariableWriteMode`) |
 | State changes to terminal | `QueueEndRun` | `EndExecutionAsync`: status, end time, error, outputs of a completed run; the first end stays |
 | Pause, cancel, complete, fail | `SaveSnapshotAsync` | `IExecutionStateStore.SaveSnapshotAsync`. Always `InMemoryExecutionStateStore` today. |
 | Inside sub-graphs | `SubGraphExecutor.QueuePersistNode` | node records for body nodes |

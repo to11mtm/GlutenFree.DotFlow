@@ -72,6 +72,21 @@ public sealed class PostgresLinqTests : IAsyncLifetime
         result.Outputs["rowCount"].Should().Be(2);
     }
 
+    /// <summary>An import always notes the schema, so this is what every imported table looks like.</summary>
+    [Fact]
+    public async Task Postgres_LinqModule_reads_a_table_in_a_schema()
+    {
+        using (DataConnection db = await this.Factory().CreateAsync("postgres", this.ConnString))
+        {
+            db.Execute("CREATE SCHEMA sales; CREATE TABLE sales.orders (id INT PRIMARY KEY, name TEXT, total NUMERIC(12,2)); INSERT INTO sales.orders VALUES (1, 'only here', 99)");
+        }
+
+        var result = await this.RunModule("return db.orders.Where(o => o.total > 10m).ToList();", OrdersTable() with { Schema = "sales" });
+
+        result.Success.Should().BeTrue("error: " + result.ErrorMessage);
+        result.Outputs["rowCount"].Should().Be(1);
+    }
+
     [Fact]
     public async Task Postgres_LinqModule_ConcurrentExecutions_IsolatedAlcs()
     {
@@ -108,21 +123,22 @@ public sealed class PostgresLinqTests : IAsyncLifetime
     private CompiledAssemblyCache Cache() =>
         new(this.blobStore, this.signer, Options.Create(new LinqCompileCacheOptions()));
 
-    private async Task<string> CompileAndStore(string body)
+    private async Task<string> CompileAndStore(string body, WorkflowTableMetadata? orders = null)
     {
+        var tables = new[] { orders ?? OrdersTable() };
         var schema = new ModuleSchema(Arr<PortDefinition>.Empty, Arr<PortDefinition>.Empty, Arr<ModulePropertyDefinition>.Empty);
-        var compile = await this.compiler.CompileAsync(new LinqCompileRequest("def1", "node1", body, new[] { OrdersTable() }, schema));
+        var compile = await this.compiler.CompileAsync(new LinqCompileRequest("def1", "node1", body, tables, schema));
         compile.Success.Should().BeTrue();
 
         var cache = this.Cache();
-        var key = cache.ComputeKey("def1", "node1", body, LinqCodegen.SchemaVersion, new[] { OrdersTable() });
+        var key = cache.ComputeKey("def1", "node1", body, LinqCodegen.SchemaVersion, tables);
         await cache.StoreAsync(key, compile.AssemblyBytes!);
         return key;
     }
 
-    private async Task<ModuleResult> RunModule(string body)
+    private async Task<ModuleResult> RunModule(string body, WorkflowTableMetadata? orders = null)
     {
-        var key = await this.CompileAndStore(body);
+        var key = await this.CompileAndStore(body, orders);
         return await this.module.ExecuteAsync(this.Context(key), CancellationToken.None);
     }
 

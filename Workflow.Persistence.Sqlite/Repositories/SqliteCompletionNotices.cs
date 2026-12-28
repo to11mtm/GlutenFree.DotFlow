@@ -31,34 +31,32 @@ public sealed class SqliteCompletionNotices : ICompletionNotices
     {
         var time = now.ToUniversalTime().ToString("O");
         var until = (now + lease).ToUniversalTime().ToString("O");
+        var token = Guid.NewGuid().ToString();
         await using var db = _factory.Create();
-        var due = await db.CompletionNotices
+        var due = db.CompletionNotices
             .Where(n => n.Endpoint == endpoint && n.State == Waiting && string.Compare(n.NextAttemptAt, time, StringComparison.Ordinal) <= 0)
             .OrderBy(n => n.NextAttemptAt)
             .Take(limit)
-            .ToListAsync(token: ct)
-            .ConfigureAwait(false);
+            .Select(n => n.Id);
 
-        var taken = new List<CompletionNotice>();
-        foreach (var notice in due)
+        // Mostly there is nothing to take. Look before taking the write lock, which all other writers wait for.
+        if (!await due.AnyAsync(token: ct).ConfigureAwait(false))
         {
-            // Still due: another node may have read the same rows.
-            var token = Guid.NewGuid().ToString();
-            var updated = await db.CompletionNotices
-                .Where(n => n.Id == notice.Id && n.State == Waiting && string.Compare(n.NextAttemptAt, time, StringComparison.Ordinal) <= 0)
-                .Set(n => n.NextAttemptAt, until)
-                .Set(n => n.Attempts, n => n.Attempts + 1)
-                .Set(n => n.Lease, token)
-                .UpdateAsync(token: ct)
-                .ConfigureAwait(false);
-            if (updated == 1
-                && await db.CompletionNotices.FirstOrDefaultAsync(n => n.Id == notice.Id && n.Lease == token, token: ct).ConfigureAwait(false) is { } mine)
-            {
-                taken.Add(mine.ToNotice());
-            }
+            return Array.Empty<CompletionNotice>();
         }
 
-        return taken;
+        // In a transaction, because of RETURNING: without one, SQLite commits when the reader closes, and doesn't wait for a lock then.
+        await using var tx = await db.BeginTransactionAsync(ct).ConfigureAwait(false);
+        var taken = await db.CompletionNotices
+            .Where(n => due.Contains(n.Id))
+            .Set(n => n.NextAttemptAt, until)
+            .Set(n => n.Attempts, n => n.Attempts + 1)
+            .Set(n => n.Lease, token)
+            .UpdateWithOutputAsync((_, notice) => notice)
+            .ToListAsync(ct)
+            .ConfigureAwait(false);
+        await tx.CommitAsync(ct).ConfigureAwait(false);
+        return taken.OrderBy(n => n.CreatedAt, StringComparer.Ordinal).Select(n => n.ToNotice()).ToList();
     }
 
     /// <inheritdoc/>

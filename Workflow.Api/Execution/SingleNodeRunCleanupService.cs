@@ -205,10 +205,12 @@ public sealed class SingleNodeRunCleanupService : BackgroundService
             return true;
         }
 
-        foreach (var row in await local.Ownership.ListAsync(ct).ConfigureAwait(false))
+        // The rows first: whoever adds one has recorded the run before.
+        var rows = (await local.Ownership.ListAsync(ct).ConfigureAwait(false)).Where(row => row.Owner != local.Owner).ToList();
+        var runs = await this.history().GetExecutionSummariesAsync(rows.Select(row => row.ExecutionId).ToList(), ct).ConfigureAwait(false);
+        foreach (var row in rows)
         {
-            if (row.Owner != local.Owner
-                && await this.history().GetExecutionAsync(row.ExecutionId, ct).ConfigureAwait(false) is null or { State: ExecutionState.Completed or ExecutionState.Failed or ExecutionState.Cancelled })
+            if (runs.GetValueOrDefault(row.ExecutionId) is null or { State: ExecutionState.Completed or ExecutionState.Failed or ExecutionState.Cancelled })
             {
                 await local.Ownership.TryRemoveAsync(row.ExecutionId, row.Owner, ct).ConfigureAwait(false);
             }

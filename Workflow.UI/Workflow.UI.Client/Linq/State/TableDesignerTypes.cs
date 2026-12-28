@@ -37,6 +37,12 @@ public static class TableDesignerTypes
         "TIMESTAMP WITH TIME ZONE", "RAW", "BLOB",
     };
 
+    private static readonly IReadOnlyList<string> SqlServer = new[]
+    {
+        "nvarchar", "varchar", "int", "bigint", "smallint", "tinyint", "decimal", "money", "float", "real", "bit",
+        "date", "time", "datetime2", "datetimeoffset", "uniqueidentifier", "varbinary", "rowversion",
+    };
+
     /// <summary>Gets the type list for a provider (a generic set when unknown)~ 🗂️.</summary>
     /// <param name="providerKey">The provider key ("postgres"/"sqlite"/"oracle").</param>
     /// <returns>The offered column types, most common first.</returns>
@@ -46,6 +52,7 @@ public static class TableDesignerTypes
             "postgres" => Postgres,
             "sqlite" => Sqlite,
             "oracle" => Oracle,
+            "sqlserver" or "sqlserver-2019" or "sqlserver-2022" or "sqlserver-2025" => SqlServer,
             _ => Ansi,
         };
 

@@ -116,11 +116,11 @@ public sealed class DatabaseQueryModule : IStreamingWorkflowModule
                 Name: "provider",
                 DisplayName: "Provider",
                 DataType: typeof(string),
-                Description: "Provider key ('postgres'/'sqlite') — required only with connectionString~ 🗂️",
+                Description: "Provider key ('postgres'/'sqlite'/'sqlserver'/'oracle') — required only with connectionString~ 🗂️",
                 IsRequired: false,
                 DefaultValue: null,
                 EditorType: PropertyEditorType.Dropdown,
-                AllowedValues: Arr.create<object>("postgres", "sqlite")),
+                AllowedValues: DbModuleSupport.ProviderKeys),
             new ModulePropertyDefinition(
                 Name: "query",
                 DisplayName: "Query (SQL)",

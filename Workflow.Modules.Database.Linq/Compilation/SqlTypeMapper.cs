@@ -12,9 +12,9 @@ using System.Collections.Generic;
 /// C# type name for column-generated POCOs (2.4.b.1 dual-POCO path)~ ✨.
 /// </summary>
 /// <remarks>
-/// CopilotNote: Covers the common Postgres + SQLite type names. Unknown types fall back to
+/// CopilotNote: Covers the common type names of Postgres, SQLite, SQL Server and Oracle. Unknown types fall back to
 /// <c>object?</c> (with a warning raised by the caller). Extended per-provider maps land alongside
-/// MySQL/SQL Server in 2.4.a.P3 / 2.4.b.P1~ 🌸.
+/// MySQL in 2.4.a.P3 / 2.4.b.P1~ 🌸.
 /// </remarks>
 public static class SqlTypeMapper
 {
@@ -70,6 +70,23 @@ public static class SqlTypeMapper
         ["bytea"] = "byte[]",
         ["blob"] = "byte[]",
 
+        // SQL Server
+        ["tinyint"] = "byte",
+        ["bit"] = "bool",
+        ["float"] = "double",
+        ["smallmoney"] = "decimal",
+        ["uniqueidentifier"] = "global::System.Guid",
+        ["ntext"] = "string",
+        ["xml"] = "string",
+        ["sysname"] = "string",
+        ["datetime2"] = "global::System.DateTime",
+        ["smalldatetime"] = "global::System.DateTime",
+        ["datetimeoffset"] = "global::System.DateTimeOffset",
+        ["binary"] = "byte[]",
+        ["varbinary"] = "byte[]",
+        ["image"] = "byte[]",
+        ["rowversion"] = "byte[]",
+
         // 🅾️ Oracle
         ["number"] = "decimal",
         ["binary_integer"] = "int",
@@ -93,7 +110,7 @@ public static class SqlTypeMapper
 
     private static readonly HashSet<string> ValueTypes = new(StringComparer.Ordinal)
     {
-        "int", "short", "long", "bool", "double", "float", "decimal",
+        "int", "short", "long", "byte", "bool", "double", "float", "decimal",
         "global::System.Guid", "global::System.DateTime",
         "global::System.DateTimeOffset", "global::System.TimeSpan",
     };

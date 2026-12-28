@@ -103,11 +103,11 @@ public sealed class SharedInfrastructureTests : IDisposable
     }
 
     [Fact]
-    public void ProviderRegistry_KnownProviders_ContainsPostgresSqliteAndOracle()
+    public void ProviderRegistry_KnownProviders_ContainsAllThatAreSupported()
     {
         var registry = new DefaultDbProviderRegistry();
 
-        registry.KnownProviders.Should().BeEquivalentTo("postgres", "sqlite", "oracle");
+        registry.KnownProviders.Should().BeEquivalentTo("postgres", "sqlite", "oracle", "sqlserver", "sqlserver-2019", "sqlserver-2022", "sqlserver-2025");
     }
 
     #endregion

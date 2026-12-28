@@ -30,7 +30,8 @@
   change in the three variable stores.
 - **`SecretVariableStore`** wraps the registered `IVariableStore`:
   - on set: when the variable is secret, encrypt (`dp:v1:` prefix + ciphertext), then **delete the
-    earlier versions** and write the new one (the store keeps one version for a secret); record
+    earlier versions** and write the new one (the store keeps one version for a secret; since
+    2026-12-27 [in one step](../changes/secret-replacement.md)); record
     who/when in the metadata audit;
   - on get / get-all (used by runs): decrypt;
   - history for a secret: the audit (who / when), no values.

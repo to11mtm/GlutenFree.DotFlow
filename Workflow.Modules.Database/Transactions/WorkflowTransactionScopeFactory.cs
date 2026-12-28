@@ -9,6 +9,7 @@ using System.Collections.Generic;
 using System.Data;
 using System.Threading;
 using System.Threading.Tasks;
+using LinqToDB;
 using LinqToDB.Data;
 using Workflow.Modules.Abstractions;
 using Workflow.Modules.Database.Abstractions;
@@ -99,6 +100,12 @@ public sealed class WorkflowTransactionScopeFactory : IWorkflowTransactionScopeF
             return requested == IsolationLevel.ReadUncommitted
                 ? IsolationLevel.ReadUncommitted
                 : IsolationLevel.Serializable;
+        }
+
+        // SQL Server has Snapshot, if the database allows it; if not, its error says so~
+        if (providerName.StartsWith(ProviderName.SqlServer, StringComparison.OrdinalIgnoreCase))
+        {
+            return requested;
         }
 
         return requested == IsolationLevel.Snapshot ? IsolationLevel.Serializable : requested;

@@ -106,11 +106,43 @@ public static class ConnectionStringComposer
         new("Connection Timeout", "Connect timeout (s)", ConnectionFieldKind.Number, Default: "15"),
     };
 
+    private static readonly IReadOnlyList<ConnectionField> SqlServerFields = new List<ConnectionField>
+    {
+        new(
+            "Server",
+            "Server",
+            ConnectionFieldKind.Text,
+            Required: true,
+            Placeholder: "localhost",
+            Help: "host, host,port or host\\instance."),
+        new("Database", "Database", ConnectionFieldKind.Text, Required: true, Placeholder: "dotflow"),
+        new("User Id", "User id", ConnectionFieldKind.Text, Placeholder: "app", Help: "Leave empty with Windows sign-in."),
+        new("Password", "Password", ConnectionFieldKind.Secret),
+        new("Integrated Security", "Windows sign-in", ConnectionFieldKind.Select, Default: "False", Options: new[] { "False", "True" }),
+        new(
+            "Encrypt",
+            "Encrypt",
+            ConnectionFieldKind.Select,
+            Default: "Mandatory",
+            Options: new[] { "Optional", "Mandatory", "Strict" }),
+        new(
+            "TrustServerCertificate",
+            "Trust any server certificate",
+            ConnectionFieldKind.Select,
+            Default: "False",
+            Options: new[] { "False", "True" },
+            Help: "Only for a development server with a certificate of its own making."),
+        new("Connect Timeout", "Connect timeout (s)", ConnectionFieldKind.Number, Default: "15"),
+    };
+
     /// <summary>Fields Oracle folds into the composed <c>Data Source</c> rather than emitting~ 🅾️.</summary>
     private static readonly string[] OracleDataSourceParts = { "Host", "Port", "Service Name" };
 
     /// <summary>Gets the provider keys the guided builder understands~ 🗂️.</summary>
-    public static IReadOnlyList<string> Providers { get; } = new[] { "postgres", "sqlite", "oracle" };
+    public static IReadOnlyList<string> Providers { get; } = new[]
+    {
+        "postgres", "sqlite", "oracle", "sqlserver", "sqlserver-2019", "sqlserver-2022", "sqlserver-2025",
+    };
 
     /// <summary>Gets a friendly label for a provider key~ 🏷️.</summary>
     /// <param name="providerKey">The provider key.</param>
@@ -121,6 +153,10 @@ public static class ConnectionStringComposer
             "postgres" => "PostgreSQL",
             "sqlite" => "SQLite",
             "oracle" => "Oracle",
+            "sqlserver" => "SQL Server",
+            "sqlserver-2019" => "SQL Server 2019",
+            "sqlserver-2022" => "SQL Server 2022",
+            "sqlserver-2025" => "SQL Server 2025",
             _ => providerKey ?? string.Empty,
         };
 
@@ -133,6 +169,7 @@ public static class ConnectionStringComposer
             "postgres" => PostgresFields,
             "sqlite" => SqliteFields,
             "oracle" => OracleFields,
+            "sqlserver" or "sqlserver-2019" or "sqlserver-2022" or "sqlserver-2025" => SqlServerFields,
             _ => Array.Empty<ConnectionField>(),
         };
 

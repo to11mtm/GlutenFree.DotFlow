@@ -26,6 +26,9 @@ public abstract class ExecutionRecordContract
 
     protected abstract IExecutionHistoryRepository History { get; }
 
+    /// <summary>Gets a value indicating whether the store refuses a node record that names no node, as databases do.</summary>
+    protected virtual bool RefusesARecordWithoutANode => true;
+
     /// <summary>Makes a workflow that runs can refer to.</summary>
     protected virtual Task<Guid> WorkflowAsync() => Task.FromResult(Guid.NewGuid());
 
@@ -283,6 +286,131 @@ public abstract class ExecutionRecordContract
         (await Find(null)).Should().Equal(runs[2].ExecutionId, runs[1].ExecutionId);
         (await Find(runs[1].WorkflowId)).Should().Equal(runs[1].ExecutionId);
         (await Find(null, ExecutionState.Pending)).Should().Equal(runs[2].ExecutionId);
+    }
+
+    [Fact]
+    public async Task A_list_has_everything_but_inputs_and_outputs()
+    {
+        var run = (await this.RunAsync()) with { Request = new RunRequest("ref", "bob") };
+        await this.History.AcceptExecutionAsync(run);
+        await this.History.BeginExecutionAsync(Begin(run));
+        await this.History.EndExecutionAsync(run.ExecutionId, ExecutionState.Completed, Accepted.AddSeconds(5), outputs: new Dictionary<string, object?> { ["n.out"] = 1 });
+        var known = (await this.History.GetExecutionAsync(run.ExecutionId))!;
+        known.Inputs.Should().NotBeNull();
+        known.Outputs.Should().NotBeNull();
+
+        var listed = (await this.History.FindExecutionsAsync(run.WorkflowId, ExecutionFilter.None, new Pagination(1, 10))).Items.Single();
+
+        listed.Should().Be(known with { Inputs = null, Outputs = null });
+    }
+
+    [Fact]
+    public async Task Without_inputs_and_outputs_a_run_is_otherwise_the_same()
+    {
+        var runs = new List<ExecutionRecord>();
+        for (var i = 0; i < 3; i++)
+        {
+            var run = (await this.RunAsync(Accepted.AddSeconds(i))) with { Request = new RunRequest($"ref {i}", "bob") };
+            await this.History.AcceptExecutionAsync(run);
+            await this.History.BeginExecutionAsync(Begin(run));
+            runs.Add(run);
+        }
+
+        await this.History.EndExecutionAsync(runs[0].ExecutionId, ExecutionState.Completed, Accepted.AddSeconds(5), outputs: new Dictionary<string, object?> { ["n.out"] = 1 });
+        await this.History.EndExecutionAsync(runs[1].ExecutionId, ExecutionState.Failed, Accepted.AddSeconds(6), "broken");
+        var full = new List<ExecutionRecord>();
+        foreach (var run in runs)
+        {
+            full.Add((await this.History.GetExecutionAsync(run.ExecutionId))!);
+        }
+
+        full.Should().OnlyContain(r => r.Inputs != null);
+        full[0].Outputs.Should().NotBeNull();
+        var expected = full.Select(r => r with { Inputs = null, Outputs = null }).ToList();
+
+        (await Task.WhenAll(runs.Select(r => this.History.GetExecutionSummaryAsync(r.ExecutionId)))).Should().Equal(expected);
+        (await this.History.GetExecutionSummaryAsync(Guid.NewGuid())).Should().BeNull();
+
+        var several = await this.History.GetExecutionSummariesAsync(runs.Select(r => r.ExecutionId).Append(runs[0].ExecutionId).Append(Guid.NewGuid()).ToList());
+        several.Should().HaveCount(3);
+        runs.Select(r => several[r.ExecutionId]).Should().Equal(expected);
+        (await this.History.GetExecutionSummariesAsync(Array.Empty<Guid>())).Should().BeEmpty();
+
+        var running = await this.History.GetExecutionsInStateAsync(ExecutionState.Running, Accepted.AddDays(1), 1000);
+        running.Single(r => r.ExecutionId == runs[2].ExecutionId).Should().Be(expected[2]);
+    }
+
+    [Fact]
+    public async Task The_states_of_nodes_are_those_of_their_records()
+    {
+        var run = await this.AcceptAsync();
+        for (var i = 5; i > 0; i--)
+        {
+            await this.History.RecordNodeExecutionAsync(new NodeExecutionRecord(
+                run.ExecutionId,
+                $"n{i % 2}",
+                i == 3 ? NodeExecutionState.Failed : NodeExecutionState.Completed,
+                Accepted.AddSeconds(i),
+                i == 4 ? null : Accepted.AddSeconds(i + 1),
+                Outputs: new Dictionary<string, object?> { ["out"] = i }));
+        }
+
+        var states = await this.History.GetNodeStatesAsync(run.ExecutionId);
+
+        states.Should().Equal((await this.History.GetNodeExecutionsAsync(run.ExecutionId)).Select(n => new NodeState(n.NodeId, n.State, n.StartedAt, n.CompletedAt)));
+        states.Should().HaveCount(5).And.Contain(new NodeState("n1", NodeExecutionState.Failed, Accepted.AddSeconds(3), Accepted.AddSeconds(4)));
+        (await this.History.GetNodeStatesAsync(Guid.NewGuid())).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Node_records_that_come_at_the_same_time_are_all_kept_as_they_are()
+    {
+        var run = await this.AcceptAsync();
+        var records = Enumerable.Range(0, 250).Select(i => new NodeExecutionRecord(
+            run.ExecutionId,
+            $"n{i}",
+            i % 2 == 0 ? NodeExecutionState.Completed : NodeExecutionState.Failed,
+            Accepted.AddSeconds(i),
+            Accepted.AddSeconds(i + 1),
+            Inputs: i % 3 == 0 ? null : new Dictionary<string, object?> { ["in"] = $"it's {i} \\ \"größe\" 🌸" },
+            Outputs: new Dictionary<string, object?> { ["out"] = i, ["none"] = null, ["long"] = new string('x', i * 40) },
+            Error: i % 2 == 0 ? null : $"it's {i} " + new string('e', i * 40),
+            Duration: TimeSpan.FromMilliseconds(i + 1),
+            LoopId: i % 5 == 0 ? "loop" : null,
+            LoopIteration: i % 5 == 0 ? i : null,
+            Metadata: i % 7 == 0 ? new Dictionary<string, object?> { ["subGraphId"] = "body", ["branch"] = i } : null)).ToList();
+
+        await Task.WhenAll(records.Select(r => Task.Run(() => this.History.RecordNodeExecutionAsync(r)))).WaitAsync(TimeSpan.FromSeconds(60));
+
+        var saved = await this.History.GetNodeExecutionsAsync(run.ExecutionId);
+        saved.OrderBy(r => r.StartedAt).Select(Text).Should().Equal(records.Select(Text));
+
+        // A store may change the order of the keys.
+        static string Text(NodeExecutionRecord r) => JsonSerializer.Serialize(
+            r with { Outputs = Sorted(r.Outputs), Metadata = Sorted(r.Metadata) });
+
+        static Dictionary<string, object?>? Sorted(IReadOnlyDictionary<string, object?>? map)
+            => map?.OrderBy(m => m.Key, StringComparer.Ordinal).ToDictionary(m => m.Key, m => m.Value);
+    }
+
+    [Fact]
+    public async Task A_node_record_that_is_refused_takes_no_other_along()
+    {
+        if (!this.RefusesARecordWithoutANode)
+        {
+            return;
+        }
+
+        var run = await this.AcceptAsync();
+        var writes = Enumerable.Range(0, 60)
+            .Select(i => new NodeExecutionRecord(run.ExecutionId, i % 20 == 7 ? null! : $"n{i}", NodeExecutionState.Completed, Accepted.AddSeconds(i)))
+            .Select(r => Task.Run(() => this.History.RecordNodeExecutionAsync(r)))
+            .ToArray();
+
+        await Task.WhenAll(writes.Select(w => w.ContinueWith(_ => { }, TaskScheduler.Default))).WaitAsync(TimeSpan.FromSeconds(60));
+
+        writes.Select((w, i) => (w.IsFaulted, i)).Where(w => w.IsFaulted).Select(w => w.i).Should().Equal(7, 27, 47);
+        (await this.History.GetNodeExecutionsAsync(run.ExecutionId)).Should().HaveCount(57);
     }
 
     private static ExecutionRecord Begin(ExecutionRecord run) => run with

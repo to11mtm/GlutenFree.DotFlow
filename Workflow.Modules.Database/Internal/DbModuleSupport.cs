@@ -26,6 +26,10 @@ using Workflow.Modules.Database.Abstractions;
 /// </remarks>
 public static class DbModuleSupport
 {
+    /// <summary>Gets the provider keys that a module offers for a raw connection string. SQL Server's version is asked for, or named.</summary>
+    public static LanguageExt.Arr<object> ProviderKeys { get; } = LanguageExt.Arr.create<object>(
+        "postgres", "sqlite", "sqlserver", "sqlserver-2019", "sqlserver-2022", "sqlserver-2025", "oracle");
+
     /// <summary>
     /// Reads a string property (via <see cref="object.ToString"/>), or <see langword="null"/>~ 🏷️.
     /// </summary>

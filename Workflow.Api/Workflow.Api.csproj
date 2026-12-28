@@ -42,6 +42,7 @@
         <ProjectReference Include="..\Workflow.Persistence\Workflow.Persistence.csproj" />
         <ProjectReference Include="..\Workflow.Persistence.Sqlite\Workflow.Persistence.Sqlite.csproj" />
         <ProjectReference Include="..\Workflow.Persistence.Postgres\Workflow.Persistence.Postgres.csproj" />
+        <ProjectReference Include="..\Workflow.Persistence.SqlServer\Workflow.Persistence.SqlServer.csproj" />
         <ProjectReference Include="..\Workflow.Persistence.Nats\Workflow.Persistence.Nats.csproj" />
     </ItemGroup>
 

@@ -61,7 +61,7 @@ public sealed class DatabaseExecuteModule : IWorkflowModule
                 Name: "lastInsertId",
                 DisplayName: "Last Insert Id",
                 DataType: typeof(long?),
-                Description: "Auto-generated id when expectsLastInsertId is set (SQLite rowid / Postgres RETURNING)~ 🆔",
+                Description: "Auto-generated id when expectsLastInsertId is set (SQLite rowid / Postgres RETURNING / SQL Server SCOPE_IDENTITY or OUTPUT)~ 🆔",
                 IsRequired: false),
             new PortDefinition(
                 Name: "success",
@@ -97,11 +97,11 @@ public sealed class DatabaseExecuteModule : IWorkflowModule
                 Name: "provider",
                 DisplayName: "Provider",
                 DataType: typeof(string),
-                Description: "Provider key ('postgres'/'sqlite') — required only with connectionString~ 🗂️",
+                Description: "Provider key ('postgres'/'sqlite'/'sqlserver'/'oracle') — required only with connectionString~ 🗂️",
                 IsRequired: false,
                 DefaultValue: null,
                 EditorType: PropertyEditorType.Dropdown,
-                AllowedValues: Arr.create<object>("postgres", "sqlite")),
+                AllowedValues: DbModuleSupport.ProviderKeys),
             new ModulePropertyDefinition(
                 Name: "command",
                 DisplayName: "Command (SQL)",
@@ -130,7 +130,7 @@ public sealed class DatabaseExecuteModule : IWorkflowModule
                 Name: "expectsLastInsertId",
                 DisplayName: "Expects Last Insert Id",
                 DataType: typeof(bool),
-                Description: "When true, resolves lastInsertId — SQLite via last_insert_rowid(); Postgres via a user-supplied RETURNING clause~ 🆔",
+                Description: "When true, resolves lastInsertId — SQLite via last_insert_rowid(); Postgres via a user-supplied RETURNING clause; SQL Server via SCOPE_IDENTITY(), or a user-supplied OUTPUT clause~ 🆔",
                 IsRequired: false,
                 DefaultValue: false,
                 EditorType: PropertyEditorType.Boolean)));
