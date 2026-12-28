@@ -52,7 +52,7 @@ public sealed class SqliteWebhookRegistrationRepository : IWebhookRegistrationRe
     {
         // One statement, so of two registrations of one id at the same time, one is a conflict and none an error.
         var entity = ToEntity(registration);
-        await using var db = _factory.Create();
+        await using var db = await _factory.CreateForWritingAsync(ct).ConfigureAwait(false);
         var inserted = await db.WebhookRegistrations
             .InsertOrUpdateAsync(
                 () => new WebhookRegistrationEntity
@@ -81,7 +81,7 @@ public sealed class SqliteWebhookRegistrationRepository : IWebhookRegistrationRe
         CancellationToken ct = default)
     {
         var entity = ToEntity(registration);
-        await using var db = _factory.Create();
+        await using var db = await _factory.CreateForWritingAsync(ct).ConfigureAwait(false);
         await using var tx = await db.BeginTransactionAsync(ct).ConfigureAwait(false);
         var rows = await RowsAsync(db, entity.WebhookId, ct).ConfigureAwait(false);
         var existing = CaseTwins.Pick(rows, w => w.WebhookId, entity.WebhookId);
@@ -108,7 +108,7 @@ public sealed class SqliteWebhookRegistrationRepository : IWebhookRegistrationRe
     /// <inheritdoc />
     public async Task<bool> DeleteAsync(string webhookId, CancellationToken ct = default)
     {
-        await using var db = _factory.Create();
+        await using var db = await _factory.CreateForWritingAsync(ct).ConfigureAwait(false);
         await using var tx = await db.BeginTransactionAsync(ct).ConfigureAwait(false);
         var rows = await RowsAsync(db, webhookId, ct).ConfigureAwait(false);
         var existing = CaseTwins.Pick(rows, w => w.WebhookId, webhookId);

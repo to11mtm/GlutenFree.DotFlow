@@ -40,7 +40,7 @@ public sealed class SqliteDistributedLock : IDistributedLock
         var owner = Guid.NewGuid().ToString("N");
         var length = Milliseconds(ttl);
 
-        await using var db = _factory.Create();
+        await using var db = await _factory.CreateForWritingAsync(ct).ConfigureAwait(false);
 
         // Take the write lock up front and commit explicitly. On its own, a RETURNING statement commits
         // when its reader is disposed, which the driver doesn't retry: contention would throw "locked".
@@ -85,7 +85,7 @@ public sealed class SqliteDistributedLock : IDistributedLock
     private async Task<bool> RenewAsync(string name, string owner, long token, TimeSpan ttl, CancellationToken ct)
     {
         var length = Milliseconds(ttl);
-        await using var db = _factory.Create();
+        await using var db = await _factory.CreateForWritingAsync(ct).ConfigureAwait(false);
         return await db.DistributedLocks
             .Where(l => l.Name == name && l.OwnerId == owner && l.FencingToken == token && l.ExpiresAt > SqliteFunctions.UnixMilliseconds())
             .Set(l => l.ExpiresAt, () => SqliteFunctions.UnixMilliseconds() + length)
@@ -95,7 +95,7 @@ public sealed class SqliteDistributedLock : IDistributedLock
 
     private async Task<bool> ReleaseAsync(string name, string owner, long token, CancellationToken ct)
     {
-        await using var db = _factory.Create();
+        await using var db = await _factory.CreateForWritingAsync(ct).ConfigureAwait(false);
         return await db.DistributedLocks
             .Where(l => l.Name == name && l.OwnerId == owner && l.FencingToken == token && l.ExpiresAt > SqliteFunctions.UnixMilliseconds())
             .Set(l => l.ExpiresAt, () => SqliteFunctions.UnixMilliseconds())

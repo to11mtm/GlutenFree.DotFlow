@@ -51,7 +51,7 @@ public sealed class SqliteBlobStore : IBlobStore
         var etag = Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
         var now = DateTimeOffset.UtcNow.ToString("O");
 
-        await using var db = _factory.Create();
+        await using var db = await _factory.CreateForWritingAsync(ct).ConfigureAwait(false);
 
         // One statement, so that two first writes of a key at the same time don't both insert.
         await db.Blobs
@@ -94,7 +94,7 @@ public sealed class SqliteBlobStore : IBlobStore
     /// <inheritdoc/>
     public async Task<bool> DeleteAsync(string key, CancellationToken ct = default)
     {
-        await using var db = _factory.Create();
+        await using var db = await _factory.CreateForWritingAsync(ct).ConfigureAwait(false);
         var affected = await db.Blobs
             .Where(b => b.Key == key)
             .DeleteAsync(token: ct)
