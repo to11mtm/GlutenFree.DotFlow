@@ -75,7 +75,7 @@ public sealed class SqliteDbConnectionRegistry : IDbConnectionRegistry
 
         // The transaction holds the write lock from the start, so two writes of one id don't both insert.
         var entity = this.ToEntity(descriptor);
-        await using var db = this.factory.Create();
+        await using var db = await this.factory.CreateForWritingAsync(ct).ConfigureAwait(false);
         await using var tx = await db.BeginTransactionAsync(ct).ConfigureAwait(false);
         var rows = await RowsAsync(db, descriptor.Id, ct).ConfigureAwait(false);
         var existing = CaseTwins.Pick(rows, c => c.ConnectionId, descriptor.Id);
@@ -108,7 +108,7 @@ public sealed class SqliteDbConnectionRegistry : IDbConnectionRegistry
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(id);
 
-        await using var db = this.factory.Create();
+        await using var db = await this.factory.CreateForWritingAsync(ct).ConfigureAwait(false);
         await using var tx = await db.BeginTransactionAsync(ct).ConfigureAwait(false);
         var rows = await RowsAsync(db, id, ct).ConfigureAwait(false);
         var existing = CaseTwins.Pick(rows, c => c.ConnectionId, id);

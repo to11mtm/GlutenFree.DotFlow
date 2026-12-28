@@ -34,7 +34,7 @@ internal static class Entry
 
         if (args.Length == 0 || args[0] is "list" or "--help")
         {
-            Console.WriteLine("dotnet run -c Release --project benchmarks/Workflow.Benchmarks -- <scenario> [--store none,sqlite,sqlite-wal,postgres,sqlserver] [--smoke] [--out folder]\n");
+            Console.WriteLine("dotnet run -c Release --project benchmarks/Workflow.Benchmarks -- <scenario> [--store none,sqlite,sqlite-no-wal,postgres,sqlserver] [--smoke] [--out folder]\n");
             foreach (var (name, (what, _)) in scenarios)
             {
                 Console.WriteLine($"  {name,-12} {what}");

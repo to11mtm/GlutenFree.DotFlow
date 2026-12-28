@@ -59,7 +59,7 @@ public sealed class SqliteWorkflowTableCatalog : IWorkflowTableCatalog
         ArgumentException.ThrowIfNullOrWhiteSpace(table.TableName);
 
         var columns = table.Columns is null ? null : JsonSerializer.Serialize(table.Columns);
-        await using var db = _factory.Create();
+        await using var db = await _factory.CreateForWritingAsync(ct).ConfigureAwait(false);
         await db.TableCatalog
             .InsertOrUpdateAsync(
                 () => new TableCatalogEntity
@@ -90,7 +90,7 @@ public sealed class SqliteWorkflowTableCatalog : IWorkflowTableCatalog
         ArgumentException.ThrowIfNullOrWhiteSpace(connectionId);
         ArgumentException.ThrowIfNullOrWhiteSpace(tableName);
 
-        await using var db = _factory.Create();
+        await using var db = await _factory.CreateForWritingAsync(ct).ConfigureAwait(false);
         return await db.TableCatalog
             .Where(t => t.ConnectionId == connectionId && t.TableName == tableName)
             .DeleteAsync(token: ct)
@@ -102,7 +102,7 @@ public sealed class SqliteWorkflowTableCatalog : IWorkflowTableCatalog
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(connectionId);
 
-        await using var db = _factory.Create();
+        await using var db = await _factory.CreateForWritingAsync(ct).ConfigureAwait(false);
         return await db.TableCatalog
             .Where(t => t.ConnectionId == connectionId)
             .DeleteAsync(token: ct)

@@ -31,7 +31,7 @@ public sealed class SqliteExecutionOwnershipStore : IExecutionOwnershipStore
         var id = executionId.ToString();
         var workflow = workflowId.ToString();
         var can = resumable ? 1 : 0;
-        await using var db = _factory.Create();
+        await using var db = await _factory.CreateForWritingAsync(ct).ConfigureAwait(false);
 
         // Without an update it is INSERT ... ON CONFLICT DO NOTHING. The columns left out get their defaults.
         return await db.ExecutionOwners
@@ -46,7 +46,7 @@ public sealed class SqliteExecutionOwnershipStore : IExecutionOwnershipStore
     public async Task<bool> TrySaveCheckpointAsync(Guid executionId, string owner, long sequence, byte[] checkpoint, CancellationToken ct = default)
     {
         var id = executionId.ToString();
-        await using var db = _factory.Create();
+        await using var db = await _factory.CreateForWritingAsync(ct).ConfigureAwait(false);
         return await db.ExecutionOwners
             .Where(o => o.ExecutionId == id && o.Owner == owner && o.Sequence < sequence)
             .Set(o => o.Checkpoint, checkpoint)
@@ -60,7 +60,7 @@ public sealed class SqliteExecutionOwnershipStore : IExecutionOwnershipStore
     public async Task<bool> TryClaimAsync(Guid executionId, string expectedOwner, string newOwner, CancellationToken ct = default)
     {
         var id = executionId.ToString();
-        await using var db = _factory.Create();
+        await using var db = await _factory.CreateForWritingAsync(ct).ConfigureAwait(false);
         return await db.ExecutionOwners
             .Where(o => o.ExecutionId == id && o.Owner == expectedOwner)
             .Set(o => o.Owner, newOwner)
@@ -73,7 +73,7 @@ public sealed class SqliteExecutionOwnershipStore : IExecutionOwnershipStore
     public async Task<bool> TryRemoveAsync(Guid executionId, string owner, CancellationToken ct = default)
     {
         var id = executionId.ToString();
-        await using var db = _factory.Create();
+        await using var db = await _factory.CreateForWritingAsync(ct).ConfigureAwait(false);
         return await db.ExecutionOwners
             .Where(o => o.ExecutionId == id && o.Owner == owner)
             .DeleteAsync(token: ct)
