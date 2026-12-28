@@ -7,7 +7,7 @@ internal static class ClusterScenarios
 {
     public static async Task ClusterAsync(Options options, Report report)
     {
-        foreach (var kind in options.List("store", "postgres"))
+        foreach (var kind in options.List("store", "postgres,sqlserver"))
         {
             foreach (var nodes in options.Numbers("nodes", "0,1,3", "0,1"))
             {
@@ -28,7 +28,7 @@ internal static class ClusterScenarios
 
     public static async Task CheckpointsAsync(Options options, Report report)
     {
-        foreach (var kind in options.List("store", "postgres"))
+        foreach (var kind in options.List("store", "postgres,sqlserver"))
         {
             foreach (var (name, make) in new (string, Func<bool, Core.Models.WorkflowDefinition>)[]
             {
@@ -57,7 +57,7 @@ internal static class ClusterScenarios
 
     public static async Task ParkedAsync(Options options, Report report)
     {
-        foreach (var (kind, nodes) in options.List("store", "postgres").SelectMany(k => options.Numbers("nodes", "0,1", "0,1").Select(n => (k, n))))
+        foreach (var (kind, nodes) in options.List("store", "postgres,sqlserver").SelectMany(k => options.Numbers("nodes", "0,1", "0,1").Select(n => (k, n))))
         {
             var where = $"{kind}, {(nodes == 0 ? "no cluster" : $"{nodes} node(s)")}";
             var many = options.Number("parked", 10_000, 20);

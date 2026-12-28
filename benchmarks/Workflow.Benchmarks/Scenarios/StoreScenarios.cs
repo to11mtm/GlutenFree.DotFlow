@@ -15,7 +15,7 @@ internal static class StoreScenarios
 
     public static async Task DueAsync(Options options, Report report)
     {
-        foreach (var kind in options.List("store", "postgres,sqlite"))
+        foreach (var kind in options.List("store", "postgres,sqlserver,sqlite"))
         {
             await using var store = await Store.OpenAsync(kind);
             var waits = store.Provider!.RunWaits!;
@@ -144,7 +144,7 @@ internal static class StoreScenarios
     /// <summary>Every run reads the global and the workflow's variables before its first node.</summary>
     public static async Task VariablesAsync(Options options, Report report)
     {
-        foreach (var kind in options.List("store", "postgres,sqlite"))
+        foreach (var kind in options.List("store", "postgres,sqlserver,sqlite"))
         {
             foreach (var (names, versions) in new[] { (0, 0), (10, 1), (50, 1), (10, 1000) })
             {
@@ -159,9 +159,11 @@ internal static class StoreScenarios
                 if (versions > 1)
                 {
                     // Earlier versions, as "Save for future runs" adds one per run.
-                    var id = kind == "postgres" ? $"'{Busy}'::uuid" : $"'{Busy}'";
-                    var (series, now) = kind == "postgres"
+                    var id = store.IsPostgres ? $"'{Busy}'::uuid" : $"'{Busy}'";
+                    var (series, now) = store.IsPostgres
                         ? ($"generate_series(2, {versions}) AS s(i)", "now()")
+                        : store.IsSqlServer
+                        ? ($"(SELECT TOP ({versions - 1}) 1 + ROW_NUMBER() OVER (ORDER BY (SELECT 1)) AS i FROM sys.all_columns) s", "SYSDATETIMEOFFSET()")
                         : ($"(WITH RECURSIVE c(i) AS (SELECT 2 UNION ALL SELECT i + 1 FROM c WHERE i < {versions}) SELECT i FROM c) s", "'2026-01-01T00:00:00.0000000+00:00'");
                     await store.ExecuteAsync($"INSERT INTO variables (scope_kind, scope_id, name, value, value_type, version, created_at, updated_at) SELECT 'Workflow', {id}, n.name, '\"value\"', 'System.String', s.i, {now}, {now} FROM {series}, (SELECT DISTINCT name FROM variables) n");
                 }
@@ -174,7 +176,7 @@ internal static class StoreScenarios
     private static Task SeedParkedAsync(Store store, int from, int to)
     {
         // Checkpoints of 4 KB: a small workflow with small values.
-        if (store.Kind == "postgres")
+        if (store.IsPostgres)
         {
             return store.ExecuteAsync($"""
                 INSERT INTO executions (id, workflow_id, state, started_at) SELECT md5('p' || i)::uuid, '{Busy}', 'Waiting', now() FROM generate_series({from}, {to}) i;
@@ -182,6 +184,20 @@ internal static class StoreScenarios
                   SELECT md5('p' || i)::uuid, '{Busy}', '{IRunWaitStore.ParkedOwner}', false, 1, decode(repeat(md5(i::text), 256), 'hex') FROM generate_series({from}, {to}) i;
                 INSERT INTO run_waits (execution_id, node_id, open, since, deadline) SELECT md5('p' || i)::uuid, 'wait', true, now(), now() + interval '1 year' + i * interval '1 second' FROM generate_series({from}, {to}) i;
                 ANALYZE executions, execution_ownership, run_waits;
+                """);
+        }
+
+        if (store.IsSqlServer)
+        {
+            // GENERATE_SERIES is only there since 2022.
+            var numbers = $"(SELECT TOP ({to - from + 1}) {from - 1} + ROW_NUMBER() OVER (ORDER BY (SELECT 1)) AS i FROM sys.all_columns a CROSS JOIN sys.all_columns b) s";
+            const string Uuid = "CAST(HASHBYTES('MD5', CONCAT('p', i)) AS UNIQUEIDENTIFIER)";
+            return store.ExecuteAsync($"""
+                INSERT INTO executions (id, workflow_id, state, started_at) SELECT {Uuid}, '{Busy}', 'Waiting', SYSDATETIMEOFFSET() FROM {numbers};
+                INSERT INTO execution_ownership (execution_id, workflow_id, owner, resumable, sequence, [checkpoint])
+                  SELECT {Uuid}, '{Busy}', '{IRunWaitStore.ParkedOwner}', 0, 1, CAST(REPLICATE(CAST(HASHBYTES('SHA2_512', CONCAT('c', i)) AS VARCHAR(64)), 64) AS VARBINARY(4096)) FROM {numbers};
+                INSERT INTO run_waits (execution_id, node_id, [open], since, deadline) SELECT {Uuid}, 'wait', 1, SYSDATETIMEOFFSET(), DATEADD(second, i, DATEADD(year, 1, SYSDATETIMEOFFSET())) FROM {numbers};
+                UPDATE STATISTICS executions; UPDATE STATISTICS execution_ownership; UPDATE STATISTICS run_waits;
                 """);
         }
 

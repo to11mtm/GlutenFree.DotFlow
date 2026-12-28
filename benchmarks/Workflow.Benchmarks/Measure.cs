@@ -6,9 +6,12 @@ using Workflow.Core.Models;
 /// <summary>Measures rounds of runs, with a fixed number of them under way at a time.</summary>
 internal static class Measure
 {
-    public static async Task<Dictionary<string, object?>> RunsAsync(Host host, WorkflowDefinition definition, int warmUp, int rounds, int runs, int atOnce, Action<Dictionary<string, object?>>? more = null)
+    public static Task<Dictionary<string, object?>> RunsAsync(Host host, WorkflowDefinition definition, int warmUp, int rounds, int runs, int atOnce, Action<Dictionary<string, object?>>? more = null)
+        => RunsAsync(host, new[] { definition }, warmUp, rounds, runs, atOnce, more);
+
+    public static async Task<Dictionary<string, object?>> RunsAsync(Host host, IReadOnlyList<WorkflowDefinition> definitions, int warmUp, int rounds, int runs, int atOnce, Action<Dictionary<string, object?>>? more = null)
     {
-        await RoundAsync(host, definition, warmUp, atOnce);
+        await RoundAsync(host, definitions, warmUp, atOnce);
 
         var speeds = new List<double>();
         var totals = new List<double>();
@@ -25,7 +28,7 @@ internal static class Measure
 
         for (var round = 0; round < rounds; round++)
         {
-            var (seconds, times) = await RoundAsync(host, definition, runs, atOnce);
+            var (seconds, times) = await RoundAsync(host, definitions, runs, atOnce);
             speeds.Add(runs / seconds);
             totals.AddRange(times.Select(t => t.TotalMs));
             starts.AddRange(times.Select(t => t.StartMs));
@@ -81,7 +84,11 @@ internal static class Measure
     }
 
     /// <summary>Starts this many runs, at most so many at once; the time until everything about them is saved.</summary>
-    public static async Task<(double Seconds, RunTimes[] Times)> RoundAsync(Host host, WorkflowDefinition definition, int runs, int atOnce)
+    public static Task<(double Seconds, RunTimes[] Times)> RoundAsync(Host host, WorkflowDefinition definition, int runs, int atOnce)
+        => RoundAsync(host, new[] { definition }, runs, atOnce);
+
+    /// <summary>The same with several workflows, which take turns.</summary>
+    public static async Task<(double Seconds, RunTimes[] Times)> RoundAsync(Host host, IReadOnlyList<WorkflowDefinition> definitions, int runs, int atOnce)
     {
         var times = new RunTimes[runs];
         var next = -1;
@@ -90,7 +97,7 @@ internal static class Measure
         {
             for (var i = Interlocked.Increment(ref next); i < runs; i = Interlocked.Increment(ref next))
             {
-                times[i] = await host.RunAsync(definition).ConfigureAwait(false);
+                times[i] = await host.RunAsync(definitions[i % definitions.Count]).ConfigureAwait(false);
             }
         })));
         await host.SavedAsync(times.Select(t => t.Id));
