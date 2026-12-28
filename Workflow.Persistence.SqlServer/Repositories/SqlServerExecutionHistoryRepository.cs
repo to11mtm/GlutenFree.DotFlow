@@ -9,6 +9,7 @@ namespace Workflow.Persistence.SqlServer.Repositories;
 using System.Text.Json;
 using LinqToDB;
 using LinqToDB.Data;
+using LinqToDB.DataProvider.SqlServer;
 using Microsoft.Data.SqlClient;
 using Workflow.Core.Models;
 using Workflow.Persistence.Abstractions;
@@ -49,6 +50,7 @@ public sealed class SqlServerExecutionHistoryRepository : IExecutionHistoryRepos
 
     private readonly WorkflowDataConnectionFactory _factory;
     private readonly WriteQueue<ExecutionNodeEntity> _nodeWrites;
+    private readonly SharedReads<Guid, ExecutionEntity, ExecutionRecord?> _summaryReads;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="SqlServerExecutionHistoryRepository"/> class~ 🔌.
@@ -58,6 +60,7 @@ public sealed class SqlServerExecutionHistoryRepository : IExecutionHistoryRepos
     {
         _factory = factory ?? throw new ArgumentNullException(nameof(factory));
         _nodeWrites = new WriteQueue<ExecutionNodeEntity>(SaveNodesAsync, SizeOf, NodeWrites);
+        _summaryReads = new SharedReads<Guid, ExecutionEntity, ExecutionRecord?>(ReadSummariesAsync, entity => entity is null ? null : MapToRecord(entity));
     }
 
     /// <inheritdoc/>
@@ -210,6 +213,7 @@ public sealed class SqlServerExecutionHistoryRepository : IExecutionHistoryRepos
                     .Where(e => e.State == name && e.StartedAt < before)
                     .OrderBy(e => e.StartedAt)
                     .Take(limit)
+                    .Select(WithoutValues)
                     .ToListAsync(token: ct)
                     .ConfigureAwait(false);
                 return items.Select(MapToRecord).ToList();
@@ -230,6 +234,26 @@ public sealed class SqlServerExecutionHistoryRepository : IExecutionHistoryRepos
                 return entity is null ? null : MapToRecord(entity);
             },
             ct).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>Live views ask for each run that starts, so those that ask at the same time are read together.</remarks>
+    public Task<ExecutionRecord?> GetExecutionSummaryAsync(Guid executionId, CancellationToken ct = default) => _summaryReads.ReadAsync(executionId, ct);
+
+    /// <inheritdoc/>
+    public async Task<IReadOnlyDictionary<Guid, ExecutionRecord>> GetExecutionSummariesAsync(IReadOnlyCollection<Guid> executionIds, CancellationToken ct = default)
+    {
+        // One query for any number: the ids are a single parameter.
+        var wanted = JsonSerializer.Serialize(executionIds);
+        var runs = await _factory.RunAsync(
+            db => db.Executions
+                .AsSqlServer()
+                .WithForceSeek()
+                .Where(e => SqlServerFunctions.IsOneOf(e.Id, wanted))
+                .Select(WithoutValues)
+                .ToListAsync(token: ct),
+            ct).ConfigureAwait(false);
+        return runs.ToDictionary(e => e.Id, MapToRecord);
     }
 
     /// <inheritdoc/>
@@ -336,6 +360,22 @@ public sealed class SqlServerExecutionHistoryRepository : IExecutionHistoryRepos
             ct).ConfigureAwait(false);
     }
 
+    /// <inheritdoc/>
+    public async Task<IReadOnlyList<NodeState>> GetNodeStatesAsync(Guid executionId, CancellationToken ct = default)
+    {
+        var nodes = await _factory.RunAsync(
+            db => db.ExecutionNodes
+                .Where(n => n.ExecutionId == executionId)
+                .OrderBy(n => n.StartedAt)
+                .ThenBy(n => n.Id)
+                .Select(n => new { n.NodeId, n.State, n.StartedAt, n.CompletedAt })
+                .ToListAsync(token: ct),
+            ct).ConfigureAwait(false);
+        return nodes
+            .Select(n => new NodeState(n.NodeId, Enum.Parse<NodeExecutionState>(n.State), n.StartedAt, n.CompletedAt))
+            .ToList();
+    }
+
     // ── Helpers ──────────────────────────────────────────────────────────────
 
     private static ExecutionEntity ToEntity(Guid id, ExecutionRecord record) =>
@@ -382,6 +422,24 @@ public sealed class SqlServerExecutionHistoryRepository : IExecutionHistoryRepos
         return key is null && entity.CorrelationId is null && entity.OnBehalfOf is null && entity.CallbackEndpoint is null
             ? null
             : new RunRequest(entity.CorrelationId, entity.OnBehalfOf, key, entity.CallbackEndpoint);
+    }
+
+    private Task<IReadOnlyDictionary<Guid, ExecutionEntity>> ReadSummariesAsync(IReadOnlyList<Guid> ids, bool wait)
+    {
+        var wanted = JsonSerializer.Serialize(ids);
+        return _factory.RunAsync<IReadOnlyDictionary<Guid, ExecutionEntity>>(
+            async db =>
+            {
+                // Looked up by the key: a scan of a small table would meet the locks of all others.
+                var runs = db.Executions.AsSqlServer().WithForceSeek();
+                runs = wait ? runs : runs.WithNoWait();
+                return (await runs
+                    .Where(e => SqlServerFunctions.IsOneOf(e.Id, wanted))
+                    .Select(WithoutValues)
+                    .ToListAsync()
+                    .ConfigureAwait(false)).ToDictionary(e => e.Id);
+            },
+            CancellationToken.None);
     }
 
     private static long SizeOf(ExecutionNodeEntity node)

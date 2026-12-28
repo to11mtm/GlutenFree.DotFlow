@@ -85,6 +85,28 @@ public sealed class SqlServerRoundTripTests : IClassFixture<SqlServerWithText>
     }
 
     [Fact]
+    public async Task Runs_that_are_only_looked_at_share_what_they_read()
+    {
+        var workflow = Guid.NewGuid();
+        var ids = new List<Guid>();
+        for (var i = 0; i < 100; i++)
+        {
+            ids.Add(await this.RunAsync(workflow, null));
+        }
+
+        ExecutionRecord?[] runs = Array.Empty<ExecutionRecord?>();
+        (await CommandsAsync(async () => runs = await Task.WhenAll(ids.Select(id => this.provider.ExecutionHistory.GetExecutionSummaryAsync(id)))))
+            .Should().BeLessThan(30, "100 calls");
+        runs.Select(r => r!.ExecutionId).Should().Equal(ids);
+
+        (await CommandsAsync(() => this.provider.ExecutionHistory.GetExecutionSummariesAsync(ids))).Should().Be(1);
+
+        // More than a statement can have parameters, some twice and some that don't exist.
+        var many = await this.provider.ExecutionHistory.GetExecutionSummariesAsync(ids.Concat(ids).Concat(Enumerable.Range(0, 3000).Select(_ => Guid.NewGuid())).ToList());
+        many.Keys.Should().BeEquivalentTo(ids);
+    }
+
+    [Fact]
     public async Task A_workflow_that_cannot_be_read_fails_nobody_else()
     {
         var ids = new List<Guid>();

@@ -46,7 +46,7 @@ Signing in with Microsoft Entra isn't built in: the driver needs the package `Mi
 
 ## Reading together
 
-Runs that start at the same time read their workflows and variables with shared queries, as in Postgres (`ReadQueue`). In SQL Server that needs
+Runs that start at the same time read their workflows and variables with shared queries, and so do live views that look at runs, as in Postgres (`ReadQueue`). In SQL Server that needs
 three more rules, which are in `SharedReads`. They hold with `READ_COMMITTED_SNAPSHOT` on and off, so the stores don't ask which it is.
 
 | Rule | Why |
