@@ -67,6 +67,7 @@ what the engine logs. The first line of each file names the machine, the runtime
 | `due` | The scans for due waits and orphans with 100, 10,000 and 100,000 parked runs | postgres, sqlserver, sqlite | `--parked` |
 | `history` | Lists, details, clean-up queries and `/status` with 10,000 and 500,000 runs, with query plans | postgres | `--runs` |
 | `variables` | Reading stored variables at the start of a run | postgres, sqlserver, sqlite | `--calls` |
+| `writes` | Saving 1 and 10 variables, replacing one, taking a free lock and asking for a held one, by one caller and by many. `matrix` has none of this | postgres, sqlserver, sqlite | `--at-once`, `--passes`, `--seconds` |
 | `api` | The whole API host on an in-memory transport: start, `execute/sync`, response sizes, and what an idle host does | sqlite, postgres, sqlserver | `--calls`, `--idle` |
 | `micro` | BenchmarkDotNet: read a definition, validate, find ancestors, write a checkpoint, bind, evaluate, redact, one store call | sqlite, postgres | those of BenchmarkDotNet, such as `--filter *Ancestry*` |
 

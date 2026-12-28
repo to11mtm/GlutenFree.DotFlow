@@ -28,6 +28,7 @@ internal static class Entry
             ["due"] = ("the scans for due waits and for orphans, with 100 to 100,000 parked runs", StoreScenarios.DueAsync),
             ["history"] = ("lists, details and counts with 10,000 and 500,000 runs of history", StoreScenarios.HistoryAsync),
             ["variables"] = ("reading the stored variables at the start of a run", StoreScenarios.VariablesAsync),
+            ["writes"] = ("saving variables and taking locks, by one and by many", StoreScenarios.WritesAsync),
             ["api"] = ("the whole API host in memory: start, execute/sync, status, and what it does when idle", ApiScenarios.ApiAsync),
         };
 
