@@ -182,6 +182,24 @@ public sealed class SignInTests : IAsyncLifetime
         (await this.CookieAsync("anna", secure)).Should().StartWith("__Host-processes=").And.ContainEquivalentOf("; secure").And.NotContainEquivalentOf("domain=");
     }
 
+    [Fact]
+    public async Task BehindAProxyThatTakesHttps_PagesWork_AlsoIfItDoesntSaySo()
+    {
+        await this.AccountAsync("anna");
+        await using var behind = this.Start(("PublicUrl", "https://approvals.example"));
+        var proxy = behind.CreateClient(new WebApplicationFactoryClientOptions { HandleCookies = false });
+        using var page = await proxy.GetAsync("/sign-in");
+        page.EnsureSuccessStatusCode();
+        page.Headers.GetValues("Set-Cookie").Should().OnlyContain(c => c.StartsWith("__Host-", StringComparison.Ordinal) && c.Contains("; secure", StringComparison.OrdinalIgnoreCase));
+        var secret = Regex.Match(await page.Content.ReadAsStringAsync(), "name=\"__RequestVerificationToken\" value=\"([^\"]+)\"").Groups[1].Value;
+        using var form = new HttpRequestMessage(HttpMethod.Post, "/sign-in") { Content = new FormUrlEncodedContent([new("_handler", "password"), new("__RequestVerificationToken", secret), new("Name", "anna"), new("Password", Good)]) };
+        form.Headers.Add("Cookie", page.Headers.GetValues("Set-Cookie").Select(c => c.Split(';')[0]));
+        form.Headers.Add("Origin", "https://approvals.example");
+        using var entered = await proxy.SendAsync(form);
+        entered.StatusCode.Should().Be(System.Net.HttpStatusCode.OK, "it leads to the inbox, and from there to the sign-in page again: this client keeps no cookies");
+        entered.RequestMessage!.RequestUri!.PathAndQuery.Should().Be("/sign-in");
+    }
+
     [Theory]
     [InlineData("Origin", "https://evil.example", 403)]
     [InlineData("Origin", "null", 403)]

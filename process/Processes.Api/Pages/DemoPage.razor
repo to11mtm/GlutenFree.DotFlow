@@ -1,0 +1,61 @@
+﻿@page "/demo"
+@attribute [Authorize(Policy = Access.Person)]
+@using Processes.Api.Demo
+@inject IServiceProvider Services
+@inject NavigationManager Nav
+
+<PageTitle>The other system</PageTitle>
+@if (caller is not null)
+{
+    <h1>The other system</h1>
+    <p class="text">This page isn't part of the product. It plays a system that asks for decisions, such as DotFlow: it asks, waits, and goes on with the answer.</p>
+    <div class="card sec">
+        <h2>Let something happen</h2>
+        <form method="post" @formname="happen" @onsubmit="HappenAsync">
+            <AntiforgeryToken />
+            <div class="row">
+                <button name="What" value="many">A price list with 4,212 changes arrives</button>
+                <button name="What" value="few">One with 12 changes arrives</button>
+                <button name="What" value="build">You want to release a new build</button>
+            </div>
+        </form>
+        <p class="s">A newer price list or build takes the place of an older one that still waits. You can't approve your own release.</p>
+    </div>
+    <section class="card">
+        <h2>What it did</h2>
+        @if (caller.Lines.Count == 0) {<p class="empty">Nothing since this server started.</p>}
+        <ol class="log">@foreach (var l in caller.Lines) {<li><When At="l.At" /><div>@l.Text@if (l.Task is { } t) {<text> · </text><a href="/tasks/@t">The task</a>}</div></li>}</ol>
+        <p class="row sec"><a class="button" href="/demo">Look again</a></p>
+    </section>
+}
+
+@code {
+    private DemoCaller? caller;
+
+    [CascadingParameter]
+    private HttpContext Http { get; set; } = null!;
+
+    [SupplyParameterFromForm(FormName = "happen")]
+    private string? What { get; set; }
+
+    protected override void OnInitialized()
+    {
+        caller = Services.GetService<DemoCaller>();
+        if (caller is null)
+        {
+            Http.Response.StatusCode = StatusCodes.Status404NotFound;
+        }
+    }
+
+    private async Task HappenAsync()
+    {
+        var me = Names.Of(Http.User.Actor().Person);
+        await (What switch
+        {
+            "many" => caller!.ImportAsync(4212, "local:sam"),
+            "few" => caller!.ImportAsync(12, "local:sam"),
+            _ => caller!.ReleaseAsync(me),
+        });
+        Nav.NavigateTo("/demo");
+    }
+}

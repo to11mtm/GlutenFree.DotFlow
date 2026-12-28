@@ -146,6 +146,8 @@ public sealed class PageTests : IAsyncLifetime
         var content = anna.Page.QuerySelector<IHtmlInputElement>("input[name=Content]")!.Value;
 
         (await anna.PostAsync($"/tasks/{id}", new() { ["_handler"] = "answer", ["Outcome"] = "approve", ["Content"] = content })).Should().Be(400, "it lacks the secret of the form");
+        anna.LastText.Should().Contain("This page was open too long");
+        (await anna.PostAsync("/nowhere", [])).Should().Be(404);
         (await anna.PostAsync("/sign-out", [], "https://evil.example")).Should().Be(403);
         await anna.SendAsync(new() { ["Content"] = "sha256:other" }, "Load 4,212 rows");
         anna.Alert.Should().Contain("This isn't what the task shows");
@@ -299,6 +301,8 @@ public sealed class PageTests : IAsyncLifetime
     {
         public IHtmlDocument Page { get; set; } = null!;
 
+        public string LastText { get; private set; } = string.Empty;
+
         public string Address { get; private set; } = "/";
 
         public string Title => this.Page.Title!;
@@ -366,6 +370,7 @@ public sealed class PageTests : IAsyncLifetime
             }
 
             using var response = await client.SendAsync(request);
+            this.LastText = await response.Content.ReadAsStringAsync();
             return (int)response.StatusCode;
         }
 

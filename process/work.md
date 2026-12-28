@@ -42,7 +42,7 @@ X-Processes-Message-Id: 01a2ba06116b7fc5b1d4ddcda0d0e944
 ### With DotFlow
 
 Three nodes: *Signal Address* for the wait, an *HTTP Request* to `POST /api/v1/tasks` with `"answerTo": "{{address.address}}"`, and the *Wait*. What comes out of `received` is the
-answer above. A complete workflow is in [WholeWayTests.cs](Processes.Tests.DotFlow/WholeWayTests.cs).
+answer above. Two complete workflows are in [examples/dotflow](examples/dotflow).
 
 **One gap is on DotFlow's side.** If a single DotFlow server is killed while it is going on with an answer, the run is `Failed`, as any run that was in the middle of something
 ([plan 14](../docs/architecture/plans/14-durable-wait.md#when-a-server-dies)). The task shows the answer as delivered. In a cluster, "resume on failover" prevents that.

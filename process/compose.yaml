@@ -1,0 +1,89 @@
+# Approvals together with DotFlow, to try them out:
+#
+#   docker compose -f process/compose.yaml up
+#
+#   http://localhost:5080   Approvals: choose who you are, and decide
+#   http://localhost:5277   DotFlow's designer: open "Price import" and run it
+#
+# Only this computer can reach them, because nobody has to sign in and the passwords below aren't secret.
+# What a real installation needs instead: process/start.md
+name: approvals-trial
+
+services:
+  approvals:
+    build: { context: .., dockerfile: process/Dockerfile }
+    image: approvals-trial/approvals
+    ports: ["127.0.0.1:5080:8080"]
+    depends_on: { db: { condition: service_healthy } }
+    restart: on-failure
+    environment:
+      PublicUrl: http://localhost:5080
+      Database__Kind: postgres
+      Database__ConnectionString: Host=db;Database=approvals;Username=postgres;Password=only-for-trying
+      Types__Folder: /app/examples/types
+      Answers__Allowed__0: http://dotflow:8080/api/v1/signals/
+      Systems__dotflow__Key: &key prk_only-for-trying-it-out-on-this-computer-0000
+      Demo__People: "true"
+      SignIn__None__Enabled: "true"
+      SignIn__None__AllowRemote: "true" # seen from inside, this computer is another one
+
+  dotflow:
+    build: { context: .., target: dotflow }
+    image: approvals-trial/dotflow
+    ports: ["127.0.0.1:5213:8080"]
+    depends_on: { db: { condition: service_healthy } }
+    restart: on-failure
+    environment:
+      Persistence__Provider: postgres
+      Persistence__ConnectionString: Host=db;Database=dotflow;Username=postgres;Password=only-for-trying
+      DataProtection__KeyStorage: PersistenceStore
+      Signals__PublicUrl: http://dotflow:8080
+      Http__Outbound__Default__Mode: PublicOnly
+      Http__Outbound__Default__AllowedHosts__0: approvals # inside, and otherwise DotFlow calls nothing there
+      Api__RealTime__AllowedOrigins__0: http://localhost:5277
+
+  designer:
+    build: { context: .., target: designer }
+    image: approvals-trial/designer
+    ports: ["127.0.0.1:5277:8080"]
+    depends_on: [dotflow]
+    restart: on-failure
+
+  db:
+    image: postgres:16-alpine
+    environment: { POSTGRES_PASSWORD: only-for-trying }
+    volumes: ["db:/var/lib/postgresql/data"]
+    configs: [{ source: databases, target: /docker-entrypoint-initdb.d/databases.sql }]
+    healthcheck: { test: ["CMD", "pg_isready", "-U", "postgres", "-d", "dotflow"], interval: 2s, timeout: 3s, retries: 30 }
+
+  # Tells DotFlow where approvals are, and gives it the example workflows, once.
+  setup:
+    image: curlimages/curl:8.11.1
+    depends_on: [approvals, dotflow]
+    volumes: ["./examples/dotflow:/examples:ro"]
+    configs: [{ source: setup, target: /setup.sh }]
+    environment: { APPROVALS_KEY: *key }
+    entrypoint: ["sh", "/setup.sh"]
+
+configs:
+  databases:
+    content: |
+      CREATE DATABASE approvals;
+      CREATE DATABASE dotflow;
+  setup:
+    content: |
+      set -e
+      send() { curl -fsS --retry 60 --retry-delay 2 --retry-all-errors -H 'content-type: application/json' "$$@" > /dev/null; }
+      send http://approvals:8080/health/ready
+      send http://dotflow:8080/api/v1/workflows
+      if curl -fsS http://dotflow:8080/api/v1/workflows | grep -q '"Price import"'; then echo "The examples are there already."; else
+        send -X PUT 'http://dotflow:8080/api/v1/variables/approvalsUrl?scope=global' -d '{"value":"http://approvals:8080"}'
+        send -X PUT 'http://dotflow:8080/api/v1/variables/approvalsKey?scope=global' -d "{\"value\":\"$$APPROVALS_KEY\",\"secretMode\":\"Secret\"}"
+        for file in /examples/*.json; do send -X POST http://dotflow:8080/api/v1/workflows --data-binary "@$$file"; done
+      fi
+      echo
+      echo "  Ready. Open http://localhost:5277, run \"Price import\", and decide at http://localhost:5080 as Anna."
+      echo
+
+volumes:
+  db:
