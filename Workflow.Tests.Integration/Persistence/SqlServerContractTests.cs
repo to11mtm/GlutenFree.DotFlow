@@ -1,0 +1,165 @@
+﻿// <copyright file="SqlServerContractTests.cs" company="GlutenFree">
+// Copyright (c) GlutenFree. All rights reserved.
+// </copyright>
+
+namespace Workflow.Tests.Integration.Persistence;
+
+using System.Data.Common;
+using Microsoft.Data.SqlClient;
+using Workflow.Persistence.Abstractions;
+using Workflow.Persistence.SqlServer;
+using Workflow.Tests.Persistence;
+using Workflow.Tests.Persistence.Locks;
+using Xunit;
+
+// Every contract against SQL Server, once for each way a database can be: see SqlServerWithText and SqlServerWithJson.
+public abstract class SqlServerVariableStoreTests<T>(T database) : VariableStoreContract, IClassFixture<T>
+    where T : SqlServerDatabase
+{
+    protected override IPersistenceProvider Provider => database.Provider;
+}
+
+[Trait("Category", "Integration")]
+public sealed class SqlServerVariableStoreTests(SqlServerWithText database) : SqlServerVariableStoreTests<SqlServerWithText>(database);
+
+[Trait("Category", "Integration")]
+public sealed class SqlServerJsonVariableStoreTests(SqlServerWithJson database) : SqlServerVariableStoreTests<SqlServerWithJson>(database);
+
+public abstract class SqlServerCompletionNoticesTests<T>(T database) : CompletionNoticesContract, IClassFixture<T>
+    where T : SqlServerDatabase
+{
+    protected override IPersistenceProvider Provider => database.Provider;
+
+    protected override Task ExecuteSqlAsync(string sql) => database.ExecuteAsync(sql);
+}
+
+[Trait("Category", "Integration")]
+public sealed class SqlServerCompletionNoticesTests(SqlServerWithText database) : SqlServerCompletionNoticesTests<SqlServerWithText>(database);
+
+[Trait("Category", "Integration")]
+public sealed class SqlServerJsonCompletionNoticesTests(SqlServerWithJson database) : SqlServerCompletionNoticesTests<SqlServerWithJson>(database);
+
+public abstract class SqlServerRunWaitStoreTests<T>(T database) : RunWaitStoreContract, IClassFixture<T>
+    where T : SqlServerDatabase
+{
+    protected override IPersistenceProvider Provider => database.Provider;
+
+    protected override async Task<long> CountAsync(string sql) => (int)(await database.ScalarAsync(sql))!;
+}
+
+[Trait("Category", "Integration")]
+public sealed class SqlServerRunWaitStoreTests(SqlServerWithText database) : SqlServerRunWaitStoreTests<SqlServerWithText>(database);
+
+[Trait("Category", "Integration")]
+public sealed class SqlServerJsonRunWaitStoreTests(SqlServerWithJson database) : SqlServerRunWaitStoreTests<SqlServerWithJson>(database);
+
+public abstract class SqlServerAuditLogTests<T>(T database) : AuditLogContract, IClassFixture<T>
+    where T : SqlServerDatabase
+{
+    protected override IPersistenceProvider Provider => database.Provider;
+
+    protected override Task ExecuteSqlAsync(string sql)
+    {
+        // The contract only renames tables: ALTER TABLE a RENAME TO b.
+        var words = sql.Split(' ');
+        return database.ExecuteAsync($"EXEC sp_rename '{words[2]}', '{words[5]}'");
+    }
+}
+
+[Trait("Category", "Integration")]
+public sealed class SqlServerAuditLogTests(SqlServerWithText database) : SqlServerAuditLogTests<SqlServerWithText>(database);
+
+[Trait("Category", "Integration")]
+public sealed class SqlServerJsonAuditLogTests(SqlServerWithJson database) : SqlServerAuditLogTests<SqlServerWithJson>(database);
+
+public abstract class SqlServerWorkflowRevisionTests<T>(T database) : WorkflowRevisionContract, IClassFixture<T>
+    where T : SqlServerDatabase
+{
+    protected override IPersistenceProvider Provider => database.Provider;
+
+    protected override Task BlockNextRevisionAsync(Guid id) => database.ExecuteAsync($"""
+        INSERT INTO workflow_revisions (workflow_id, revision, definition, version_label, saved_at)
+        SELECT workflow_id, 2, definition, version_label, saved_at FROM workflow_revisions WHERE workflow_id = '{id}'
+        """);
+}
+
+[Trait("Category", "Integration")]
+public sealed class SqlServerWorkflowRevisionTests(SqlServerWithText database) : SqlServerWorkflowRevisionTests<SqlServerWithText>(database);
+
+[Trait("Category", "Integration")]
+public sealed class SqlServerJsonWorkflowRevisionTests(SqlServerWithJson database) : SqlServerWorkflowRevisionTests<SqlServerWithJson>(database);
+
+public abstract class SqlServerExecutionOwnershipStoreTests<T>(T database) : ExecutionOwnershipStoreContract, IClassFixture<T>
+    where T : SqlServerDatabase
+{
+    protected override IExecutionOwnershipStore Store => database.Provider.ExecutionOwnership!;
+}
+
+[Trait("Category", "Integration")]
+public sealed class SqlServerExecutionOwnershipStoreTests(SqlServerWithText database) : SqlServerExecutionOwnershipStoreTests<SqlServerWithText>(database);
+
+[Trait("Category", "Integration")]
+public sealed class SqlServerJsonExecutionOwnershipStoreTests(SqlServerWithJson database) : SqlServerExecutionOwnershipStoreTests<SqlServerWithJson>(database);
+
+public abstract class SqlServerDistributedLockTests<T>(T database) : DistributedLockContract, IClassFixture<T>
+    where T : SqlServerDatabase
+{
+    protected override IDistributedLock Lock => database.Provider.Locks!;
+}
+
+[Trait("Category", "Integration")]
+public sealed class SqlServerDistributedLockTests(SqlServerWithText database) : SqlServerDistributedLockTests<SqlServerWithText>(database);
+
+[Trait("Category", "Integration")]
+public sealed class SqlServerJsonDistributedLockTests(SqlServerWithJson database) : SqlServerDistributedLockTests<SqlServerWithJson>(database);
+
+public abstract class SqlServerExecutionRecordTests<T>(T database) : ExecutionRecordContract, IClassFixture<T>
+    where T : SqlServerDatabase
+{
+    protected override IExecutionHistoryRepository History => database.Provider.ExecutionHistory;
+
+    protected override Task<Guid> WorkflowAsync() => database.Provider.Workflows.CreateAsync(Definition());
+}
+
+[Trait("Category", "Integration")]
+public sealed class SqlServerExecutionRecordTests(SqlServerWithText database) : SqlServerExecutionRecordTests<SqlServerWithText>(database);
+
+[Trait("Category", "Integration")]
+public sealed class SqlServerJsonExecutionRecordTests(SqlServerWithJson database) : SqlServerExecutionRecordTests<SqlServerWithJson>(database);
+
+public abstract class SqlServerProviderTests<T>(T database) : SqlProviderContract, IClassFixture<T>
+    where T : SqlServerDatabase
+{
+    protected override IPersistenceProvider Provider => database.Provider;
+
+    protected override string ProviderName => "sqlserver";
+
+    protected override IPersistenceProvider Unreachable
+        => new SqlServerPersistenceProvider("Server=127.0.0.1,19999;Database=nope;User Id=nope;Password=nope;Connect Timeout=2", SqlServerRelease.Sql2022);
+}
+
+[Trait("Category", "Integration")]
+public sealed class SqlServerProviderTests(SqlServerWithText database) : SqlServerProviderTests<SqlServerWithText>(database);
+
+[Trait("Category", "Integration")]
+public sealed class SqlServerJsonProviderTests(SqlServerWithJson database) : SqlServerProviderTests<SqlServerWithJson>(database);
+
+public abstract class SqlServerSharedRegistrationTests<T>(T database) : SharedRegistrationContract, IClassFixture<T>
+    where T : SqlServerDatabase
+{
+    protected override string ProviderName => "sqlserver";
+
+    protected override string ConnectionString => database.ConnectionString;
+
+    protected override IPersistenceProvider NewProvider(string connectionString) => new SqlServerPersistenceProvider(connectionString);
+
+    protected override DbConnection Connect(string connectionString) => new SqlConnection(connectionString);
+
+    protected override Task<string> NewDatabaseAsync() => database.NewDatabaseAsync();
+}
+
+[Trait("Category", "Integration")]
+public sealed class SqlServerSharedRegistrationTests(SqlServerWithText database) : SqlServerSharedRegistrationTests<SqlServerWithText>(database);
+
+[Trait("Category", "Integration")]
+public sealed class SqlServerJsonSharedRegistrationTests(SqlServerWithJson database) : SqlServerSharedRegistrationTests<SqlServerWithJson>(database);

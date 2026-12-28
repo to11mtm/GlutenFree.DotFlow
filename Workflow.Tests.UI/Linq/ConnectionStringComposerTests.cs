@@ -22,6 +22,32 @@ public sealed class ConnectionStringComposerTests
     public void FieldsFor_KnownProvider_LeadsWithTheDefiningSetting(string provider, string firstKey)
         => ConnectionStringComposer.FieldsFor(provider)[0].Key.Should().Be(firstKey);
 
+    // ── SQL Server ─────────────────────────────────────────────────────────────────────
+
+    [Theory]
+    [InlineData("sqlserver", "SQL Server")]
+    [InlineData("sqlserver-2025", "SQL Server 2025")]
+    public void SqlServer_ComposesAndParsesBack(string provider, string label)
+    {
+        var values = ConnectionStringComposer.Defaults(provider);
+        values["Server"] = "db,1444";
+        values["Database"] = "shop";
+        values["User Id"] = "app";
+        values["Password"] = "a;b";
+        values["TrustServerCertificate"] = "True";
+
+        var connection = ConnectionStringComposer.Build(provider, values);
+
+        connection.Should().StartWith("Server=db,1444;Database=shop;User Id=app;").And.Contain("TrustServerCertificate=True").And.NotContain("Encrypt");
+        var parsed = ConnectionStringComposer.Parse(provider, connection);
+        parsed["Password"].Should().Be("a;b");
+        parsed["Server"].Should().Be("db,1444");
+        ConnectionStringComposer.MissingRequired(provider, new Dictionary<string, string?>()).Should().Equal("Server", "Database");
+        ConnectionStringComposer.ProviderLabel(provider).Should().Be(label);
+        ConnectionStringComposer.Providers.Should().Contain(provider);
+        TableDesignerTypes.For(provider).Should().Contain("nvarchar").And.NotContain("text");
+    }
+
     // ── 🅾️ Oracle (L11) ─────────────────────────────────────────────────────────────────
 
     [Fact]

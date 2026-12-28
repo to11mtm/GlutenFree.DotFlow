@@ -305,6 +305,64 @@ public abstract class ExecutionRecordContract
     }
 
     [Fact]
+    public async Task Without_inputs_and_outputs_a_run_is_otherwise_the_same()
+    {
+        var runs = new List<ExecutionRecord>();
+        for (var i = 0; i < 3; i++)
+        {
+            var run = (await this.RunAsync(Accepted.AddSeconds(i))) with { Request = new RunRequest($"ref {i}", "bob") };
+            await this.History.AcceptExecutionAsync(run);
+            await this.History.BeginExecutionAsync(Begin(run));
+            runs.Add(run);
+        }
+
+        await this.History.EndExecutionAsync(runs[0].ExecutionId, ExecutionState.Completed, Accepted.AddSeconds(5), outputs: new Dictionary<string, object?> { ["n.out"] = 1 });
+        await this.History.EndExecutionAsync(runs[1].ExecutionId, ExecutionState.Failed, Accepted.AddSeconds(6), "broken");
+        var full = new List<ExecutionRecord>();
+        foreach (var run in runs)
+        {
+            full.Add((await this.History.GetExecutionAsync(run.ExecutionId))!);
+        }
+
+        full.Should().OnlyContain(r => r.Inputs != null);
+        full[0].Outputs.Should().NotBeNull();
+        var expected = full.Select(r => r with { Inputs = null, Outputs = null }).ToList();
+
+        (await Task.WhenAll(runs.Select(r => this.History.GetExecutionSummaryAsync(r.ExecutionId)))).Should().Equal(expected);
+        (await this.History.GetExecutionSummaryAsync(Guid.NewGuid())).Should().BeNull();
+
+        var several = await this.History.GetExecutionSummariesAsync(runs.Select(r => r.ExecutionId).Append(runs[0].ExecutionId).Append(Guid.NewGuid()).ToList());
+        several.Should().HaveCount(3);
+        runs.Select(r => several[r.ExecutionId]).Should().Equal(expected);
+        (await this.History.GetExecutionSummariesAsync(Array.Empty<Guid>())).Should().BeEmpty();
+
+        var running = await this.History.GetExecutionsInStateAsync(ExecutionState.Running, Accepted.AddDays(1), 1000);
+        running.Single(r => r.ExecutionId == runs[2].ExecutionId).Should().Be(expected[2]);
+    }
+
+    [Fact]
+    public async Task The_states_of_nodes_are_those_of_their_records()
+    {
+        var run = await this.AcceptAsync();
+        for (var i = 5; i > 0; i--)
+        {
+            await this.History.RecordNodeExecutionAsync(new NodeExecutionRecord(
+                run.ExecutionId,
+                $"n{i % 2}",
+                i == 3 ? NodeExecutionState.Failed : NodeExecutionState.Completed,
+                Accepted.AddSeconds(i),
+                i == 4 ? null : Accepted.AddSeconds(i + 1),
+                Outputs: new Dictionary<string, object?> { ["out"] = i }));
+        }
+
+        var states = await this.History.GetNodeStatesAsync(run.ExecutionId);
+
+        states.Should().Equal((await this.History.GetNodeExecutionsAsync(run.ExecutionId)).Select(n => new NodeState(n.NodeId, n.State, n.StartedAt, n.CompletedAt)));
+        states.Should().HaveCount(5).And.Contain(new NodeState("n1", NodeExecutionState.Failed, Accepted.AddSeconds(3), Accepted.AddSeconds(4)));
+        (await this.History.GetNodeStatesAsync(Guid.NewGuid())).Should().BeEmpty();
+    }
+
+    [Fact]
     public async Task Node_records_that_come_at_the_same_time_are_all_kept_as_they_are()
     {
         var run = await this.AcceptAsync();

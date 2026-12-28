@@ -236,7 +236,7 @@ internal sealed class RunStarter
         try
         {
             return this.history is not null
-                && await this.history.GetExecutionAsync(id).ConfigureAwait(false) is not { State: not ExecutionState.Pending };
+                && await this.history.GetExecutionSummaryAsync(id).ConfigureAwait(false) is not { State: not ExecutionState.Pending };
         }
         catch (Exception ex)
         {

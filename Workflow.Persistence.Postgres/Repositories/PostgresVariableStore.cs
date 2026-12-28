@@ -8,7 +8,7 @@ namespace Workflow.Persistence.Postgres.Repositories;
 
 using System.Text.Json;
 using LinqToDB;
-using LinqToDB.Data;
+using LinqToDB.Linq;
 using Workflow.Persistence.Abstractions;
 using Workflow.Persistence.Models;
 using Workflow.Persistence.Postgres.Data;
@@ -24,6 +24,9 @@ using Workflow.Persistence.Postgres.Data.Entities;
 /// </remarks>
 public sealed class PostgresVariableStore : IVariableStore
 {
+    // Postgres takes up to 65,535 parameters in a statement, and each row has three.
+    private const int MaxRows = 1000;
+
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
     private readonly WorkflowDataConnectionFactory _factory;
@@ -44,89 +47,29 @@ public sealed class PostgresVariableStore : IVariableStore
     }
 
     /// <inheritdoc/>
-    public async Task SetVariableAsync(
+    public Task SetVariableAsync(
         VariableScope scope,
         string name,
         object? value,
         CancellationToken ct = default)
-    {
-        await using var db = _factory.Create();
-        var (scopeKind, scopeId) = GetScopeColumns(scope);
-        var now = DateTimeOffset.UtcNow;
-        var jsonValue = value is not null ? JsonSerializer.Serialize(value, JsonOptions) : null;
-        var valueType = value is null ? "null" : value.GetType().FullName ?? value.GetType().Name;
-
-        // Writers of one variable take turns, or two of them would read the same highest version. SQL, because the lock
-        // isn't on a row: there may be none yet. It has to come before the insert, which only sees what was saved when it began.
-        await using var tx = await db.BeginTransactionAsync(ct).ConfigureAwait(false);
-        await db.ExecuteAsync(
-            "SELECT pg_advisory_xact_lock(hashtextextended(@variable, 0));",
-            ct,
-            new DataParameter("variable", $"variable {scopeKind} {scopeId} {name}")).ConfigureAwait(false);
-        await db.Variables
-            .Value(v => v.ScopeKind, scopeKind)
-            .Value(v => v.ScopeId, scopeId)
-            .Value(v => v.Name, name)
-            .Value(v => v.Value, jsonValue)
-            .Value(v => v.ValueType, valueType)
-            .Value(v => v.Version, () =>
-                (db.Variables
-                    .Where(x => x.ScopeKind == scopeKind
-                                && (x.ScopeId == scopeId || (x.ScopeId == null && scopeId == null))
-                                && x.Name == name)
-                    .Max(x => (int?)x.Version) ?? 0) + 1)
-            .Value(v => v.CreatedAt, now)
-            .Value(v => v.UpdatedAt, now)
-            .InsertAsync(ct)
-            .ConfigureAwait(false);
-        await tx.CommitAsync(ct).ConfigureAwait(false);
-    }
+        => SetVariablesAsync(scope, new Dictionary<string, object?> { [name] = value }, ct);
 
     /// <inheritdoc/>
     public async Task SetVariablesAsync(VariableScope scope, IReadOnlyDictionary<string, object?> values, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(values);
-        if (values.Count <= 1)
+        if (values.Count == 0)
         {
-            foreach (var (name, value) in values)
-            {
-                await SetVariableAsync(scope, name, value, ct).ConfigureAwait(false);
-            }
-
             return;
         }
 
         await using var db = _factory.Create();
-        var (scopeKind, scopeId) = GetScopeColumns(scope);
         var now = DateTimeOffset.UtcNow;
-        var names = values.Keys.ToArray();
 
-        // Like above, for all names. In the order of the locks, so that two calls with some of the same names can't block each other.
-        await using var tx = await db.BeginTransactionAsync(ct).ConfigureAwait(false);
-        await db.ExecuteAsync(
-            "SELECT pg_advisory_xact_lock(k) FROM (SELECT DISTINCT hashtextextended(v, 0) AS k FROM unnest(@variables) AS v ORDER BY k) AS locks;",
-            ct,
-            new DataParameter("variables", names.Select(name => $"variable {scopeKind} {scopeId} {name}").ToArray())).ConfigureAwait(false);
-
-        var versions = await db.Variables
-            .Where(v => v.ScopeKind == scopeKind && v.ScopeId == scopeId && names.Contains(v.Name))
-            .GroupBy(v => v.Name)
-            .Select(g => new { Name = g.Key, Version = g.Max(v => v.Version) })
-            .ToDictionaryAsync(v => v.Name, v => v.Version, ct)
-            .ConfigureAwait(false);
-        var entities = values.Select(v => new VariableEntity
-        {
-            ScopeKind = scopeKind,
-            ScopeId = scopeId,
-            Name = v.Key,
-            Value = v.Value is not null ? JsonSerializer.Serialize(v.Value, JsonOptions) : null,
-            ValueType = v.Value is null ? "null" : v.Value.GetType().FullName ?? v.Value.GetType().Name,
-            Version = versions.GetValueOrDefault(v.Key) + 1,
-            CreatedAt = now,
-            UpdatedAt = now,
-        }).ToList();
-        await db.BulkCopyAsync(new BulkCopyOptions { BulkCopyType = BulkCopyType.MultipleRows, UseParameters = true }, entities, ct).ConfigureAwait(false);
-        await tx.CommitAsync(ct).ConfigureAwait(false);
+        // The locks and the rows go to the server together: one round trip, and a transaction of its own.
+        var statements = new List<QuerySql> { Locks(db, scope, values.Keys).ToSqlQuery() };
+        statements.AddRange(values.Select(v => ToNewValue(v.Key, v.Value)).Chunk(MaxRows).Select(rows => NewVersions(db, scope, rows, now).ToSqlQuery()));
+        await db.ExecuteTogetherAsync(statements, ct).ConfigureAwait(false);
     }
 
     /// <inheritdoc/>
@@ -135,24 +78,23 @@ public sealed class PostgresVariableStore : IVariableStore
         await using var db = _factory.Create();
         var (scopeKind, scopeId) = GetScopeColumns(scope);
         var now = DateTimeOffset.UtcNow;
+        var (_, json, valueType) = ToNewValue(name, value);
         var entity = new VariableEntity
         {
             ScopeKind = scopeKind,
             ScopeId = scopeId,
             Name = name,
-            Value = value is not null ? JsonSerializer.Serialize(value, JsonOptions) : null,
-            ValueType = value is null ? "null" : value.GetType().FullName ?? value.GetType().Name,
+            Value = json,
+            ValueType = valueType,
             Version = 1,
             CreatedAt = now,
             UpdatedAt = now,
         };
 
-        // Takes its turn like the other writers, so that the delete also sees the version of one that was just before it.
+        // Takes its turn like the other writers, so that the delete also sees the version of one that was just before it. One by one, because
+        // linq2db doesn't give the SQL of a delete, and this is rare.
         await using var tx = await db.BeginTransactionAsync(ct).ConfigureAwait(false);
-        await db.ExecuteAsync(
-            "SELECT pg_advisory_xact_lock(hashtextextended(@variable, 0));",
-            ct,
-            new DataParameter("variable", $"variable {scopeKind} {scopeId} {name}")).ConfigureAwait(false);
+        await Locks(db, scope, [name]).ToListAsync(ct).ConfigureAwait(false);
         await db.Variables
             .Where(v => v.ScopeKind == scopeKind && v.ScopeId == scopeId && v.Name == name)
             .DeleteAsync(token: ct)
@@ -235,6 +177,45 @@ public sealed class PostgresVariableStore : IVariableStore
 
     // ── Helpers ──────────────────────────────────────────────────────────────
 
+    // Writers of one variable take turns until they commit, or two of them would read the same highest version. The lock isn't on a row, because
+    // there may be none yet. In the order of the locks, so that two calls with some of the same names can't block each other. Older servers take
+    // the same ones.
+    private static IQueryable<bool> Locks(WorkflowDataConnection db, VariableScope scope, IEnumerable<string> names)
+    {
+        var (scopeKind, scopeId) = GetScopeColumns(scope);
+        return names.Select(name => $"variable {scopeKind} {scopeId} {name}").ToArray()
+            .AsQueryable(db, values => values.Parameterize())
+            .Select(name => PostgresFunctions.LockKey(name))
+            .Distinct()
+            .OrderBy(key => key)
+            .Select(key => PostgresFunctions.LockUntilCommit(key));
+    }
+
+    // Each with the version after the highest one there is.
+    private static ISelectInsertable<NewValue, VariableEntity> NewVersions(WorkflowDataConnection db, VariableScope scope, NewValue[] rows, DateTimeOffset now)
+    {
+        var (scopeKind, scopeId) = GetScopeColumns(scope);
+        return rows
+            .AsQueryable(db, values => values.Parameterize())
+            .Into(db.Variables)
+            .Value(v => v.ScopeKind, scopeKind)
+            .Value(v => v.ScopeId, scopeId)
+            .Value(v => v.Name, row => row.Name)
+            .Value(v => v.Value, row => row.Value)
+            .Value(v => v.ValueType, row => row.ValueType)
+            .Value(v => v.Version, row =>
+                (db.Variables
+                    .Where(x => x.ScopeKind == scopeKind && x.ScopeId == scopeId && x.Name == row.Name)
+                    .Max(x => (int?)x.Version) ?? 0) + 1)
+            .Value(v => v.CreatedAt, now)
+            .Value(v => v.UpdatedAt, now);
+    }
+
+    private static NewValue ToNewValue(string name, object? value) => new(
+        name,
+        value is null ? null : JsonSerializer.Serialize(value, JsonOptions),
+        value is null ? "null" : value.GetType().FullName ?? value.GetType().Name);
+
     // A query for each kind of scope. One for all of them couldn't use the index well, because global variables have no scope id.
     private async Task<IReadOnlyDictionary<(string Kind, Guid? Id), List<VariableEntity>>> ReadScopesAsync(IReadOnlyList<(string Kind, Guid? Id)> scopes)
     {
@@ -308,7 +289,6 @@ public sealed class PostgresVariableStore : IVariableStore
             Version: entity.Version,
             CreatedAt: entity.CreatedAt,
             UpdatedAt: entity.UpdatedAt);
+
+    private sealed record NewValue(string Name, string? Value, string ValueType);
 }
-
-
-

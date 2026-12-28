@@ -31,6 +31,27 @@ internal static class PostgresFunctions
     [Sql.Expression("lower({0}) = lower({1})", ServerSideOnly = true, IsPredicate = true, Precedence = Precedence.Comparison)]
     public static bool EqualIgnoringCase(string column, string value) => throw new InvalidOperationException("For queries only.");
 
+    /// <summary>The number of an advisory lock that has a name.</summary>
+    /// <param name="name">The name.</param>
+    /// <returns>Nothing outside a query.</returns>
+    [Sql.Expression("hashtextextended({0}, 0)", ServerSideOnly = true, IsNullable = Sql.IsNullableType.NotNullable)]
+    public static long LockKey(string name) => throw new InvalidOperationException("For queries only.");
+
+    /// <summary>
+    /// Waits until nobody else has an advisory lock, and takes it until the end of the transaction. A statement sees what was committed when it
+    /// began, before it waited: so what relies on the lock has to be another statement.
+    /// </summary>
+    /// <param name="key">Which lock.</param>
+    /// <returns>Nothing outside a query. In one, false: the function itself returns nothing that could be read.</returns>
+    [Sql.Expression("pg_advisory_xact_lock({0}) IS NULL", ServerSideOnly = true, IsPredicate = true, Precedence = Precedence.Comparison)]
+    public static bool LockUntilCommit(long key) => throw new InvalidOperationException("For queries only.");
+
+    /// <summary>Like <see cref="LockUntilCommit"/>, but until the session ends.</summary>
+    /// <param name="key">Which lock.</param>
+    /// <returns>Nothing outside a query.</returns>
+    [Sql.Expression("pg_advisory_lock({0}) IS NULL", ServerSideOnly = true, IsPredicate = true, Precedence = Precedence.Comparison)]
+    public static bool LockForSession(long key) => throw new InvalidOperationException("For queries only.");
+
     /// <summary>A column that has a value in all rows in question, though it could be NULL.</summary>
     /// <param name="column">The column.</param>
     /// <returns>Nothing outside a query.</returns>
