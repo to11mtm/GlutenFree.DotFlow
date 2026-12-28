@@ -14,12 +14,13 @@ using LinqToDB.Mapping;
 public class ExecutionNodeEntity
 {
     /// <summary>Gets or sets the auto-increment primary key (BIGSERIAL)~ 🔢.</summary>
-    [PrimaryKey]
+    [PrimaryKey(1)]
     [Identity]
     [Column("id")]
     public long Id { get; set; }
 
     /// <summary>Gets or sets the parent execution UUID~ 📊.</summary>
+    [PrimaryKey(0)]
     [Column("execution_id")]
     [NotNull]
     public Guid ExecutionId { get; set; }

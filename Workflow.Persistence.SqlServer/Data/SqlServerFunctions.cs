@@ -32,6 +32,13 @@ internal static class SqlServerFunctions
     [Sql.Expression("{0} IN (SELECT CAST([value] AS UNIQUEIDENTIFIER) FROM OPENJSON({1}))", ServerSideOnly = true, IsPredicate = true, Precedence = Precedence.Comparison)]
     public static bool IsOneOf(Guid? column, string ids) => throw new InvalidOperationException("For queries only.");
 
+    /// <summary>Whether a text is one of some, for the same reason.</summary>
+    /// <param name="column">The column.</param>
+    /// <param name="texts">The texts, as a JSON array.</param>
+    /// <returns>Nothing outside a query.</returns>
+    [Sql.Expression("{0} IN (SELECT [value] COLLATE Latin1_General_100_BIN2 FROM OPENJSON({1}))", ServerSideOnly = true, IsPredicate = true, Precedence = Precedence.Comparison)]
+    public static bool IsOneOfTexts(string column, string texts) => throw new InvalidOperationException("For queries only.");
+
     /// <summary>A column that has a value in all rows in question, though it could be NULL.</summary>
     /// <param name="column">The column.</param>
     /// <returns>Nothing outside a query.</returns>

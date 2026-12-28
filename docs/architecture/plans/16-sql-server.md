@@ -39,7 +39,8 @@ other connection, not even an idle one: *probed*, it otherwise waits without end
 | Request key | partial unique index | The same: a filtered index |
 | The database's clock | `clock_timestamp()` | `SYSUTCDATETIME()`. It is read when a statement starts, so a statement that had to wait sees an older time: a lease can look valid for longer, never expired too early |
 | Times | `timestamptz` | `datetimeoffset(7)`, always UTC. It keeps all digits of .NET |
-| Node record queue | `PostgresException`, not transient | `SqlException` of class 11 to 16 that isn't a timeout, deadlock or lock timeout. `BulkCopyType.MultipleRows`; *probed*, `SqlBulkCopy` is slower for 100 rows (30 ms against 18). 4 writers: with 128 runs at once 6,000 records per second, with 8 it was 4,300 |
+| Node record queue | `PostgresException`, not transient; `BulkCopy` | `SqlException` of class 11 to 16 that isn't a timeout, deadlock or lock timeout. The records are one JSON parameter, read with `OPENJSON`: with a parameter for each value, every number of records is another statement to compile. *Measured* with 100 records: 4 ms, against 26 ms with `BulkCopyType.MultipleRows` and 11 ms with `SqlBulkCopy`. 4 writers; 8 are no better |
+| Order of `execution_nodes` | by number, and an index on the run | By run, then number. By number, all writers wait for the last page: whole runs were a third slower, and node records were saved 20 times later |
 | Shared reads (`ReadQueue`) | `ReadQueue` alone | With `NOWAIT`, `FORCESEEK` and the ids as one parameter: [why](../changes/sql-server.md#reading-together) |
 | Deadlock victim (1205) | rare | The same lock order. The server has undone everything then, so the store runs the whole transaction again, at most 3 times |
 

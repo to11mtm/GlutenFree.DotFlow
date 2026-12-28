@@ -24,7 +24,7 @@ public sealed class SqlServerExecutionHistoryRepository : IExecutionHistoryRepos
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
-    // Measured with 128 runs at once: 4 save the most, 8 and 16 get in each other's way. (Postgres is best with 8.)
+    // Measured with 128 runs at once: with 2 they are saved twice as late, and 8 are no better. Each uses a connection.
     private static readonly WriteQueueLimits NodeWrites = new(Writers: 4);
 
     // Everything but the inputs and outputs, which can be megabytes for each run.
@@ -458,18 +458,15 @@ public sealed class SqlServerExecutionHistoryRepository : IExecutionHistoryRepos
                 return;
             }
 
-            await using var tx = await db.BeginTransactionAsync().ConfigureAwait(false);
             try
             {
-                await db.BulkCopyAsync(new BulkCopyOptions { BulkCopyType = BulkCopyType.MultipleRows, UseParameters = true }, nodes).ConfigureAwait(false);
+                await JsonRows.InsertAsync(db, nodes).ConfigureAwait(false);
             }
             catch (SqlException ex) when (IsAboutValues(ex))
             {
-                // Before the commit, so nothing is saved.
+                // One statement without a transaction around it, so nothing is saved.
                 throw new BatchRefusedException(ex);
             }
-
-            await tx.CommitAsync().ConfigureAwait(false);
         },
         CancellationToken.None);
 

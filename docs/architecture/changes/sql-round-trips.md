@@ -31,7 +31,7 @@ flowchart LR
 
 - **A call still returns when its record is saved**, so the end of a run waits for its node records as before.
 - **Nothing waits for company.** A free writer takes what is there. Records gather only while all writers are busy.
-- A batch has at most 100 records and 4 million characters. Postgres has 8 writers, SQL Server 4, SQLite 1. On SQL Server, 8 saved less than 4.
+- A batch has at most 100 records and 4 million characters. Postgres has 8 writers, SQL Server 4, SQLite 1. On SQL Server, 8 were no better than 4, and 2 fell behind.
 
 Three things differ from Akka.Persistence.Sql:
 

@@ -50,7 +50,7 @@ internal static class RunScenarios
     /// </summary>
     public static async Task MatrixAsync(Options options, Report report)
     {
-        var stores = options.List("store", options.Smoke ? "none,sqlserver" : "none,sqlite-wal,postgres,sqlserver,sqlserver-snapshot");
+        var stores = options.List("store", options.Smoke ? "none,sqlserver" : "none,postgres,sqlserver,sqlserver-snapshot");
         var rounds = options.Number("rounds", 3, 1);
         var seconds = options.Number("seconds", 6, 1);
         for (var pass = 1; pass <= options.Number("passes", 3, 1); pass++)

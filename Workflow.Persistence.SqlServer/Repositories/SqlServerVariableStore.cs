@@ -111,21 +111,13 @@ public sealed class SqlServerVariableStore : IVariableStore
                 await using var tx = await db.BeginTransactionAsync(ct).ConfigureAwait(false);
                 await LockAsync(db, scopeKind, scopeId, names, ct).ConfigureAwait(false);
 
-                // In parts, because a statement can have 2,100 parameters.
-                var versions = new Dictionary<string, int>(StringComparer.Ordinal);
-                foreach (var part in names.Chunk(1000))
-                {
-                    foreach (var latest in await db.Variables
-                        .Where(v => v.ScopeKind == scopeKind && v.ScopeId == scopeId && part.Contains(v.Name))
-                        .GroupBy(v => v.Name)
-                        .Select(g => new { Name = g.Key, Version = g.Max(v => v.Version) })
-                        .ToListAsync(ct)
-                        .ConfigureAwait(false))
-                    {
-                        versions[latest.Name] = latest.Version;
-                    }
-                }
-
+                var wanted = JsonSerializer.Serialize(names);
+                var versions = await db.Variables
+                    .Where(v => v.ScopeKind == scopeKind && v.ScopeId == scopeId && SqlServerFunctions.IsOneOfTexts(v.Name, wanted))
+                    .GroupBy(v => v.Name)
+                    .Select(g => new { Name = g.Key, Version = g.Max(v => v.Version) })
+                    .ToDictionaryAsync(v => v.Name, v => v.Version, ct)
+                    .ConfigureAwait(false);
                 var entities = values.Select(v => new VariableEntity
                 {
                     ScopeKind = scopeKind,
@@ -137,7 +129,7 @@ public sealed class SqlServerVariableStore : IVariableStore
                     CreatedAt = now,
                     UpdatedAt = now,
                 }).ToList();
-                await db.BulkCopyAsync(new BulkCopyOptions { BulkCopyType = BulkCopyType.MultipleRows, UseParameters = true }, entities, ct).ConfigureAwait(false);
+                await JsonRows.InsertAsync(db, entities, ct).ConfigureAwait(false);
                 await tx.CommitAsync(ct).ConfigureAwait(false);
             },
             ct).ConfigureAwait(false);

@@ -214,20 +214,25 @@ public abstract class SqlServerSpecificTests<T>(T database) : IClassFixture<T>
     {
         var values = new Dictionary<string, object?>
         {
-            ["tiny"] = 1.5e-12, ["huge"] = 1.7e300, ["sum"] = 0.1 + 0.2, ["nul"] = "x\0y", ["emoji"] = "🌸", ["long"] = new string('ä', 100_000),
+            ["tiny"] = 1.5e-12, ["huge"] = 1.7e300, ["sum"] = 0.1 + 0.2, ["nul"] = "x\0y", ["emoji"] = "🌸", ["long"] = new string('ä', 10_000),
         };
         var json = JsonSerializer.Serialize(values);
         var run = await this.RunAsync();
-        await this.Provider.ExecutionHistory.RecordNodeExecutionAsync(
-            new NodeExecutionRecord(run, "n", NodeExecutionState.Completed, DateTimeOffset.UtcNow, Inputs: values, Outputs: values));
+        var at = new DateTimeOffset(2026, 12, 27, 1, 2, 3, TimeSpan.Zero).AddTicks(1234567);
+        const string error = "\"quoted\" \\ \0 \u0001 🌸 <&'>\r\n";
+
+        // Many at once, so that most of them are saved together: that is another way to the database.
+        await Task.WhenAll(Enumerable.Range(0, 300).Select(i => this.Provider.ExecutionHistory.RecordNodeExecutionAsync(
+            new NodeExecutionRecord(run, $"n{i}", NodeExecutionState.Completed, at, at, Inputs: values, Outputs: values, Error: error))));
         await this.Provider.ExecutionHistory.EndExecutionAsync(run, ExecutionState.Completed, DateTimeOffset.UtcNow, outputs: values);
         var node = new NodeDefinition("n1", "builtin.passthrough", "N1", new LanguageExt.HashMap<string, JsonElement>().Add("limit", JsonSerializer.SerializeToElement(1.5e-12)));
         var workflow = await this.Provider.Workflows.CreateAsync(Workflow(Arr.create(node)));
 
         JsonSerializer.Serialize((await this.Provider.ExecutionHistory.GetExecutionAsync(run))!.Outputs).Should().Be(json);
-        var record = (await this.Provider.ExecutionHistory.GetNodeExecutionsAsync(run)).Single();
-        JsonSerializer.Serialize(record.Inputs).Should().Be(json);
-        JsonSerializer.Serialize(record.Outputs).Should().Be(json);
+        var records = await this.Provider.ExecutionHistory.GetNodeExecutionsAsync(run);
+        records.Should().HaveCount(300).And.OnlyContain(r => r.StartedAt == at && r.Error == error);
+        records.Select(r => JsonSerializer.Serialize(r.Inputs)).Should().OnlyContain(v => v == json);
+        records.Select(r => JsonSerializer.Serialize(r.Outputs)).Should().OnlyContain(v => v == json);
         JsonSerializer.Serialize((await this.Provider.Workflows.GetByIdAsync(workflow))!.Nodes[0]).Should().Be(JsonSerializer.Serialize(node));
     }
 

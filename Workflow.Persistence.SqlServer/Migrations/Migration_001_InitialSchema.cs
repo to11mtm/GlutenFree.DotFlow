@@ -14,6 +14,7 @@ using FluentMigrator;
 /// emoji for any other.</para>
 /// <para>A clustered key can have 900 bytes and another index 1,700, so texts in them have a length. A text that is too long is refused. Keys
 /// that a <c>MERGE</c> uses have to be clustered, see <c>MergeHint</c>.</para>
+/// <para>Node records are in the order of their runs. In the order of their numbers, all writers would add to the same last page and wait for each other.</para>
 /// <para>Most JSON is text, on every server. The server's own <c>json</c> type changes what it stores: <c>1.5e-12</c> becomes 0, numbers above 1e38
 /// are refused, and so is a value that isn't an object or an array. It is only used for lists of names that this program makes itself.</para>
 /// </remarks>
@@ -92,7 +93,7 @@ public sealed class Migration_001_InitialSchema : Migration
         Execute.Sql(
             $"""
             CREATE TABLE execution_nodes (
-                id BIGINT IDENTITY NOT NULL CONSTRAINT pk_execution_nodes PRIMARY KEY,
+                id BIGINT IDENTITY NOT NULL,
                 execution_id UNIQUEIDENTIFIER NOT NULL,
                 node_id NVARCHAR(440) {Exact} NOT NULL,
                 state NVARCHAR(50) {Exact} NOT NULL,
@@ -106,7 +107,7 @@ public sealed class Migration_001_InitialSchema : Migration
                 loop_iteration INT NULL,
                 sub_graph_id NVARCHAR(MAX) {Exact} NULL,
                 metadata NVARCHAR(MAX) {Exact} NULL,
-                INDEX ix_execution_nodes_execution (execution_id)
+                CONSTRAINT pk_execution_nodes PRIMARY KEY (execution_id, id)
             );
             """);
         Execute.Sql(
