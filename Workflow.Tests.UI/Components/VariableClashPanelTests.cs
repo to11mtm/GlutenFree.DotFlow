@@ -18,7 +18,7 @@ using Xunit;
 /// §10.2 — the properties panel explains a <c>{{Variable.x}}</c> / wired-port-<c>x</c> clash and
 /// offers three fixes: use the incoming value, keep the variable, or rename the variable.
 /// </summary>
-public sealed class VariableClashPanelTests : TestContext
+public sealed class VariableClashPanelTests : UiTestContext
 {
     public VariableClashPanelTests()
     {
@@ -53,7 +53,7 @@ public sealed class VariableClashPanelTests : TestContext
         var sel = new SelectionState();
         sel.SelectNode("sink");
         var cmd = new CommandStack(doc);
-        var cut = this.RenderComponent<PropertiesPanel>(p => p
+        var cut = this.Render<PropertiesPanel>(p => p
             .Add(x => x.Document, doc)
             .Add(x => x.Selection, sel)
             .Add(x => x.Commands, cmd));

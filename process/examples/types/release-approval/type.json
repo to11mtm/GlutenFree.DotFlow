@@ -1,0 +1,23 @@
+{
+  // Two people release a build, and never the one who made it.
+  "name": "release-approval",
+  "title": "Release approval",
+  "who": { "groups": ["local:release-approvers"] },
+  "need": 2,
+  "within": "1d",
+  "answers": [
+    { "key": "approve", "text": "Release {{build}}", "agrees": true },
+    { "key": "reject", "text": "Stop the release", "agrees": false, "needsReason": true }
+  ],
+  "sameSubject": { "rule": "newest-only" },
+  "examples": [
+    {
+      "name": "A usual build",
+      "values": { "build": "1.8.0", "passed": 3812, "failed": 0, "live": "18:00", "changes": [{ "what": "Faster search", "by": "Sam" }] }
+    },
+    {
+      "name": "Some tests failed",
+      "values": { "build": "1.8.1", "passed": 3810, "failed": 2, "live": "18:00", "changes": [] }
+    }
+  ]
+}

@@ -22,7 +22,7 @@ using Xunit;
 /// <summary>
 /// 🧪 Phase 3.4.3 — bUnit tests for the inline test runner panel~ ✨.
 /// </summary>
-public sealed class TestRunnerTests : TestContext
+public sealed class TestRunnerTests : UiTestContext
 {
     private readonly FakeLocalStorage storage = new();
 
@@ -38,7 +38,7 @@ public sealed class TestRunnerTests : TestContext
         => this.Services.AddSingleton(new ScriptsClient(FakeHttpMessageHandler.Json(JsonSerializer.Serialize(result, ApiHttp.Json)).CreateClient()));
 
     private IRenderedComponent<TestRunnerPanel> Render(string code = "return 1;", string language = "javascript", bool canRun = true)
-        => this.RenderComponent<TestRunnerPanel>(p => p
+        => this.Render<TestRunnerPanel>(p => p
             .Add(x => x.Code, code)
             .Add(x => x.Language, language)
             .Add(x => x.CanRun, canRun));

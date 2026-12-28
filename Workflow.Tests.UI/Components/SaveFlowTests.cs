@@ -24,7 +24,7 @@ using Xunit;
 /// <summary>
 /// 🧪 Phase 3.3.b.4 — Save-pipeline + shortcut specs on the Designer page~ ✨.
 /// </summary>
-public sealed class SaveFlowTests : TestContext
+public sealed class SaveFlowTests : UiTestContext
 {
     private static readonly Guid WfId = Guid.NewGuid();
 
@@ -108,7 +108,7 @@ public sealed class SaveFlowTests : TestContext
     public void Save_ClientValid_CallsServerValidate_ThenPut()
     {
         var handler = this.Setup("builtin.http.request", serverValid: true);
-        var cut = this.RenderComponent<Designer>(p => p.Add(x => x.Id, WfId.ToString()));
+        var cut = this.Render<Designer>(p => p.Add(x => x.Id, WfId.ToString()));
         cut.WaitForAssertion(() => cut.FindAll("[data-testid=save]").Should().NotBeEmpty());
 
         cut.Find("[data-testid=save]").Click();
@@ -125,7 +125,7 @@ public sealed class SaveFlowTests : TestContext
     {
         // Node uses a module the server doesn't list → client GraphValidator flags "unknown module".
         var handler = this.Setup("unknown.module");
-        var cut = this.RenderComponent<Designer>(p => p.Add(x => x.Id, WfId.ToString()));
+        var cut = this.Render<Designer>(p => p.Add(x => x.Id, WfId.ToString()));
         cut.WaitForAssertion(() => cut.FindAll("[data-testid=save]").Should().NotBeEmpty());
 
         cut.Find("[data-testid=save]").Click();
@@ -139,7 +139,7 @@ public sealed class SaveFlowTests : TestContext
     {
         var issues = new List<WorkflowValidationIssueDto> { new("error", "bad config", "n1") };
         var handler = this.Setup("builtin.http.request", serverValid: false, serverIssues: issues);
-        var cut = this.RenderComponent<Designer>(p => p.Add(x => x.Id, WfId.ToString()));
+        var cut = this.Render<Designer>(p => p.Add(x => x.Id, WfId.ToString()));
         cut.WaitForAssertion(() => cut.FindAll("[data-testid=save]").Should().NotBeEmpty());
 
         cut.Find("[data-testid=save]").Click();
@@ -152,7 +152,7 @@ public sealed class SaveFlowTests : TestContext
     public void Shortcut_Delete_RemovesSelectedNode()
     {
         this.Setup("builtin.http.request");
-        var cut = this.RenderComponent<Designer>(p => p.Add(x => x.Id, WfId.ToString()));
+        var cut = this.Render<Designer>(p => p.Add(x => x.Id, WfId.ToString()));
         cut.WaitForAssertion(() => cut.FindAll("[data-node-id=n1]").Should().NotBeEmpty());
 
         // Select the node, then fire the Delete shortcut.
@@ -166,7 +166,7 @@ public sealed class SaveFlowTests : TestContext
     public void Shortcut_Undo_RestoresDelete()
     {
         this.Setup("builtin.http.request");
-        var cut = this.RenderComponent<Designer>(p => p.Add(x => x.Id, WfId.ToString()));
+        var cut = this.Render<Designer>(p => p.Add(x => x.Id, WfId.ToString()));
         cut.WaitForAssertion(() => cut.FindAll("[data-node-id=n1]").Should().NotBeEmpty());
 
         cut.Find("[data-node-id=n1]").PointerDown(new PointerEventArgs { ClientX = 100, ClientY = 100 });

@@ -15,7 +15,7 @@ using Xunit;
 /// 🧪 UX-feedback F4/F5 — loop & try/catch designer affordances: dynamic trycatch ports,
 /// dashed structural edges, and properties-panel callouts~ ✨.
 /// </summary>
-public sealed class StructuralAffordanceTests : TestContext
+public sealed class StructuralAffordanceTests : UiTestContext
 {
     public StructuralAffordanceTests()
     {
@@ -52,7 +52,7 @@ public sealed class StructuralAffordanceTests : TestContext
         doc.Nodes.Add(new DesignerNode { Id = "work-1", ModuleId = "builtin.log", Name = "Work", X = 400, Y = 100 });
         doc.Connections.Add(new DesignerConnection { SourceNodeId = "loop-1", SourcePortName = "loopBody", TargetNodeId = "work-1", TargetPortName = "input" });
 
-        var cut = this.RenderComponent<CanvasView>(p => p.Add(x => x.Document, doc));
+        var cut = this.Render<CanvasView>(p => p.Add(x => x.Document, doc));
 
         var region = cut.Find(".df-region--loop");
         region.GetAttribute("data-region-for").Should().Be("loop-1");
@@ -71,7 +71,7 @@ public sealed class StructuralAffordanceTests : TestContext
         doc.Connections.Add(new DesignerConnection { SourceNodeId = "tc", SourcePortName = "catch", TargetNodeId = "c1", TargetPortName = "input" });
         doc.Connections.Add(new DesignerConnection { SourceNodeId = "tc", SourcePortName = "finally", TargetNodeId = "f1", TargetPortName = "input" });
 
-        var cut = this.RenderComponent<CanvasView>(p => p.Add(x => x.Document, doc));
+        var cut = this.Render<CanvasView>(p => p.Add(x => x.Document, doc));
 
         cut.FindAll(".df-region").Should().HaveCount(3);
         cut.FindAll(".df-region--try").Should().ContainSingle();
@@ -87,7 +87,7 @@ public sealed class StructuralAffordanceTests : TestContext
         doc.Nodes.Add(new DesignerNode { Id = "b", ModuleId = "builtin.log", Name = "B", X = 400, Y = 100 });
         doc.Connections.Add(new DesignerConnection { SourceNodeId = "a", SourcePortName = "output", TargetNodeId = "b", TargetPortName = "input" });
 
-        var cut = this.RenderComponent<CanvasView>(p => p.Add(x => x.Document, doc));
+        var cut = this.Render<CanvasView>(p => p.Add(x => x.Document, doc));
 
         cut.FindAll(".df-region").Should().BeEmpty();
     }
@@ -102,7 +102,7 @@ public sealed class StructuralAffordanceTests : TestContext
         doc.Connections.Add(new DesignerConnection { SourceNodeId = "loop-1", SourcePortName = "loopBody", TargetNodeId = "work-1", TargetPortName = "input" });
         doc.Connections.Add(new DesignerConnection { SourceNodeId = "loop-1", SourcePortName = "done", TargetNodeId = "next-1", TargetPortName = "input" });
 
-        var cut = this.RenderComponent<CanvasView>(p => p.Add(x => x.Document, doc));
+        var cut = this.Render<CanvasView>(p => p.Add(x => x.Document, doc));
 
         cut.FindAll("path.df-edge--structural").Should().HaveCount(1);
         cut.FindAll("path.df-edge").Should().HaveCount(2);
@@ -118,7 +118,7 @@ public sealed class StructuralAffordanceTests : TestContext
         var selection = new SelectionState();
         selection.SelectNode("n1");
 
-        var cut = this.RenderComponent<PropertiesPanel>(p => p
+        var cut = this.Render<PropertiesPanel>(p => p
             .Add(x => x.Document, doc)
             .Add(x => x.Selection, selection)
             .Add(x => x.Commands, new CommandStack(doc)));
@@ -214,7 +214,7 @@ public sealed class StructuralAffordanceTests : TestContext
         selection.SelectNode("h");
         var commands = new CommandStack(doc);
 
-        var cut = this.RenderComponent<PropertiesPanel>(p => p
+        var cut = this.Render<PropertiesPanel>(p => p
             .Add(x => x.Document, doc)
             .Add(x => x.Selection, selection)
             .Add(x => x.Commands, commands));
@@ -236,7 +236,7 @@ public sealed class StructuralAffordanceTests : TestContext
         var selection = new SelectionState();
         selection.SelectNode("tc");
 
-        var cut = this.RenderComponent<PropertiesPanel>(p => p
+        var cut = this.Render<PropertiesPanel>(p => p
             .Add(x => x.Document, doc)
             .Add(x => x.Selection, selection)
             .Add(x => x.Commands, new CommandStack(doc)));
@@ -252,7 +252,7 @@ public sealed class StructuralAffordanceTests : TestContext
         var selection = new SelectionState();
         selection.SelectNode("n1");
 
-        var cut = this.RenderComponent<PropertiesPanel>(p => p
+        var cut = this.Render<PropertiesPanel>(p => p
             .Add(x => x.Document, doc)
             .Add(x => x.Selection, selection)
             .Add(x => x.Commands, new CommandStack(doc)));

@@ -19,7 +19,7 @@ using Xunit;
 /// 🧪 Phase 5.1.2 — the designer's streaming affordances: diamond ports, stream-styled edges,
 /// region halos, and — most importantly — an invalid streaming graph you simply <b>cannot draw</b>~ 🌊.
 /// </summary>
-public sealed class StreamingCanvasTests : TestContext
+public sealed class StreamingCanvasTests : UiTestContext
 {
     public StreamingCanvasTests()
     {
@@ -48,7 +48,7 @@ public sealed class StreamingCanvasTests : TestContext
         => new() { Id = id, ModuleId = "m", Name = id, X = x, Y = 100, Schema = schema };
 
     private IRenderedComponent<CanvasView> Render(DesignerDocument doc, CommandStack cmd)
-        => this.RenderComponent<CanvasView>(p => p
+        => this.Render<CanvasView>(p => p
             .Add(x => x.Document, doc)
             .Add(x => x.Selection, new SelectionState())
             .Add(x => x.Commands, cmd));
@@ -218,7 +218,7 @@ public sealed class StreamingCanvasTests : TestContext
         DesignerDocument doc,
         CommandStack cmd,
         SelectionState selection)
-        => this.RenderComponent<PropertiesPanel>(p => p
+        => this.Render<PropertiesPanel>(p => p
             .Add(x => x.Document, doc)
             .Add(x => x.Selection, selection)
             .Add(x => x.Commands, cmd));
@@ -385,7 +385,7 @@ public sealed class StreamingCanvasTests : TestContext
         DesignerDocument doc,
         SelectionState selection,
         Workflow.UI.Client.Api.SpillStatus? hostSpill)
-        => this.RenderComponent<PropertiesPanel>(p => p
+        => this.Render<PropertiesPanel>(p => p
             .Add(x => x.Document, doc)
             .Add(x => x.Selection, selection)
             .Add(x => x.Commands, new CommandStack(doc))

@@ -14,7 +14,7 @@ using Xunit;
 /// <summary>
 /// 🧪 Phase 3.3.c.3 — Lightweight minimap specs (Q6 compromise)~ ✨.
 /// </summary>
-public sealed class MinimapTests : TestContext
+public sealed class MinimapTests : UiTestContext
 {
     private static DesignerDocument TwoNodeDoc()
     {
@@ -27,7 +27,7 @@ public sealed class MinimapTests : TestContext
     [Fact]
     public void Minimap_RendersRectPerNode_PlusFrame()
     {
-        var cut = this.RenderComponent<Minimap>(p => p
+        var cut = this.Render<Minimap>(p => p
             .Add(x => x.Document, TwoNodeDoc())
             .Add(x => x.Transform, CanvasTransform.Identity));
 
@@ -39,7 +39,7 @@ public sealed class MinimapTests : TestContext
     public void Minimap_Click_RaisesNavigate()
     {
         Point? nav = null;
-        var cut = this.RenderComponent<Minimap>(p => p
+        var cut = this.Render<Minimap>(p => p
             .Add(x => x.Document, TwoNodeDoc())
             .Add(x => x.Transform, CanvasTransform.Identity)
             .Add(x => x.OnNavigate, pt => nav = pt));
@@ -52,7 +52,7 @@ public sealed class MinimapTests : TestContext
     [Fact]
     public void Minimap_Collapse_HidesSvg()
     {
-        var cut = this.RenderComponent<Minimap>(p => p
+        var cut = this.Render<Minimap>(p => p
             .Add(x => x.Document, TwoNodeDoc())
             .Add(x => x.Transform, CanvasTransform.Identity));
 

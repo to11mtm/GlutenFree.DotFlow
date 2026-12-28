@@ -27,7 +27,7 @@ using Xunit;
 /// values, a secret's value isn't put back in the form, Settings shows where the encryption keys
 /// live, and the designer asks before a save turns stored "follow" variables secret.
 /// </summary>
-public sealed class SecretVariablesUiTests : TestContext
+public sealed class SecretVariablesUiTests : UiTestContext
 {
     public SecretVariablesUiTests()
     {
@@ -62,7 +62,7 @@ public sealed class SecretVariablesUiTests : TestContext
     {
         this.UseVariablesApi();
 
-        var cut = this.RenderComponent<GlobalVariablesPanel>();
+        var cut = this.Render<GlobalVariablesPanel>();
 
         cut.WaitForAssertion(() => cut.Find("[data-testid=gv-secret-apiKey]").TextContent.Should().Contain("secret").And.Contain("set by admin"));
         cut.Find("[data-testid=gv-row-apiKey]").TextContent.Should().NotContain("••••••", because: "the row says it's secret instead of showing a mask");
@@ -78,7 +78,7 @@ public sealed class SecretVariablesUiTests : TestContext
             {
                 Content = new StringContent("""{"title":"Confirm erasing earlier values","status":409,"detail":"Marking 'url' secret stores it encrypted and erases its 2 earlier values, which can't be undone.","versions":2}""", System.Text.Encoding.UTF8, "application/problem+json"),
             });
-        var cut = this.RenderComponent<GlobalVariablesPanel>();
+        var cut = this.Render<GlobalVariablesPanel>();
         cut.WaitForAssertion(() => cut.FindAll("[data-testid=gv-edit-url]").Should().ContainSingle());
 
         cut.Find("[data-testid=gv-edit-url]").Click();
@@ -99,7 +99,7 @@ public sealed class SecretVariablesUiTests : TestContext
     public void EditingASecret_DoesntPutItsValueInTheForm()
     {
         this.UseVariablesApi();
-        var cut = this.RenderComponent<GlobalVariablesPanel>();
+        var cut = this.Render<GlobalVariablesPanel>();
         cut.WaitForAssertion(() => cut.FindAll("[data-testid=gv-edit-apiKey]").Should().ContainSingle());
 
         cut.Find("[data-testid=gv-edit-apiKey]").Click();
@@ -119,7 +119,7 @@ public sealed class SecretVariablesUiTests : TestContext
         this.Services.AddSingleton<ILocalStorage>(new MemoryStorage());
         this.Services.AddSingleton(new VariablesClient(handler.CreateClient()));
 
-        var cut = this.RenderComponent<Settings>();
+        var cut = this.Render<Settings>();
 
         cut.WaitForAssertion(() => cut.Find("[data-testid=settings-keys]").TextContent.Should().Contain("Default"));
         cut.Find("[data-testid=settings-keys-warning]").TextContent.Should().Contain("dangerous");
@@ -151,7 +151,7 @@ public sealed class SecretVariablesUiTests : TestContext
         this.Services.AddSingleton<ILocalStorage>(storage);
         this.Services.AddSingleton(new VariablesClient(client));
 
-        var cut = this.RenderComponent<Settings>();
+        var cut = this.Render<Settings>();
         if (!remembered)
         {
             cut.FindAll("[data-testid=settings-keys]").Should().BeEmpty();
@@ -198,7 +198,7 @@ public sealed class SecretVariablesUiTests : TestContext
         this.Services.AddSingleton<Workflow.UI.Client.Services.IFileDownloader>(new NoopFileDownloader());
         this.Services.AddSingleton(sp => new RealTimeClient(sp.GetRequiredService<ApiClientOptions>(), TestSession.For(sp.GetRequiredService<AuthState>())));
 
-        var cut = this.RenderComponent<Designer>(p => p.Add(x => x.Id, id.ToString()));
+        var cut = this.Render<Designer>(p => p.Add(x => x.Id, id.ToString()));
         cut.WaitForAssertion(() => cut.FindAll("[data-testid=save]").Should().ContainSingle());
 
         cut.Find("[data-testid=save]").Click();
