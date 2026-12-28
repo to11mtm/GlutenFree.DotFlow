@@ -72,7 +72,7 @@ public sealed class SqliteExecutionHistoryRepository : IExecutionHistoryReposito
     public async Task<Guid> CreateExecutionAsync(ExecutionRecord record, CancellationToken ct = default)
     {
         var id = record.ExecutionId == Guid.Empty ? Guid.NewGuid() : record.ExecutionId;
-        await using var db = _factory.Create();
+        await using var db = await _factory.CreateForWritingAsync(ct).ConfigureAwait(false);
         await db.InsertAsync(ToEntity(id, record), token: ct).ConfigureAwait(false);
         return id;
     }
@@ -99,7 +99,7 @@ public sealed class SqliteExecutionHistoryRepository : IExecutionHistoryReposito
         var pending = nameof(ExecutionState.Pending);
         var running = nameof(ExecutionState.Running);
 
-        await using (var db = _factory.Create())
+        await using (var db = await _factory.CreateForWritingAsync(ct).ConfigureAwait(false))
         {
             // The same token: this executor's own begin went through and only the answer was lost.
             var updated = await db.Executions
@@ -135,7 +135,7 @@ public sealed class SqliteExecutionHistoryRepository : IExecutionHistoryReposito
         var savedOutputs = outputs is null ? null : JsonSerializer.Serialize(outputs, JsonOptions);
         var id = executionId.ToString();
         var completedAt = endTime.ToString("O");
-        await using var db = _factory.Create();
+        await using var db = await _factory.CreateForWritingAsync(ct).ConfigureAwait(false);
         await using var tx = await db.BeginTransactionAsync(ct).ConfigureAwait(false);
         var ended = await db.Executions
             .Where(e => e.Id == id)
@@ -425,7 +425,7 @@ public sealed class SqliteExecutionHistoryRepository : IExecutionHistoryReposito
     // All or none, as the queue wants it.
     private async Task SaveNodesAsync(IReadOnlyList<ExecutionNodeEntity> nodes)
     {
-        await using var db = _factory.Create();
+        await using var db = await _factory.CreateForWritingAsync().ConfigureAwait(false);
         if (nodes.Count == 1)
         {
             await db.InsertAsync(nodes[0]).ConfigureAwait(false);
