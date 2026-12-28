@@ -1,0 +1,20 @@
+input build text
+input passed number
+input failed number
+input live text
+input changes list
+
+title Release {{build}}
+summary {{changes | count | plural 'change' 'changes'}}, {{failed | plural 'test' 'tests'}} failed. It goes live at {{live}}.
+
+figures
+  changes = {{changes | count}}
+  tests passed = {{passed | number}}
+  tests failed = {{failed | number}}
+  goes live = {{live}}
+when failed > 0
+  note Some tests failed. Ask why before you approve.
+section What is new
+  table changes
+    Change = {{what}}
+    By = {{by}}
