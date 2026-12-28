@@ -43,7 +43,7 @@ One commit or more per step, each usable alone. G1 and G3 can go in parallel, bu
 | API and UI started, one workflow run | Completed; `blazor.web.js` is served; `outputs` was null (see G4) |
 
 The failure, `AzuriteBlobModuleTests.Azurite_InvalidConnectionString_FriendlyFail`, also fails on `98b1e69`: a DNS error leaves
-`AzureBlobModule` as an exception instead of a failed result.
+`AzureBlobModule` as an exception instead of a failed result. (Fixed on 2026-12-27; `CloudModuleUnitTests` tests it without a network.)
 
 - `feature/phase-4.4-shared-stores` contains `feature/phase-4.4-clustering`, `feature/akka-1.6` and the three `claude/*` worktree
   branches, and is 49 commits ahead of `feature/FSL` and 0 behind: a fast-forward.

@@ -274,7 +274,7 @@ Two families, mirroring the 2.4 layout:
 
 - [x] **New pin:** `Testcontainers.Azurite` (D12)
 - [x] `Minio_UploadDownloadRoundTrip_ByteIdentical` · `Minio_List_WithPrefix_ReturnsSubset` · `Minio_Delete_ThenExists_False` · `Minio_WrongCredentials_FailsWithoutLeakingSecret`
-- [x] `Azurite_UploadDownloadRoundTrip_ByteIdentical` · `Azurite_List_WithPrefix_ReturnsSubset` · `Azurite_CreateContainerOnUpload_WhenEnabled` · `Azurite_InvalidConnectionString_FriendlyFail`
+- [x] `Azurite_UploadDownloadRoundTrip_ByteIdentical` · `Azurite_List_WithPrefix_ReturnsSubset` · `Azurite_CreateContainerOnUpload_WhenEnabled` (an invalid connection string: `CloudModuleUnitTests`)
 
 ---
 
