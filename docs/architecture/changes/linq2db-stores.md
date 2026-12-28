@@ -54,5 +54,7 @@ The migration runners and the health checks (`SELECT 1`) keep their SQL; they ar
 | `UPDATE … RETURNING` | `UpdateWithOutputAsync((_, row) => row)` on the `.Set(…)`s. The rows come in no particular order. In SQLite, in a transaction |
 | Take rows that nobody else is taking (Postgres) | `.AsPostgreSQL().ForUpdateSkipLockedHint()` with a limit goes into `.AsCte()`: Postgres may run a plain subquery more than once, and take more than the limit |
 | `BulkCopy` with parameters | **Cuts off texts after 255 characters in SQLite, without an error,** if the mapping doesn't say that they are longer. `WorkflowDataConnectionFactory` says it for all texts. A new factory or a connection without it needs `DataType.Text` |
+| Joins on a column that can be `NULL` | linq2db adds `OR … IS NULL`, and Postgres can't use the index for it. If the rows in question all have a value, say so with `PostgresFunctions.NotNull`. `Sql.ToNotNull` doesn't help here |
+| `list.Contains(column)` | The values are part of the SQL, so linq2db makes the query anew for each new list. That costs more than a small query itself: use `==` for one value |
 | The database's clock | `SqliteFunctions` and `PostgresFunctions`; mark new ones `ServerSideOnly` |
 | `RETURNING` in SQLite | Only in a transaction with an explicit commit, or contention fails with "database is locked" |

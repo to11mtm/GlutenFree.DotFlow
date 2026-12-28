@@ -324,7 +324,16 @@ public sealed class PostgresWorkflowRepository : IWorkflowRepository
     private async Task<IReadOnlyDictionary<Guid, WorkflowEntity>> ReadActiveAsync(IReadOnlyList<Guid> ids)
     {
         await using var db = _factory.Create();
-        return await db.Workflows.Where(w => ids.Contains(w.Id) && w.IsActive).ToDictionaryAsync(w => w.Id).ConfigureAwait(false);
+        var active = db.Workflows.Where(w => w.IsActive);
+
+        // One is a query that linq2db has ready. It makes one with a list anew for other ids, which takes longer than the query.
+        if (ids.Count == 1)
+        {
+            var id = ids[0];
+            return await active.Where(w => w.Id == id).ToDictionaryAsync(w => w.Id).ConfigureAwait(false);
+        }
+
+        return await active.Where(w => ids.Contains(w.Id)).ToDictionaryAsync(w => w.Id).ConfigureAwait(false);
     }
 
     private async Task<bool> SetActiveAsync(Guid id, bool active, ChangeContext? change, string action, CancellationToken ct)

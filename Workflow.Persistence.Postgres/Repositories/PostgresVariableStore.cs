@@ -211,28 +211,33 @@ public sealed class PostgresVariableStore : IVariableStore
         foreach (var scopesOfKind in scopes.GroupBy(s => s.Kind))
         {
             var kind = scopesOfKind.Key;
-            var ids = scopesOfKind.Where(s => s.Id is not null).Select(s => s.Id!.Value).ToArray();
-            var variables = ids.Length == 0
-                ? db.Variables.Where(v => v.ScopeKind == kind && v.ScopeId == null)
-                : db.Variables.Where(v => v.ScopeKind == kind && ids.Contains(v.ScopeId!.Value));
+            var ids = scopesOfKind.Select(s => s.Id).ToArray();
+
+            // One scope is a query that linq2db has ready. It makes one with a list anew for other ids, which takes longer than the query.
+            var only = ids[0];
+            var oneScope = ids.Length == 1;
+            var variables = oneScope
+                ? db.Variables.Where(v => v.ScopeKind == kind && v.ScopeId == only)
+                : db.Variables.Where(v => v.ScopeKind == kind && ids.Contains(v.ScopeId));
 
             // One statement, also so that all values of a scope are from the same moment. An index has the versions.
-            found.AddRange(await LatestOf(variables, ids.Length == 0).ToListAsync().ConfigureAwait(false));
+            found.AddRange(await LatestOf(variables, oneScope).ToListAsync().ConfigureAwait(false));
         }
 
         return found.GroupBy(v => (v.ScopeKind, v.ScopeId)).ToDictionary(g => g.Key, g => g.ToList());
     }
 
-    // The latest version of each. Of a scope without an id only the name tells them apart: comparing the ids would find nothing, as they are NULL.
-    private static IQueryable<VariableEntity> LatestOf(IQueryable<VariableEntity> variables, bool withoutId)
+    // The latest version of each.
+    private static IQueryable<VariableEntity> LatestOf(IQueryable<VariableEntity> variables, bool oneScope)
     {
-        if (withoutId)
+        if (oneScope)
         {
             var latest = variables.GroupBy(v => v.Name).Select(g => new { Name = g.Key, Version = g.Max(v => v.Version) });
             return variables.Join(latest, v => new { v.Name, v.Version }, l => new { l.Name, l.Version }, (v, _) => v).OrderBy(v => v.Id);
         }
 
-        // They all have one here. Unless told so, linq2db also compares for NULL, and Postgres can't use the index for that.
+        // They all have an id here, as there is only one global scope. Unless told so, linq2db also compares for NULL, and Postgres can't
+        // use the index for that.
         var latestById = variables
             .GroupBy(v => new { Id = PostgresFunctions.NotNull(v.ScopeId), v.Name })
             .Select(g => new { g.Key.Id, g.Key.Name, Version = g.Max(v => v.Version) });
