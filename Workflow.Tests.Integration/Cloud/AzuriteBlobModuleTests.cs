@@ -124,19 +124,4 @@ public sealed class AzuriteBlobModuleTests : IAsyncLifetime
         (await this.module.ExecuteAsync(CloudModuleTestContext.Context(this.services, exists)))
             .Outputs["exists"].Should().Be(false);
     }
-
-    [Fact]
-    public async Task Azurite_InvalidConnectionString_FriendlyFail()
-    {
-        var props = new Dictionary<string, object?>
-        {
-            ["operation"] = "list",
-            ["containerName"] = Container,
-            ["connectionString"] = "DefaultEndpointsProtocol=https;AccountName=bogus;AccountKey=Zm9v;EndpointSuffix=core.windows.net",
-        };
-
-        var result = await this.module.ExecuteAsync(CloudModuleTestContext.Context(this.services, props));
-
-        result.Success.Should().BeFalse();
-    }
 }

@@ -6,13 +6,19 @@ namespace Workflow.Tests.Modules.Cloud;
 
 using System;
 using System.Collections.Generic;
+using System.Net.Http;
+using System.Threading;
 using System.Threading.Tasks;
+using Amazon.S3;
+using Azure.Core.Pipeline;
+using Azure.Storage.Blobs;
 using FluentAssertions;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Workflow.Modules;
 using Workflow.Modules.Abstractions;
 using Workflow.Modules.Cloud;
+using Workflow.Modules.Cloud.Abstractions;
 using Workflow.Modules.Cloud.Builtin;
 using Workflow.Modules.Validation;
 using Xunit;
@@ -183,5 +189,69 @@ public sealed class CloudModuleUnitTests
         }, services));
 
         result.Success.Should().BeFalse("no connectionId or connectionString supplied~");
+    }
+
+    /// <summary>With retries, the SDK reports all attempts in one <see cref="AggregateException"/>, without them only the one error.</summary>
+    [Theory]
+    [InlineData(0)]
+    [InlineData(2)]
+    public async Task Azure_Execute_AccountThatCantBeReached_Fails(int retries)
+    {
+        using var http = new HttpClient(new NoSuchHost());
+        var options = new BlobClientOptions { Transport = new HttpClientTransport(http) };
+        options.Retry.MaxRetries = retries;
+        options.Retry.Delay = options.Retry.MaxDelay = TimeSpan.FromMilliseconds(1);
+        using var services = new ServiceCollection()
+            .AddSingleton<IStorageClientFactory>(new FixedBlobClient(new BlobServiceClient(BogusAccount, options)))
+            .BuildServiceProvider();
+
+        var result = await this.azure.ExecuteAsync(Context(new()
+        {
+            ["operation"] = "list",
+            ["containerName"] = "c",
+        }, services));
+
+        result.Success.Should().BeFalse();
+        result.ErrorMessage.Should().Contain("Azure Blob list failed").And.Contain("No such host is known");
+        result.ErrorMessage!.Split("No such host").Should().HaveCount(2, "the error is given once, not once per attempt");
+    }
+
+    [Theory]
+    [InlineData("nonsense")]
+    [InlineData("DefaultEndpointsProtocol=https;AccountName=bogus;AccountKey=not-base64!;EndpointSuffix=core.windows.net")]
+    public async Task Azure_Execute_MalformedConnectionString_Fails(string connectionString)
+    {
+        using var services = FullServices();
+
+        var result = await this.azure.ExecuteAsync(Context(new()
+        {
+            ["operation"] = "list",
+            ["containerName"] = "c",
+            ["connectionString"] = connectionString,
+        }, services));
+
+        result.Success.Should().BeFalse();
+        result.ErrorMessage.Should().Contain("connection string").And.NotContain("not-base64").And.NotContain("nonsense");
+    }
+
+    private const string BogusAccount = "DefaultEndpointsProtocol=https;AccountName=bogus;AccountKey=Zm9v;EndpointSuffix=core.windows.net";
+
+    /// <summary>Fails like a host that doesn't exist, without asking the network.</summary>
+    private sealed class NoSuchHost : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+            => throw new HttpRequestException("No such host is known.");
+    }
+
+    private sealed class FixedBlobClient : IStorageClientFactory
+    {
+        private readonly BlobServiceClient client;
+
+        public FixedBlobClient(BlobServiceClient client) => this.client = client;
+
+        public IAmazonS3 CreateS3Client(string? connectionId, string? accessKey = null, string? secretKey = null, string? region = null, string? serviceUrl = null)
+            => throw new NotSupportedException();
+
+        public BlobServiceClient CreateBlobServiceClient(string? connectionId, string? connectionString = null) => this.client;
     }
 }
