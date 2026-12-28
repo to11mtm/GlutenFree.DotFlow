@@ -63,7 +63,7 @@ public sealed class SqliteWorkflowRepository : IWorkflowRepository
             Metadata = null,
         };
 
-        await using var db = _factory.Create();
+        await using var db = await _factory.CreateForWritingAsync(ct).ConfigureAwait(false);
         await using var tx = await db.BeginTransactionAsync(ct).ConfigureAwait(false);
         await db.InsertAsync(entity, token: ct).ConfigureAwait(false);
         await db.InsertAsync(RevisionOf(entity, change?.Actor), token: ct).ConfigureAwait(false);
@@ -82,7 +82,7 @@ public sealed class SqliteWorkflowRepository : IWorkflowRepository
             ? string.Join(",", definition.Tags.Value)
             : null;
 
-        await using var db = _factory.Create();
+        await using var db = await _factory.CreateForWritingAsync(ct).ConfigureAwait(false);
         await using var tx = await db.BeginTransactionAsync(ct).ConfigureAwait(false);
 
         // Conditional, so that of two saves based on the same revision only one goes through. It also locks the row,
@@ -176,7 +176,7 @@ public sealed class SqliteWorkflowRepository : IWorkflowRepository
     /// <inheritdoc/>
     public async Task<bool> PurgeAsync(Guid id, ChangeContext? change, CancellationToken ct = default)
     {
-        await using var db = _factory.Create();
+        await using var db = await _factory.CreateForWritingAsync(ct).ConfigureAwait(false);
         await using var tx = await db.BeginTransactionAsync(ct).ConfigureAwait(false);
         var idStr = id.ToString();
 
@@ -325,7 +325,7 @@ public sealed class SqliteWorkflowRepository : IWorkflowRepository
     {
         var key = id.ToString();
         var (from, to) = active ? (0, 1) : (1, 0);
-        await using var db = _factory.Create();
+        await using var db = await _factory.CreateForWritingAsync(ct).ConfigureAwait(false);
         await using var tx = await db.BeginTransactionAsync(ct).ConfigureAwait(false);
         var affected = await db.Workflows
             .Where(w => w.Id == key && w.IsActive == from)

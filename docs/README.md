@@ -126,6 +126,7 @@ Configured via `Workflow.Api/appsettings*.json` (and environment variables). The
 | `Persistence:Provider` | `sqlite` (default), `postgres`, `sqlserver`, `nats`, or `composite` |
 | `Persistence:ConnectionString` | provider connection string (default `:memory:`) |
 | `Persistence:ServerVersion` | SQL Server only: `auto` (default), `2019`, `2022` or `2025`. See [SQL Server](architecture/changes/sql-server.md) |
+| `Persistence:WriteAheadLog` | SQLite only: `true` (default) or `false`. See [write-ahead log](architecture/changes/sqlite-write-ahead-log.md), also for backups |
 | `Persistence:Composite` | per-concern providers (Workflows / ExecutionHistory / Variables / Blobs) |
 | `Api:Auth:Require` | `false` in dev (anonymous); set `true` to enforce policies |
 | `Api:Auth:ApiKeys` | hashed API keys for the `X-API-Key` header |

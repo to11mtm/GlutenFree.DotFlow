@@ -87,11 +87,11 @@ flowchart LR
 
 | Value | Provider | Needs |
 | --- | --- | --- |
-| `sqlite` (default) | `SqlitePersistenceProvider` | `Persistence:ConnectionString`. `appsettings.json` has `:memory:`, which is lost when the process ends |
+| `sqlite` (default) | `SqlitePersistenceProvider` | `Persistence:ConnectionString`. `appsettings.json` has `:memory:`, which is lost when the process ends. A file has a [write-ahead log](changes/sqlite-write-ahead-log.md) unless `Persistence:WriteAheadLog` is `false` |
 | `postgres` | `PostgresPersistenceProvider` | `Persistence:ConnectionString` |
 | `sqlserver` | `SqlServerPersistenceProvider` | `Persistence:ConnectionString` of an existing database, and optionally `Persistence:ServerVersion`: [SQL Server](changes/sql-server.md) |
 | `nats` | `NatsPersistenceProvider` | `Persistence:ConnectionString`, a NATS URL with JetStream |
-| `composite` | `CompositePersistenceProvider` | `Persistence:Composite:Workflows`, and optionally `ExecutionHistory`, `Variables`, `Blobs`, each with `Provider` and `ConnectionString` (and `ServerVersion`) |
+| `composite` | `CompositePersistenceProvider` | `Persistence:Composite:Workflows`, and optionally `ExecutionHistory`, `Variables`, `Blobs`, each with `Provider` and `ConnectionString` (and `ServerVersion` or `WriteAheadLog`) |
 | anything else | none | The server doesn't start |
 
 S3 can't be chosen here, also not for `Composite:Blobs`. `S3PersistenceProvider` exists for hosts that wire it up themselves.
@@ -288,8 +288,8 @@ Each of these writes names the state it expects (`onlyFrom`) or checks the owner
 - **The in-memory classes** replace single stores, as in the last column. `InMemoryExecutionOwnershipStore` is only used by tests. There is no
   in-memory provider, and an empty `Persistence:Provider` isn't a supported way to run the API.
 
-**SQLite in a cluster** works only if all servers run on one machine and open the same file. The server warns about it. SQLite is also slow
-with many writers at once: see the [performance analysis](performance-analysis.md#summary).
+**SQLite in a cluster** works only if all servers run on one machine and open the same file. The server warns about it. SQLite lets one
+connection write at a time, so it does less than the servers do: see its [write-ahead log](changes/sqlite-write-ahead-log.md#measured).
 
 **NATS** keeps JSON documents in key-value buckets and has no transactions across keys. Its conditional writes compare the key's revision. Queries
 read all keys of a bucket, except for variables, which only read those of their scope. Keys only take some ASCII characters, so `NatsKeyText` encodes node ids and variable names.
@@ -540,7 +540,7 @@ Test stores, not stand-ins: an in-memory fake doesn't have the races and column 
 1. Add it to the interface. Say in its comment what each result means, and what a repeated call gives.
 2. Decide which write decides. Prefer one conditional statement. If it takes more, use a transaction, and lock the run's row first if it is about a run.
 3. If the schema changes, add a migration **to each SQL provider** and change the entity.
-4. Implement it in SQLite, Postgres and SQL Server in the same way, with linq2db.
+4. Implement it in SQLite, Postgres and SQL Server in the same way, with linq2db. In SQLite, a method that writes uses `CreateForWritingAsync`.
 5. Decide what NATS does: implement it, or refuse. Never ignore a request that can't be kept. Say so in the start request, not in the middle of a run.
 6. Update the test stand-ins, such as `InMemoryExecutionHistory`.
 7. Add tests to the contract: the normal case, a repeated call, and several callers at once.

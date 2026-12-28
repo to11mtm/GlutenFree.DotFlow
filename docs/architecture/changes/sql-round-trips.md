@@ -172,4 +172,4 @@ Runs without their values, for a run of 200 nodes with 10 KB of inputs and 10 KB
 - For a cluster this shows fewer statements, but not more speed: all three servers shared one machine with the database.
 - One run at a time is no faster on Postgres, and the shared reads add about 0.3 ms to it. One run with many nodes side by side is a little slower too (first table).
 - With 4 writers, runs at 128 at once were saved after 309 to 373 ms. 16 were no better than 8.
-- SQLite is still slow. [Write-ahead logging](../performance-analysis.md#recommendations) for all writes is the next step there.
+- SQLite was still slow after this. That changed with the [write-ahead log](sqlite-write-ahead-log.md).
