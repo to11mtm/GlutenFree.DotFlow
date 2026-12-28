@@ -1,0 +1,42 @@
+﻿@* What a template made. It is text, and Blazor encodes it. *@
+@foreach (var part in Parts)
+{
+    switch (part)
+    {
+        case TextPart p:
+            <p class="text">@p.Text</p>
+            break;
+        case NotePart p:
+            <p class="note">@p.Text</p>
+            break;
+        case LinkPart p:
+            <p class="text"><a href="@p.To" rel="noopener noreferrer" target="_blank">@p.Text<span class="hidden"> (opens another site)</span></a></p>
+            break;
+        case BarPart p:
+            <p class="bar">@p.Label: <b>@p.ShareText</b><progress class="@(p.Share > 1 ? "over" : null)" max="1000" value="@((int)(Math.Clamp(p.Share, 0, 1) * 1000))" aria-label="@p.Label"></progress></p>
+            break;
+        case FiguresPart p:
+            <dl class="figs">@foreach (var i in p.Items) {<div><dt>@i.Label</dt><dd>@i.Value</dd></div>}</dl>
+            break;
+        case FactsPart p:
+            <dl class="facts">@foreach (var i in p.Items) {<div><dt>@i.Label</dt><dd>@i.Value</dd></div>}</dl>
+            break;
+        case TablePart p:
+            <div class="scroll" tabindex="0" role="region" aria-label="@(p.Headings.Count > 0 ? "Table: " + p.Headings[0] : "Table")">
+                <table>
+                    <thead><tr>@foreach (var h in p.Headings) {<th scope="col">@h</th>}</tr></thead>
+                    <tbody>@foreach (var r in p.Rows) {<tr>@foreach (var c in r) {<td>@c</td>}</tr>}</tbody>
+                </table>
+            </div>
+            @if (p.More > 0) {<p class="s">And @p.More more.</p>}
+            break;
+        case SectionPart p:
+            <section class="sec"><h2>@p.Title</h2><Blocks Parts="p.Blocks" /></section>
+            break;
+    }
+}
+
+@code {
+    [Parameter, EditorRequired]
+    public IReadOnlyList<PageBlock> Parts { get; set; } = [];
+}

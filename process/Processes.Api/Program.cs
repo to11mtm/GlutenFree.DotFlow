@@ -11,6 +11,7 @@ using Microsoft.AspNetCore.DataProtection.KeyManagement;
 using Microsoft.AspNetCore.DataProtection.Repositories;
 using Microsoft.Extensions.Options;
 using Processes.Api;
+using Processes.Api.Pages;
 using Processes.Api.SignIn;
 using Processes.Api.Work;
 using Processes.Store;
@@ -66,10 +67,17 @@ services.ConfigureHttpJsonOptions(o =>
     o.SerializerOptions.MaxDepth = 32;
     o.SerializerOptions.DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull;
 });
-services.AddSingleton<SignInStore>().AddSingleton<Passwords>().AddSingleton<Sessions>();
+services.AddSingleton<SignInStore>().AddSingleton<Passwords>().AddSingleton<Sessions>().AddSingleton<TaskDesk>().AddSingleton<PeopleDesk>().AddSingleton<PeopleStoreOf>().AddSingleton<PendingWork>();
+services.AddRazorComponents();
 var signIn = new SignInSettings(builder.Configuration);
 services.AddSingleton(signIn);
 var isSecure = signIn.PublicUrl?.Scheme == "https";
+services.AddAntiforgery(o =>
+{
+    o.Cookie.Name = isSecure ? "__Host-processes-form" : "processes-form";
+    o.Cookie.SecurePolicy = isSecure ? CookieSecurePolicy.Always : CookieSecurePolicy.SameAsRequest;
+    o.SuppressXFrameOptionsHeader = true; // ours is stricter
+});
 var authentication = services.AddAuthentication(Access.AnyScheme)
     .AddPolicyScheme(Access.AnyScheme, null, o => o.ForwardDefaultSelector = http => http.Request.Headers.ContainsKey("Authorization") ? Access.SystemScheme : Sessions.Scheme)
     .AddScheme<AuthenticationSchemeOptions, SystemKeyHandler>(Access.SystemScheme, null)
@@ -84,7 +92,18 @@ var authentication = services.AddAuthentication(Access.AnyScheme)
         o.ExpireTimeSpan = TimeSpan.FromHours(signIn.Hours);
         o.SlidingExpiration = false;
         o.Events.OnValidatePrincipal = c => c.HttpContext.RequestServices.GetRequiredService<Sessions>().ValidateAsync(c);
-        o.Events.OnRedirectToLogin = c => Say(c, StatusCodes.Status401Unauthorized);
+        o.Events.OnRedirectToLogin = c =>
+        {
+            if (Site.IsForPrograms(c.HttpContext))
+            {
+                return Say(c, StatusCodes.Status401Unauthorized);
+            }
+
+            // Back to where they wanted to go, unless they sent something: that is lost, and has to be looked at again.
+            var to = HttpMethods.IsGet(c.Request.Method) && c.Request.Path != "/" ? "?returnTo=" + Uri.EscapeDataString(c.Request.Path + c.Request.QueryString) : string.Empty;
+            c.Response.Redirect("/sign-in" + to);
+            return Task.CompletedTask;
+        };
         o.Events.OnRedirectToAccessDenied = c => Say(c, StatusCodes.Status403Forbidden);
 
         static Task Say(Microsoft.AspNetCore.Authentication.RedirectContext<Microsoft.AspNetCore.Authentication.Cookies.CookieAuthenticationOptions> context, int status)
@@ -106,7 +125,9 @@ if (signIn.Windows)
 services.AddRateLimiter(o =>
 {
     o.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
-    o.AddPolicy(SignInRoutes.Limit, http => RateLimitPartition.GetFixedWindowLimiter(
+
+    // Looking at the page guesses nothing, and many people can share an address in the morning.
+    o.AddPolicy(SignInRoutes.Limit, http => HttpMethods.IsGet(http.Request.Method) ? RateLimitPartition.GetNoLimiter(string.Empty) : RateLimitPartition.GetFixedWindowLimiter(
         http.Connection.RemoteIpAddress?.ToString() ?? string.Empty,
         _ => new FixedWindowRateLimiterOptions { PermitLimit = signIn.TriesPerMinute, Window = TimeSpan.FromMinutes(1) }));
 });
@@ -134,13 +155,16 @@ if (signIn.Windows)
 
 var app = builder.Build();
 app.UseForwardedHeaders();
-app.UseExceptionHandler();
-app.UseStatusCodePages();
+
+// Programs get what went wrong as JSON, and people as a page.
+app.UseWhen(Site.IsForPrograms, b => b.UseExceptionHandler().UseStatusCodePages());
+app.UseWhen(http => !Site.IsForPrograms(http), b => b.UseExceptionHandler("/problem/500", createScopeForErrors: true).UseStatusCodePagesWithReExecute("/problem/{0}", createScopeForStatusCodePages: true).Use(next => http => Site.ProtectAsync(http, next)));
 app.UseMiddleware<SameOrigin>();
 app.UseRouting();
 app.UseRateLimiter();
 app.UseAuthentication();
 app.UseAuthorization();
+app.UseAntiforgery();
 
 // Whatever was changed can have something to send. The workers would find it anyway, a little later.
 app.Use(async (http, next) =>
@@ -161,6 +185,14 @@ app.MapSystemRoutes();
 app.MapPersonRoutes();
 app.MapSignInRoutes(signIn);
 app.MapPeopleRoutes(signIn);
+app.MapAdminRoutes();
+app.MapSite();
+app.MapRazorComponents<App>();
+app.MapPost("/sign-out", async (HttpContext http, Sessions sessions) =>
+{
+    await sessions.EndAsync(http);
+    return Results.LocalRedirect("/sign-in");
+}).RequireAuthorization(Access.Person);
 
 var settings = app.Services.GetRequiredService<Settings>();
 await app.Services.GetRequiredService<ProcessesDatabase>().MigrateAsync();

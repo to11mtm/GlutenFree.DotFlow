@@ -1,0 +1,41 @@
+﻿@inject TaskDesk Desk
+@inject TimeProvider Time
+
+<ul class="list">
+    @foreach (var t in Tasks)
+    {
+        <li>
+            <a href="/tasks/@t.Id" aria-current="@(t.Id == Shown ? "page" : null)">
+                <b>@t.Title</b>
+                @if (t.Summary.Length > 0) {<span class="s">@t.Summary</span>}
+                <span class="s">
+                    @if (t.Status is "open" && t.DueAt is { } due)
+                    {
+                        var (text, late) = Words.Due(due, Time.GetUtcNow());
+                        <span class="@(late ? "late" : null)">@text</span>
+                    }
+                    else
+                    {
+                        @Words.Status(t.Status)
+                    }
+                    @if (t.AskedBy is not null) {<text> · for @name(t.AskedBy)</text>}
+                </span>
+            </a>
+        </li>
+    }
+</ul>
+
+@code {
+    private Func<string?, string> name = i => i ?? string.Empty;
+
+    [CascadingParameter]
+    private HttpContext Http { get; set; } = null!;
+
+    [Parameter, EditorRequired]
+    public IReadOnlyList<TaskSummary> Tasks { get; set; } = [];
+
+    [Parameter]
+    public Guid? Shown { get; set; }
+
+    protected override async Task OnParametersSetAsync() => name = await Words.NamesAsync(Desk.People(Http.User), Tasks.Select(t => t.AskedBy), Http.RequestAborted);
+}

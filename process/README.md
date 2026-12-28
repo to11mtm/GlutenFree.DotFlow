@@ -13,7 +13,7 @@ Plans: [the whole](../docs/architecture/plans/12-process-engine-solution.md), [c
 | `Processes.Templates` | What people see: turns a template and values into blocks to show. No dependencies |
 | `Processes.Core` | The rules of tasks: who may decide, when enough people did, what a rejection does, several tasks about one subject, looking up again who decides. No database and no clock |
 | `Processes.Types` | Task types: who decides, what they see and what follows, as [files](api.md#task-types) |
-| `Processes.Api` | The [API](api.md) for systems and people, the [workers](work.md) that send answers, mails and reminders, and [signing in](sign-in.md) |
+| `Processes.Api` | The [API](api.md) for systems and people, the [workers](work.md) that send answers, mails and reminders, [signing in](sign-in.md), and the [pages](pages.md) |
 | `Processes.Store` | Keeps tasks on Postgres or SQLite: [how it works](store.md) |
 | `Processes.Tests` | Tests of templates, rules and types. The shared template examples are the ones of the mock-up |
 | `Processes.Tests.Store` | Tests of the store, on both databases. Postgres needs Docker |

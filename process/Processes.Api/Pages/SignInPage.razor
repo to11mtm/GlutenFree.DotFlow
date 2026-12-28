@@ -1,0 +1,102 @@
+﻿@page "/sign-in"
+@attribute [AllowAnonymous]
+@attribute [Microsoft.AspNetCore.RateLimiting.EnableRateLimiting(SignInRoutes.Limit)]
+@inject SignInSettings Settings
+@inject Sessions Sessions
+@inject Passwords Passwords
+@inject PeopleStoreOf Store
+@inject NavigationManager Nav
+
+<PageTitle>Sign in</PageTitle>
+<div class="card narrow">
+    <h1>Sign in</h1>
+    <div class="fields sec">
+        <Wrong Text="@(wrong ?? Said)" />
+        @foreach (var way in SignInRoutes.Ways(Settings).Where(w => w.Kind is "sso" or "windows"))
+        {
+            <a class="button go" href="@way.Path?returnTo=@Uri.EscapeDataString(To)">@(way.Kind == "windows" ? "Sign in with Windows" : way.Text)</a>
+        }
+        @if (Settings.Accounts)
+        {
+            <form method="post" @formname="password" @onsubmit="EnterAsync" class="fields">
+                <AntiforgeryToken />
+                <label>Name<input name="Name" value="@Name" autocomplete="username" autocapitalize="none" spellcheck="false" required /></label>
+                <label>Password<input type="password" name="Password" autocomplete="current-password" required /></label>
+                <button class="@(Settings.Sso.Count == 0 && !Settings.Windows ? "go" : null)">Sign in</button>
+            </form>
+        }
+        @if (Settings.None)
+        {
+            @if (!Sessions.MayChoose(Http))
+            {
+                <p class="text">Nobody has to sign in here, so this only works on the server's own computer.</p>
+            }
+            else if (people.Count == 0)
+            {
+                <p class="text">Nobody is known yet. Make somebody on the server: <code>person set local:anna --name Anna</code></p>
+            }
+            else
+            {
+                <form method="post" @formname="choose" @onsubmit="ChooseAsync" class="fields">
+                    <AntiforgeryToken />
+                    <p class="text">This is for trying it out. Choose who you are:</p>
+                    @foreach (var p in people) {<button name="Person" value="@Names.Of(p.Seat.Person)">@p.Name</button>}
+                </form>
+            }
+        }
+    </div>
+</div>
+
+@code {
+    private List<KnownPerson> people = [];
+    private string? wrong;
+
+    [CascadingParameter]
+    private HttpContext Http { get; set; } = null!;
+
+    [SupplyParameterFromQuery(Name = "returnTo")]
+    private string? ReturnTo { get; set; }
+
+    [SupplyParameterFromQuery(Name = "problem")]
+    private string? Problem { get; set; }
+
+    [SupplyParameterFromForm(FormName = "password")]
+    private string? Name { get; set; }
+
+    [SupplyParameterFromForm(FormName = "password")]
+    private string? Password { get; set; }
+
+    [SupplyParameterFromForm(FormName = "choose")]
+    private string? Person { get; set; }
+
+    private string To => SignInRoutes.Local(ReturnTo);
+
+    // Only texts of ours: a link could bring any other one here.
+    private string? Said => SignInProblems.Text(Problem);
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (Settings.None && Sessions.MayChoose(Http))
+        {
+            people = await Store.Here.ListAsync(200, null, false, Http.RequestAborted);
+        }
+    }
+
+    private async Task EnterAsync()
+        => await GoAsync(await Passwords.CheckAsync(Name ?? string.Empty, Password ?? string.Empty, null, Http.RequestAborted) is { } person ? await Sessions.StartAsync(person, SignInSettings.PasswordWay, true, Http.RequestAborted) : null, SignInRoutes.Wrong);
+
+    private async Task ChooseAsync()
+        => await GoAsync(Sessions.MayChoose(Http) && Names.TryPerson(Person, out var person) ? await Sessions.StartAsync(person, SignInSettings.NoneWay, false, Http.RequestAborted) : null, "There is nobody with this id.");
+
+    private async Task GoAsync(ClaimsPrincipal? session, string otherwise)
+    {
+        if (session is null)
+        {
+            wrong = otherwise;
+            return;
+        }
+
+        await Microsoft.AspNetCore.Authentication.AuthenticationHttpContextExtensions.SignInAsync(Http, Sessions.Scheme, session);
+        Nav.NavigateTo(To);
+    }
+}

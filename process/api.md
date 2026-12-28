@@ -2,7 +2,7 @@
 
 Systems ask for decisions, people decide. The rules are in [Processes.Core](README.md), how it is stored in [store.md](store.md).
 
-There are no pages yet; they come with step S7 of the [task service](../docs/architecture/plans/12c-task-service.md). How people sign in is in [sign-in.md](sign-in.md). How answers, mails and reminders are sent is in [work.md](work.md).
+People use the [pages](pages.md), which go through the same rules. How they sign in is in [sign-in.md](sign-in.md). How answers, mails and reminders are sent is in [work.md](work.md).
 
 ```mermaid
 sequenceDiagram
@@ -86,6 +86,14 @@ its own tasks. `system add` with the same name makes a new key, and the old one 
 - **An answer names what was seen.** With another `content` it is refused: load the task again.
 - Lists have at most 200 tasks. `next` of one is `after` of the following.
 - Somebody who isn't asked, didn't ask and had no part gets `404`: not even that there is a task.
+
+## Administrators
+
+| Route | What |
+| --- | --- |
+| `GET /api/v1/admin/stuck` | Tasks that nobody can decide |
+| `GET /api/v1/admin/undelivered`, `POST /api/v1/admin/undelivered/{id}/again` | Answers and mails that were given up; tries one again, as long as a new one |
+| `/api/v1/admin/people` | [People](sign-in.md#routes) |
 
 ## When something is refused
 

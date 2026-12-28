@@ -7,6 +7,12 @@
         <NoWarn>$(NoWarn);CA1848;CA1873</NoWarn>
     </PropertyGroup>
 
+    <!-- In the program, so that they are there however it is started. -->
+    <ItemGroup>
+        <EmbeddedResource Include="Pages\site.css" LogicalName="site.css" />
+        <EmbeddedResource Include="Pages\site.js" LogicalName="site.js" />
+    </ItemGroup>
+
     <ItemGroup>
         <InternalsVisibleTo Include="Processes.Tests.Api" />
     </ItemGroup>

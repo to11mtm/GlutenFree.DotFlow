@@ -1,0 +1,108 @@
+﻿@page "/away"
+@attribute [Authorize(Policy = Access.Person)]
+@inject PeopleDesk People
+@inject TimeProvider Time
+@inject NavigationManager Nav
+
+<PageTitle>Being away</PageTitle>
+<h1>Being away</h1>
+<div class="card sec">
+    <Wrong Text="@wrong" />
+    @if (absence is not null && absence.Until > Time.GetUtcNow())
+    {
+        <p class="text"><strong>@name(Names.Of(absence.Deputy))</strong> stands in for you from <When At="absence.From" /> until <When At="absence.Until" />.</p>
+        <p class="s">They see and decide what you could, and get the mails too. The history says that they did it for you.</p>
+        <form method="post" @formname="away" @onsubmit="AwayAsync" hidden></form>
+        <form method="post" @formname="back" @onsubmit="BackAsync"><AntiforgeryToken /><div class="row"><button>I'm here</button></div></form>
+    }
+    else
+    {
+        <form method="post" @formname="back" @onsubmit="BackAsync" hidden></form>
+        <p class="text">Somebody can stand in for you. They see and decide what you could, and get the mails too. The history says that they did it for you.</p>
+        <form method="get" action="/away" class="row" role="search">
+            <label>Who?<input name="find" value="@Find" minlength="2" required autocomplete="off" /></label>
+            <button>Search</button>
+        </form>
+        @if (Find is not null)
+        {
+            <form method="post" @formname="away" @onsubmit="AwayAsync" class="fields sec">
+                <AntiforgeryToken />
+                <input type="hidden" name="Zone" value="" data-zone />
+                @if (found.Count == 0)
+                {
+                    <p class="s" role="status">Nobody else has this name.</p>
+                }
+                else
+                {
+                    <label>First day away<input type="date" name="From" value="@((From ?? Today).ToString("yyyy-MM-dd"))" required /></label>
+                    <label>Last day away<input type="date" name="Until" value="@((Until ?? Today.AddDays(7)).ToString("yyyy-MM-dd"))" required /></label>
+                    <div class="row">@foreach (var p in found) {<button class="go" name="Deputy" value="@Names.Of(p.Seat.Person)">@p.Name stands in</button>}</div>
+                }
+            </form>
+        }
+    }
+</div>
+
+@code {
+    private Absence? absence;
+    private List<KnownPerson> found = [];
+    private Func<string?, string> name = i => i ?? string.Empty;
+    private string? wrong;
+
+    [CascadingParameter]
+    private HttpContext Http { get; set; } = null!;
+
+    [SupplyParameterFromQuery(Name = "find")]
+    private string? Find { get; set; }
+
+    [SupplyParameterFromForm(FormName = "away")]
+    private DateOnly? From { get; set; }
+
+    [SupplyParameterFromForm(FormName = "away")]
+    private DateOnly? Until { get; set; }
+
+    [SupplyParameterFromForm(FormName = "away")]
+    private string? Deputy { get; set; }
+
+    [SupplyParameterFromForm(FormName = "away")]
+    private string? Zone { get; set; }
+
+    private PersonRef Me => Http.User.Actor().Person;
+
+    private DateOnly Today => DateOnly.FromDateTime(Time.GetUtcNow().UtcDateTime);
+
+    protected override async Task OnInitializedAsync()
+    {
+        var (store, ct) = (People.Store(Http.User), Http.RequestAborted);
+        absence = await store.AbsenceAsync(Me, ct);
+        name = await Words.NamesAsync(store, [absence is null ? null : Names.Of(absence.Deputy)], ct);
+        if (Find?.Trim() is { Length: >= 2 } part)
+        {
+            found = await store.ListAsync(20, part, false, ct);
+            found.RemoveAll(p => p.Seat.Person == Me);
+        }
+    }
+
+    private async Task AwayAsync()
+    {
+        if (From is not { } first || Until is not { } last || last < first)
+        {
+            wrong = "The last day has to be the first one or later.";
+            return;
+        }
+
+        if (await People.AwayAsync(Http.User, Me, Deputy ?? string.Empty, Words.Midnight(first, Zone), Words.Midnight(last.AddDays(1), Zone), Http.RequestAborted) is { } refused)
+        {
+            wrong = refused.Text == "until has to be later than from and than now, and at most a year later." ? "The last day can't be over yet, and it can be a year at most." : refused.Text;
+            return;
+        }
+
+        Nav.NavigateTo("/away");
+    }
+
+    private async Task BackAsync()
+    {
+        await People.BackAsync(Http.User, Me, Http.RequestAborted);
+        Nav.NavigateTo("/away");
+    }
+}
