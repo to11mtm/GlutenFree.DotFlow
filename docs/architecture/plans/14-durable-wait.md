@@ -173,8 +173,8 @@ How it works: [W5](../changes/w5-single-server.md).
 - **A wake that goes wrong puts the run back** instead of releasing it. Recovery would fail a released run whose workflow doesn't
   resume on failover.
 - **A run stays in memory if its deadline is less than 10 seconds away**, and while it is paused.
-- **A gap that stays:** if a server dies after it took a parked run and before the run is parked again, the run is treated as
-  "running a step", even if no step had started.
+- **A gap that was closed later:** if a server died after it took a parked run, the run was treated as "running a step", even if no step
+  had started. Now [it goes on](../changes/run-just-taken.md).
 - `/status` and the metrics count a parked run as not active, and going on isn't another start.
 
 How it works: [W4](../changes/w4-park-and-wake.md).

@@ -92,7 +92,7 @@ For your own `IWorkflowMetrics`: there is a new method, `RecordContinued`.
 | The server that ran it before dies | Nothing |
 | The database is away while the run is being parked | It stays in memory, and parking is tried again until there is an answer |
 | The answer of the store gets lost | Asked again; the same result |
-| A server dies after it took the run | As for any running run: resumed if the workflow says so, otherwise `Failed`. This also applies in the short time before a step has started |
+| A server dies after it took the run | [If no step could have begun](run-just-taken.md), another server continues it. Otherwise as for any running run: resumed if the workflow says so, or `Failed` |
 | A value can't be stored (for example an object of a script's own class) | The run fails at the wait, and the error names the value |
 | The checkpoint can't be read (keys replaced, or a newer format) | The run fails with "could not go on after its wait" |
 
