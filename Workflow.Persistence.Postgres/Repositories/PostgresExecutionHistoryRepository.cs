@@ -26,6 +26,8 @@ public sealed class PostgresExecutionHistoryRepository : IExecutionHistoryReposi
     // Each uses a connection.
     private static readonly WriteQueueLimits NodeWrites = new(Writers: 8);
 
+    private const int MostIdsInAQuery = 500;
+
     // Everything but the inputs and outputs, which can be megabytes for each run.
     private static readonly System.Linq.Expressions.Expression<Func<ExecutionEntity, ExecutionEntity>> WithoutValues = e => new ExecutionEntity
     {
@@ -49,6 +51,7 @@ public sealed class PostgresExecutionHistoryRepository : IExecutionHistoryReposi
 
     private readonly WorkflowDataConnectionFactory _factory;
     private readonly WriteQueue<ExecutionNodeEntity> _nodeWrites;
+    private readonly ReadQueue<Guid, ExecutionEntity, ExecutionRecord?> _summaryReads;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="PostgresExecutionHistoryRepository"/> class~ 🔌.
@@ -58,6 +61,11 @@ public sealed class PostgresExecutionHistoryRepository : IExecutionHistoryReposi
     {
         _factory = factory ?? throw new ArgumentNullException(nameof(factory));
         _nodeWrites = new WriteQueue<ExecutionNodeEntity>(SaveNodesAsync, SizeOf, NodeWrites);
+        _summaryReads = new ReadQueue<Guid, ExecutionEntity, ExecutionRecord?>(
+            ReadSummariesAsync,
+            entity => entity is null ? null : MapToRecord(entity),
+            maxReaders: 4,
+            maxKeys: 25);
     }
 
     /// <inheritdoc/>
@@ -198,6 +206,7 @@ public sealed class PostgresExecutionHistoryRepository : IExecutionHistoryReposi
             .Where(e => e.State == name && e.StartedAt < before)
             .OrderBy(e => e.StartedAt)
             .Take(limit)
+            .Select(WithoutValues)
             .ToListAsync(token: ct)
             .ConfigureAwait(false);
         return items.Select(MapToRecord).ToList();
@@ -212,6 +221,26 @@ public sealed class PostgresExecutionHistoryRepository : IExecutionHistoryReposi
             .ConfigureAwait(false);
 
         return entity is null ? null : MapToRecord(entity);
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>Live views ask for each run that starts, so those that ask at the same time are read together.</remarks>
+    public Task<ExecutionRecord?> GetExecutionSummaryAsync(Guid executionId, CancellationToken ct = default) => _summaryReads.ReadAsync(executionId, ct);
+
+    /// <inheritdoc/>
+    public async Task<IReadOnlyDictionary<Guid, ExecutionRecord>> GetExecutionSummariesAsync(IReadOnlyCollection<Guid> executionIds, CancellationToken ct = default)
+    {
+        var found = new Dictionary<Guid, ExecutionRecord>();
+        await using var db = _factory.Create();
+        foreach (var ids in executionIds.Distinct().Chunk(MostIdsInAQuery))
+        {
+            foreach (var entity in await db.Executions.Where(e => ids.Contains(e.Id)).Select(WithoutValues).ToListAsync(token: ct).ConfigureAwait(false))
+            {
+                found.Add(entity.Id, MapToRecord(entity));
+            }
+        }
+
+        return found;
     }
 
     /// <inheritdoc/>
@@ -308,6 +337,21 @@ public sealed class PostgresExecutionHistoryRepository : IExecutionHistoryReposi
         return items.Select(MapToNodeRecord).ToList();
     }
 
+    /// <inheritdoc/>
+    public async Task<IReadOnlyList<NodeState>> GetNodeStatesAsync(Guid executionId, CancellationToken ct = default)
+    {
+        await using var db = _factory.Create();
+        var nodes = await db.ExecutionNodes
+            .Where(n => n.ExecutionId == executionId)
+            .OrderBy(n => n.StartedAt)
+            .Select(n => new { n.NodeId, n.State, n.StartedAt, n.CompletedAt })
+            .ToListAsync(token: ct)
+            .ConfigureAwait(false);
+        return nodes
+            .Select(n => new NodeState(n.NodeId, Enum.Parse<NodeExecutionState>(n.State), n.StartedAt, n.CompletedAt))
+            .ToList();
+    }
+
     // ── Helpers ──────────────────────────────────────────────────────────────
 
     private static ExecutionEntity ToEntity(Guid id, ExecutionRecord record) =>
@@ -358,6 +402,16 @@ public sealed class PostgresExecutionHistoryRepository : IExecutionHistoryReposi
         return key is null && entity.CorrelationId is null && entity.OnBehalfOf is null && entity.CallbackEndpoint is null
             ? null
             : new RunRequest(entity.CorrelationId, entity.OnBehalfOf, key, entity.CallbackEndpoint);
+    }
+
+    private async Task<IReadOnlyDictionary<Guid, ExecutionEntity>> ReadSummariesAsync(IReadOnlyList<Guid> ids)
+    {
+        await using var db = _factory.Create();
+        var first = ids[0];
+
+        // One is a query that linq2db has ready. It makes one with a list anew for other ids.
+        var runs = ids.Count == 1 ? db.Executions.Where(e => e.Id == first) : db.Executions.Where(e => ids.Contains(e.Id));
+        return (await runs.Select(WithoutValues).ToListAsync().ConfigureAwait(false)).ToDictionary(e => e.Id);
     }
 
     private static long SizeOf(ExecutionNodeEntity node)

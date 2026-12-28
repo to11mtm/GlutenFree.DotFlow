@@ -29,6 +29,8 @@ public sealed class SqliteExecutionHistoryRepository : IExecutionHistoryReposito
     // SQLite has one writer at a time. Others would only collide with it, and wait much longer than it takes.
     private static readonly WriteQueueLimits NodeWrites = new(Writers: 1);
 
+    private const int MostIdsInAQuery = 500;
+
     // Everything but the inputs and outputs, which can be megabytes for each run.
     private static readonly System.Linq.Expressions.Expression<Func<ExecutionEntity, ExecutionEntity>> WithoutValues = e => new ExecutionEntity
     {
@@ -201,6 +203,7 @@ public sealed class SqliteExecutionHistoryRepository : IExecutionHistoryReposito
             .Where(e => e.State == name && string.Compare(e.StartedAt, before, StringComparison.Ordinal) < 0)
             .OrderBy(e => e.StartedAt)
             .Take(limit)
+            .Select(WithoutValues)
             .ToListAsync(token: ct)
             .ConfigureAwait(false);
         return items.Select(MapToRecord).ToList();
@@ -215,6 +218,32 @@ public sealed class SqliteExecutionHistoryRepository : IExecutionHistoryReposito
             .ConfigureAwait(false);
 
         return entity is null ? null : MapToRecord(entity);
+    }
+
+    /// <inheritdoc/>
+    public async Task<ExecutionRecord?> GetExecutionSummaryAsync(Guid executionId, CancellationToken ct = default)
+    {
+        var id = executionId.ToString();
+        await using var db = _factory.Create();
+        var entity = await db.Executions.Where(e => e.Id == id).Select(WithoutValues).FirstOrDefaultAsync(token: ct).ConfigureAwait(false);
+        return entity is null ? null : MapToRecord(entity);
+    }
+
+    /// <inheritdoc/>
+    public async Task<IReadOnlyDictionary<Guid, ExecutionRecord>> GetExecutionSummariesAsync(IReadOnlyCollection<Guid> executionIds, CancellationToken ct = default)
+    {
+        var found = new Dictionary<Guid, ExecutionRecord>();
+        await using var db = _factory.Create();
+        foreach (var ids in executionIds.Distinct().Select(id => id.ToString()).Chunk(MostIdsInAQuery))
+        {
+            foreach (var entity in await db.Executions.Where(e => ids.Contains(e.Id)).Select(WithoutValues).ToListAsync(token: ct).ConfigureAwait(false))
+            {
+                var run = MapToRecord(entity);
+                found.Add(run.ExecutionId, run);
+            }
+        }
+
+        return found;
     }
 
     /// <inheritdoc/>
@@ -320,6 +349,26 @@ public sealed class SqliteExecutionHistoryRepository : IExecutionHistoryReposito
             .ConfigureAwait(false);
 
         return items.Select(MapToNodeRecord).ToList();
+    }
+
+    /// <inheritdoc/>
+    public async Task<IReadOnlyList<NodeState>> GetNodeStatesAsync(Guid executionId, CancellationToken ct = default)
+    {
+        var id = executionId.ToString();
+        await using var db = _factory.Create();
+        var nodes = await db.ExecutionNodes
+            .Where(n => n.ExecutionId == id)
+            .OrderBy(n => n.StartedAt)
+            .Select(n => new { n.NodeId, n.State, n.StartedAt, n.CompletedAt })
+            .ToListAsync(token: ct)
+            .ConfigureAwait(false);
+        return nodes
+            .Select(n => new NodeState(
+                n.NodeId,
+                Enum.Parse<NodeExecutionState>(n.State),
+                DateTimeOffset.Parse(n.StartedAt, null, System.Globalization.DateTimeStyles.RoundtripKind),
+                n.CompletedAt is null ? null : DateTimeOffset.Parse(n.CompletedAt, null, System.Globalization.DateTimeStyles.RoundtripKind)))
+            .ToList();
     }
 
     // ── Helpers ──────────────────────────────────────────────────────────────

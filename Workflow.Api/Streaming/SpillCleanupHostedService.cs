@@ -86,11 +86,15 @@ public sealed class SpillCleanupHostedService : BackgroundService
             executions.Add(id);
         }
 
+        // After the listing: a run is recorded before it spills, so one without a record is gone and not new.
+        var runs = await this.ReadRunsAsync(executions, ct).ConfigureAwait(false);
         foreach (var executionId in executions)
         {
             ct.ThrowIfCancellationRequested();
 
-            var decision = await this.DecideAsync(executionId, now, ct).ConfigureAwait(false);
+            var decision = runs is null
+                ? await this.DecideByAgeAsync(executionId, now, ct).ConfigureAwait(false)
+                : runs.TryGetValue(executionId, out var run) ? this.Decide(run, now) : SweepDecision.Keep;
             if (decision == SweepDecision.Keep)
             {
                 continue;
@@ -182,40 +186,64 @@ public sealed class SpillCleanupHostedService : BackgroundService
         }
     }
 
-    private async Task<SweepDecision> DecideAsync(Guid executionId, DateTimeOffset now, CancellationToken ct)
+    // Null without a history. A run whose record is gone is there as null; one that couldn't be read isn't there.
+    private async Task<IReadOnlyDictionary<Guid, ExecutionRecord?>?> ReadRunsAsync(IReadOnlyCollection<Guid> executions, CancellationToken ct)
     {
         if (this.history is null)
         {
-            // §9.6 (B2): with no execution history there is nothing to key retention to, so fall back
-            // to the spill's own age — reclaim what nothing has written to for longer than the
-            // abandoned threshold. Unknown age (a store that can't tell) is kept~ ⏱️
-            DateTimeOffset? lastWritten;
-            try
-            {
-                lastWritten = await this.store.GetLastWrittenAsync(executionId, ct).ConfigureAwait(false);
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                this.logger.LogDebug(ex, "🧹 Could not read the spill age of execution {ExecutionId}~", executionId);
-                return SweepDecision.Keep;
-            }
-
-            return lastWritten is { } written && now - written > this.options.AbandonedThreshold
-                ? SweepDecision.DeleteAbandoned
-                : SweepDecision.Keep;
+            return null;
         }
 
-        ExecutionRecord? record;
         try
         {
-            record = await this.history.GetExecutionAsync(executionId, ct).ConfigureAwait(false);
+            var found = await this.history.GetExecutionSummariesAsync(executions, ct).ConfigureAwait(false);
+            return executions.Distinct().ToDictionary(id => id, id => found.GetValueOrDefault(id));
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            this.logger.LogDebug(ex, "🧹 Could not read execution {ExecutionId} while sweeping spill~", executionId);
+            this.logger.LogDebug(ex, "🧹 Could not read all executions while sweeping spill; reading them one by one~");
+        }
+
+        // One that can't be read must not keep the spill of all others.
+        var runs = new Dictionary<Guid, ExecutionRecord?>();
+        foreach (var executionId in executions.Distinct())
+        {
+            try
+            {
+                runs[executionId] = await this.history.GetExecutionSummaryAsync(executionId, ct).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                this.logger.LogDebug(ex, "🧹 Could not read execution {ExecutionId} while sweeping spill~", executionId);
+            }
+        }
+
+        return runs;
+    }
+
+    // §9.6 (B2): with no execution history there is nothing to key retention to, so fall back
+    // to the spill's own age — reclaim what nothing has written to for longer than the
+    // abandoned threshold. Unknown age (a store that can't tell) is kept~ ⏱️
+    private async Task<SweepDecision> DecideByAgeAsync(Guid executionId, DateTimeOffset now, CancellationToken ct)
+    {
+        DateTimeOffset? lastWritten;
+        try
+        {
+            lastWritten = await this.store.GetLastWrittenAsync(executionId, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            this.logger.LogDebug(ex, "🧹 Could not read the spill age of execution {ExecutionId}~", executionId);
             return SweepDecision.Keep;
         }
 
+        return lastWritten is { } written && now - written > this.options.AbandonedThreshold
+            ? SweepDecision.DeleteAbandoned
+            : SweepDecision.Keep;
+    }
+
+    private SweepDecision Decide(ExecutionRecord? record, DateTimeOffset now)
+    {
         if (record is null)
         {
             // Record purged — treat as terminal and fall back to age.

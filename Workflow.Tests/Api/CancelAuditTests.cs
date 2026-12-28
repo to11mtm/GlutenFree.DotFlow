@@ -33,9 +33,8 @@ public sealed class CancelAuditTests : TestKit
         var run = Guid.NewGuid();
         var supervisor = this.Sys.ActorOf(Props.Create(() => new Supervisor(this.TestActor)));
         var history = new Mock<IExecutionHistoryRepository>();
-        history.Setup(h => h.GetExecutionAsync(run, It.IsAny<CancellationToken>()))
+        history.Setup(h => h.GetExecutionSummaryAsync(run, It.IsAny<CancellationToken>()))
             .ReturnsAsync(new ExecutionRecord(run, Guid.NewGuid(), ExecutionState.Running, DateTimeOffset.UtcNow));
-        history.Setup(h => h.GetNodeExecutionsAsync(run, It.IsAny<CancellationToken>())).ReturnsAsync(Array.Empty<NodeExecutionRecord>());
         var audit = new Mock<IAuditLog>();
         audit.Setup(a => a.RecordAsync(It.IsAny<AuditEntry>(), It.IsAny<CancellationToken>()))
             .Returns(auditWorks ? Task.CompletedTask : Task.FromException(new InvalidOperationException("audit store is down")));
@@ -59,6 +58,11 @@ public sealed class CancelAuditTests : TestKit
             await cancel.Should().ThrowAsync<InvalidOperationException>().WithMessage("audit store is down");
             this.ExpectNoMsg(TimeSpan.FromMilliseconds(300));
         }
+
+        // Its values and nodes can be large, and say nothing about whether it can be cancelled.
+        history.Verify(h => h.GetExecutionAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never());
+        history.Verify(h => h.GetNodeExecutionsAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never());
+        history.Verify(h => h.GetExecutionSummaryAsync(run, It.IsAny<CancellationToken>()), Times.Once());
     }
 
     private sealed class Supervisor : ReceiveActor

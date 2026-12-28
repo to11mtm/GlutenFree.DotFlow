@@ -73,11 +73,33 @@ sequenceDiagram
 
 It fits reads by id that many do at the same time. It doesn't fit lists, or reads in a transaction: those must see what their own transaction wrote.
 
+## Runs without their values
+
+A run's inputs and outputs, and those of each node, can be megabytes. Many who read a run only want to know how it stands. There are now two ways to read:
+
+| | With inputs and outputs | Without |
+| --- | --- | --- |
+| A run | `GetExecutionAsync` | `GetExecutionSummaryAsync`, or `GetExecutionSummariesAsync` for several with one query |
+| Its nodes | `GetNodeExecutionsAsync` | `GetNodeStatesAsync` |
+| Lists of runs | | `FindExecutionsAsync`, `GetExecutionsInStateAsync` |
+
+| Who | Reads |
+| --- | --- |
+| The details of a run and of its nodes, recovery, continuing a parked run | Everything, as before |
+| The status of a run that is over | The whole run, because the status has its outputs, but only the states of its nodes |
+| Cancelling | The run without values, and no nodes. It read all of them before |
+| Live views, and the check whether a run is still pending | The run without values. On Postgres, those that ask at the same time share a query |
+| Clean-up: spilled data, rows and runs that a stopped process left behind | The runs without values, many with one query |
+
+- **`null` means nothing in a summary.** Whoever wants to know whether a run has outputs needs the whole record.
+- If one of the runs that the clean-up of spilled data reads together can't be read, it reads them one by one, and keeps only what belongs to the bad one.
+- A store that doesn't implement the new methods still works: they fall back to the whole record. NATS does that.
+
 ## Also fixed
 
 - **Searching workflows by tag.** Postgres filtered after paging, so pages were short or empty and the total counted all workflows. SQLite also found tags that only
   contain the text. Both now look for the whole tag, in the same case. In SQLite, a tag with a comma in it still counts as several.
-- **Lists of runs** no longer load inputs and outputs, which the API never showed. `FindExecutionsAsync` gives `null` for both; `GetExecutionAsync` has them.
+- **Lists of runs**, also those that the clean-up uses, no longer load inputs and outputs, which the API never showed. `FindExecutionsAsync` gives `null` for both; `GetExecutionAsync` has them.
 
 ## What behaves differently
 
@@ -117,6 +139,13 @@ The shared reads by themselves, against the version just before them. 10 variabl
 | 400 workflows, 3 servers in one process, statements per run | 15.1 | 12.2 |
 | The same, runs/s | 1,355 to 1,357 | 1,321 to 1,524 |
 | 400 workflows, **one run at a time**, p50 | 6.9 to 7.1 ms | 7.2 to 7.7 ms |
+
+Runs without their values, for a run of 200 nodes with 10 KB of inputs and 10 KB of outputs each, and for 300 runs with as much. Calls to the store only:
+
+| | Before | After |
+| --- | ---: | ---: |
+| Status of the run | 44 ms, 16 MB allocated | 2.7 ms, 0.2 MB |
+| Clean-up looks at the 300 runs | 306 ms, 33 MB | 2.2 ms, 0.3 MB |
 
 - For a cluster this shows fewer statements, but not more speed: all three servers shared one machine with the database.
 - One run at a time is no faster on Postgres, and the shared reads add about 0.3 ms to it. One run with many nodes side by side is a little slower too (first table).

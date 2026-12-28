@@ -155,7 +155,8 @@ public class InMemoryExecutionHistory : IExecutionHistoryRepository
         lock (this.sync)
         {
             return Task.FromResult<IReadOnlyList<ExecutionRecord>>(
-                this.runs.Values.Where(r => r.State == state && r.StartedAt < startedBefore).OrderBy(r => r.StartedAt).Take(limit).ToList());
+                this.runs.Values.Where(r => r.State == state && r.StartedAt < startedBefore).OrderBy(r => r.StartedAt).Take(limit)
+                    .Select(r => r with { Inputs = null, Outputs = null }).ToList());
         }
     }
 
