@@ -123,7 +123,7 @@ flowchart LR
 
 | Wrapper | What it does |
 | --- | --- |
-| `SecretVariableStore` | Encrypts secret variables, and keeps no earlier values of them |
+| `SecretVariableStore` | Encrypts secret variables, and keeps no earlier values of them: `ReplaceVariableAsync` instead of one more version |
 | `SecretWebhookRegistrationRepository` | Encrypts signing secrets |
 | `InMemoryBlobStore`, `InMemoryWebhookRegistrationRepository`, `InProcessDistributedLock` and the in-memory connection registry and table catalog | Stand in for what the provider doesn't have |
 
@@ -140,6 +140,7 @@ These kinds of write make the important decisions. All are safe with several ser
 | **Conditional write**: one statement that only matches the expected state | Begin, end, claim, checkpoint, saving a workflow revision, taking a notice | The number of rows it changed |
 | **Unique key** | Run id at accept, idempotency key, one notice per run, one ownership row per run | The insert goes through once |
 | **Turn-taking**: writers of one variable wait for each other | Setting a variable: the write lock in SQLite, an advisory lock in Postgres, a compare-and-set in NATS | Each write gets its own version |
+| **Replacing in one step**: the new value and the end of the earlier versions | A new value of a secret: one transaction under the same lock in SQLite and Postgres, one rollup message in NATS ([how](changes/secret-replacement.md)) | Readers get the old value or the new one, never none |
 | **Transaction that locks the run's record first** | Park, answer, settle, wake, put back; the end locks it with its update | What it reads under the lock can't change |
 
 The order of locks is always the same: the run's row in `executions` first, then its waits, ownership row and notice. Another order can
@@ -290,7 +291,7 @@ Each of these writes names the state it expects (`onlyFrom`) or checks the owner
 with many writers at once: see the [performance analysis](performance-analysis.md#summary).
 
 **NATS** keeps JSON documents in key-value buckets and has no transactions across keys. Its conditional writes compare the key's revision. Queries
-read all keys of a bucket. Keys only take some ASCII characters, so `NatsKeyText` encodes node ids and variable names.
+read all keys of a bucket, except for variables, which only read those of their scope. Keys only take some ASCII characters, so `NatsKeyText` encodes node ids and variable names.
 
 ---
 
@@ -310,6 +311,7 @@ read all keys of a bucket. Keys only take some ASCII characters, so `NatsKeyText
 | Delivery of a notice | At least once, tried for 7 days | An administrator can retry it |
 | Node record. The SQL stores save those that arrive at the same time together; one that is refused takes no other along | **Best effort**, once | A warning in the log; the run goes on, and its history has a gap |
 | Record of a node in a loop, branch or other body | **Best effort**, once | **Not even logged.** The end of the run doesn't wait for it either |
+| A new value of a secret variable | One step with dropping the earlier values, in NATS too | The old value is still there |
 | Variables that a node sets. The SQL stores save all of them or none, for each scope | **Best effort**, once | A warning; the run goes on with the value in memory |
 | Reading stored variables at the start | Once | A warning; the run goes on with declared values and inputs |
 
@@ -340,7 +342,7 @@ There is no retention. Runs, node records, variable versions, revisions, audit r
 | --- | --- |
 | Waits, and the ownership row of a parked run | The run ends |
 | Other ownership rows | The run has ended and its executor has stopped |
-| Earlier values of a secret variable | Each new value |
+| Earlier values of a secret variable | Each new value, in the same step |
 | Spill | Some time after the run ends ([spill](03-streaming-and-spill.md#7-spill-stores-and-cleanup)) |
 | A workflow with its revisions, runs, node records, waits, sent notices, and the variables of the workflow and its runs | Someone purges it (`DELETE …?purge=true`). Audit rows and notices still to be sent stay. NATS keeps the runs and variables too |
 | Variables, webhooks, connections, blobs | Someone deletes them |

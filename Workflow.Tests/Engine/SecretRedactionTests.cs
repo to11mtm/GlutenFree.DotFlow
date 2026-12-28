@@ -273,6 +273,9 @@ public sealed class SecretRedactionTests : TestKit
             return Task.CompletedTask;
         }
 
+        public Task ReplaceVariableAsync(VariableScope scope, string name, object? value, CancellationToken ct = default)
+            => this.SetVariableAsync(scope, name, value, ct);
+
         public Task<VariableEntry?> GetVariableAsync(VariableScope scope, string name, int? version = null, CancellationToken ct = default)
             => Task.FromResult<VariableEntry?>(null);
 
