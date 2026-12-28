@@ -144,6 +144,40 @@ public sealed class SqlServerVariableStore : IVariableStore
     }
 
     /// <inheritdoc/>
+    public async Task ReplaceVariableAsync(VariableScope scope, string name, object? value, CancellationToken ct = default)
+    {
+        KeyText.Require(name, "variable name");
+        await _factory.RunAsync(
+            async db =>
+            {
+                var (scopeKind, scopeId) = GetScopeColumns(scope);
+                var now = DateTimeOffset.UtcNow;
+                var entity = new VariableEntity
+                {
+                    ScopeKind = scopeKind,
+                    ScopeId = scopeId,
+                    Name = name,
+                    Value = value is not null ? JsonSerializer.Serialize(value, JsonOptions) : null,
+                    ValueType = value is null ? "null" : value.GetType().FullName ?? value.GetType().Name,
+                    Version = 1,
+                    CreatedAt = now,
+                    UpdatedAt = now,
+                };
+
+                // Takes its turn like the other writers, so that the delete also sees the version of one that was just before it.
+                await using var tx = await db.BeginTransactionAsync(ct).ConfigureAwait(false);
+                await LockAsync(db, scopeKind, scopeId, new[] { name }, ct).ConfigureAwait(false);
+                await db.Variables
+                    .Where(v => v.ScopeKind == scopeKind && v.ScopeId == scopeId && v.Name == name)
+                    .DeleteAsync(token: ct)
+                    .ConfigureAwait(false);
+                await db.InsertAsync(entity, token: ct).ConfigureAwait(false);
+                await tx.CommitAsync(ct).ConfigureAwait(false);
+            },
+            ct).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc/>
     public async Task<VariableEntry?> GetVariableAsync(
         VariableScope scope,
         string name,
@@ -259,29 +293,45 @@ public sealed class SqlServerVariableStore : IVariableStore
                     var variables = ids.Length == 0
                         ? all.Where(v => v.ScopeKind == kind && v.ScopeId == null)
                         : all.Where(v => v.ScopeKind == kind && SqlServerFunctions.IsOneOf(v.ScopeId, wanted));
-                    found.AddRange(await LatestOf(variables, ids.Length == 0).ToListAsync().ConfigureAwait(false));
+                    found.AddRange(await ReadLatestAsync(variables, ids.Length == 0).ConfigureAwait(false));
                 }
 
                 return found.GroupBy(v => (v.ScopeKind, v.ScopeId)).ToDictionary(g => g.Key, g => g.ToList());
             },
             CancellationToken.None);
 
-    // The latest version of each. It looks at the table twice, and without READ_COMMITTED_SNAPSHOT something can be saved in between. That does no harm:
-    // versions are only added, so the one found first is still there, unless the variable was deleted.
-    private static IQueryable<VariableEntity> LatestOf(IQueryable<VariableEntity> variables, bool withoutId)
+    // The latest version of each. The query finds the versions first and then their rows. Without READ_COMMITTED_SNAPSHOT, a variable can be replaced in
+    // between: its version is gone then, and there is another. That it was found once and has no row shows it, and it is read again.
+    private static async Task<List<VariableEntity>> ReadLatestAsync(IQueryable<VariableEntity> variables, bool withoutId)
+    {
+        while (true)
+        {
+            var latest = await LatestOf(variables, withoutId).ToListAsync().ConfigureAwait(false);
+            if (!latest.Contains(null))
+            {
+                return latest!;
+            }
+        }
+    }
+
+    // Null for a version whose row is gone.
+    private static IQueryable<VariableEntity?> LatestOf(IQueryable<VariableEntity> variables, bool withoutId)
     {
         if (withoutId)
         {
             // Only the name tells them apart: comparing the ids would find nothing, as they are NULL.
             var latest = variables.GroupBy(v => v.Name).Select(g => new { Name = g.Key, Version = g.Max(v => v.Version) });
-            return variables.Join(latest, v => new { v.Name, v.Version }, l => new { l.Name, l.Version }, (v, _) => v);
+            return latest.LeftJoin(variables, (l, v) => l.Name == v.Name && l.Version == v.Version, (_, v) => (VariableEntity?)v);
         }
 
         // They all have one here. Unless told so, linq2db also compares for NULL, which gets in the way of the index.
         var latestById = variables
             .GroupBy(v => new { Id = SqlServerFunctions.NotNull(v.ScopeId), v.Name })
             .Select(g => new { g.Key.Id, g.Key.Name, Version = g.Max(v => v.Version) });
-        return variables.Join(latestById, v => new { Id = SqlServerFunctions.NotNull(v.ScopeId), v.Name, v.Version }, l => new { l.Id, l.Name, l.Version }, (v, _) => v);
+        return latestById.LeftJoin(
+            variables,
+            (l, v) => l.Id == SqlServerFunctions.NotNull(v.ScopeId) && l.Name == v.Name && l.Version == v.Version,
+            (_, v) => (VariableEntity?)v);
     }
 
     private static IReadOnlyDictionary<string, object?> ToValues(List<VariableEntity>? variables)

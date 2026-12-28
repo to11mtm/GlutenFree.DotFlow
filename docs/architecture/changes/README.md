@@ -23,6 +23,7 @@ when things fail.
 | Stores | With NATS, encryption keys and settings survive a restart | [nats-blobs.md](nats-blobs.md) |
 | Stores | With NATS, runs see global variables | [nats-global-variables.md](nats-global-variables.md) |
 | Stores | Variables: no lost writes, no wrong versions, any name, and nothing left after a purge | [variable-stores.md](variable-stores.md) |
+| Stores | A new value of a secret replaces the old one in one step: no run misses it, and a failure doesn't lose it | [secret-replacement.md](secret-replacement.md) |
 | Stores | Fewer round trips to the database; tags are searched right; node records are saved together | [sql-round-trips.md](sql-round-trips.md) |
 | Stores | SQL Server as a store, and as a target of the database modules | [sql-server.md](sql-server.md) |
 | Engine | Throughput stays level under steady load | [steady-load.md](steady-load.md) |

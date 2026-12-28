@@ -8,6 +8,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json;
+using System.Threading;
 using System.Threading.Tasks;
 using FluentAssertions;
 using LanguageExt;
@@ -191,6 +192,116 @@ public abstract class VariableStoreContract
 
         var only = (await this.Variables.GetVariableHistoryAsync(scope, "x")).Should().ContainSingle().Subject;
         (only.Version, only.Value!.ToString()).Should().Be((1, "new"));
+    }
+
+    [Theory]
+    [InlineData(VariableScopeKind.Global)]
+    [InlineData(VariableScopeKind.Workflow)]
+    [InlineData(VariableScopeKind.Execution)]
+    public async Task A_replaced_variable_has_only_its_new_value(VariableScopeKind kind)
+    {
+        var scope = Scope(kind);
+        var (name, other, missing) = (NewName() + " größe '変数'", NewName(), NewName());
+        foreach (var value in new[] { "a", "b", "c" })
+        {
+            await this.Variables.SetVariableAsync(scope, name, value);
+            await this.Variables.SetVariableAsync(scope, other, value);
+        }
+
+        // The second one is a repeated call, the third one has no value.
+        foreach (var value in new[] { "new", "new", null })
+        {
+            await this.Variables.ReplaceVariableAsync(scope, name, value);
+
+            var only = (await this.Variables.GetVariableHistoryAsync(scope, name)).Should().ContainSingle().Subject;
+            (only.Version, only.Value?.ToString(), only.ValueTypeName).Should().Be((1, value, value is null ? "null" : typeof(string).FullName));
+            (await this.Variables.GetVariableAsync(scope, name))!.Value?.ToString().Should().Be(value);
+            (await this.Variables.GetAllVariablesAsync(scope))[name]?.ToString().Should().Be(value);
+            (await this.Variables.GetVariableAsync(scope, name, 2)).Should().BeNull();
+            (await this.Variables.GetVariableAsync(scope, name, 3)).Should().BeNull();
+        }
+
+        // It goes on like any other variable, others keep their versions, and one that isn't there is set.
+        await this.Variables.SetVariableAsync(scope, name, "next");
+        (await this.Variables.GetVariableHistoryAsync(scope, name)).Select(v => (v.Version, v.Value?.ToString())).Should().Equal((1, null), (2, "next"));
+        (await this.Variables.GetVariableHistoryAsync(scope, other)).Should().HaveCount(3);
+        await this.Variables.ReplaceVariableAsync(scope, missing, 5);
+        (await this.Variables.GetVariableHistoryAsync(scope, missing)).Should().ContainSingle().Which.Value!.ToString().Should().Be("5");
+    }
+
+    [Theory]
+    [InlineData(VariableScopeKind.Global)]
+    [InlineData(VariableScopeKind.Workflow)]
+    public async Task Who_reads_while_a_variable_is_replaced_never_misses_it(VariableScopeKind kind)
+    {
+        var scope = Scope(kind);
+        var name = NewName();
+        await this.Variables.ReplaceVariableAsync(scope, name, 0);
+        using var done = new CancellationTokenSource();
+
+        async Task<(int Reads, int Missing)> ReadAsync(Func<Task<object?>> read)
+        {
+            var (reads, missing, last) = (0, 0, 0);
+            while (!done.IsCancellationRequested || reads == 0)
+            {
+                reads++;
+                if (await read() is not { } value)
+                {
+                    missing++;
+                    continue;
+                }
+
+                var now = int.Parse(value.ToString()!, System.Globalization.CultureInfo.InvariantCulture);
+                now.Should().BeGreaterThanOrEqualTo(last, "a value that was replaced must not come back");
+                last = now;
+            }
+
+            return (reads, missing);
+        }
+
+        var one = Task.Run(() => ReadAsync(async () => (await this.Variables.GetVariableAsync(scope, name))?.Value));
+        var all = Task.Run(() => ReadAsync(async () => (await this.Variables.GetAllVariablesAsync(scope)).GetValueOrDefault(name)));
+        var history = Task.Run(() => ReadAsync(async () => (await this.Variables.GetVariableHistoryAsync(scope, name)).LastOrDefault()?.Value));
+        try
+        {
+            for (var i = 1; i <= 300; i++)
+            {
+                await this.Variables.ReplaceVariableAsync(scope, name, i);
+            }
+        }
+        finally
+        {
+            await done.CancelAsync();
+        }
+
+        (await one).Missing.Should().Be(0, "it was read by name {0} times", (await one).Reads);
+        (await all).Missing.Should().Be(0, "all variables were read {0} times", (await all).Reads);
+        (await history).Missing.Should().Be(0, "its history was read {0} times", (await history).Reads);
+        (await this.Variables.GetVariableHistoryAsync(scope, name)).Should().ContainSingle().Which.Value!.ToString().Should().Be("300");
+    }
+
+    [Theory]
+    [InlineData(VariableScopeKind.Global)]
+    [InlineData(VariableScopeKind.Workflow)]
+    public async Task Of_replacements_and_writes_at_the_same_time_nothing_from_before_the_last_replacement_stays(VariableScopeKind kind)
+    {
+        const int Writers = 12;
+        var scope = Scope(kind);
+        for (var round = 0; round < 3; round++)
+        {
+            var name = NewName();
+            await this.Variables.SetVariableAsync(scope, name, "old");
+            await this.Variables.SetVariableAsync(scope, name, "older");
+
+            await Task.WhenAll(Enumerable.Range(0, Writers).Select(i => Task.Run(() => i % 2 == 0
+                ? this.Variables.ReplaceVariableAsync(scope, name, $"replaced {i}")
+                : this.Variables.SetVariableAsync(scope, name, $"set {i}")))).WaitAsync(TimeSpan.FromSeconds(60));
+
+            var history = await this.Variables.GetVariableHistoryAsync(scope, name);
+            history.Select(v => v.Version).Should().Equal(Enumerable.Range(1, history.Count));
+            history[0].Value!.ToString().Should().StartWith("replaced");
+            history.Skip(1).Should().NotContain(v => !v.Value!.ToString()!.StartsWith("set"));
+        }
     }
 
     [Theory]

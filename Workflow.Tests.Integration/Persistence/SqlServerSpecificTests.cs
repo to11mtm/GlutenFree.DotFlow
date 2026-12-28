@@ -160,6 +160,55 @@ public abstract class SqlServerSpecificTests<T>(T database) : IClassFixture<T>
         ((string)(await database.ScalarAsync(Row))!).Split('|').Should().Equal(string.Empty, "3", etag, before[3]);
     }
 
+    /// <summary>
+    /// The contract replaces version 1 by version 1. Here the latest version has another number each time, which a read that looks for the
+    /// latest first and then for its value can miss where reading isn't a snapshot.
+    /// </summary>
+    [Fact]
+    public async Task Who_reads_while_several_versions_are_replaced_never_misses_the_variable()
+    {
+        var scope = VariableScope.ForWorkflow(Guid.NewGuid());
+        var variables = this.Provider.Variables;
+        var names = Enumerable.Range(0, 30).Select(i => $"v{i}").ToArray();
+        await variables.SetVariablesAsync(scope, names.ToDictionary(n => n, _ => (object?)0));
+        var writing = true;
+        var missing = new System.Collections.Concurrent.ConcurrentBag<string>();
+        var reads = 0;
+
+        var readers = Enumerable.Range(0, 8).Select(i => Task.Run(async () =>
+        {
+            while (Volatile.Read(ref writing))
+            {
+                Interlocked.Increment(ref reads);
+                if (i % 2 == 0)
+                {
+                    var all = await variables.GetAllVariablesAsync(scope);
+                    names.Where(n => !all.ContainsKey(n)).ToList().ForEach(n => missing.Add($"{n} in all"));
+                }
+                else if (await variables.GetVariableAsync(scope, names[i]) is null)
+                {
+                    missing.Add($"{names[i]} by name");
+                }
+            }
+        })).ToArray();
+        await Task.WhenAll(names.Chunk(5).Select(some => Task.Run(async () =>
+        {
+            for (var round = 0; round < 20; round++)
+            {
+                foreach (var name in some)
+                {
+                    await variables.SetVariableAsync(scope, name, round);
+                    await variables.SetVariableAsync(scope, name, round);
+                    await variables.ReplaceVariableAsync(scope, name, round);
+                }
+            }
+        })));
+        Volatile.Write(ref writing, false);
+        await Task.WhenAll(readers);
+
+        missing.Should().BeEmpty("there were {0} reads", reads);
+    }
+
     [Fact]
     public async Task Numbers_and_texts_come_back_exactly_as_they_were()
     {

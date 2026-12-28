@@ -74,17 +74,7 @@ public sealed class SecretVariableStore : IVariableStore
             return;
         }
 
-        // "Save for future runs" of a variable its workflow declares secret → Secret, automatically~
-        if (scope is { Kind: VariableScopeKind.Workflow, WorkflowId: { } workflowId }
-            && values.Keys.Where(name => this.secrets.Get(scope, name) is null).ToList() is { Count: > 0 } undecided)
-        {
-            var declared = await this.secrets.DeclaredSecretsAsync(workflowId, ct).ConfigureAwait(false);
-            foreach (var name in undecided.Where(declared.Contains))
-            {
-                await this.secrets.SetModeAsync(scope, name, SecretVariableMode.Secret, Caller ?? RunCaller, ct).ConfigureAwait(false);
-            }
-        }
-
+        await this.MarkDeclaredSecretsAsync(scope, values.Keys, ct).ConfigureAwait(false);
         var plain = new Dictionary<string, object?>();
         foreach (var (name, value) in values)
         {
@@ -100,6 +90,23 @@ public sealed class SecretVariableStore : IVariableStore
         }
 
         await this.inner.SetVariablesAsync(scope, plain, ct).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc/>
+    public async Task ReplaceVariableAsync(VariableScope scope, string name, object? value, CancellationToken ct = default)
+    {
+        if (scope.Kind != VariableScopeKind.Execution)
+        {
+            await this.MarkDeclaredSecretsAsync(scope, new[] { name }, ct).ConfigureAwait(false);
+            if ((await this.secrets.ResolveAsync(scope, name, ct).ConfigureAwait(false)).IsSecret)
+            {
+                await this.WriteSecretAsync(scope, name, value, ct).ConfigureAwait(false);
+                await this.secrets.AuditAsync(scope, name, Caller ?? RunCaller, "set", ct).ConfigureAwait(false);
+                return;
+            }
+        }
+
+        await this.inner.ReplaceVariableAsync(scope, name, value, ct).ConfigureAwait(false);
     }
 
     /// <inheritdoc/>
@@ -167,20 +174,31 @@ public sealed class SecretVariableStore : IVariableStore
     /// <param name="value">The new value.</param>
     /// <param name="ct">A cancellation token.</param>
     /// <returns>A task.</returns>
-    public async Task ReplaceWithPlainAsync(VariableScope scope, string name, object? value, CancellationToken ct = default)
+    public Task ReplaceWithPlainAsync(VariableScope scope, string name, object? value, CancellationToken ct = default)
+        => this.inner.ReplaceVariableAsync(scope, name, value, ct);
+
+    // "Save for future runs" of a variable its workflow declares secret → Secret, automatically~
+    private async Task MarkDeclaredSecretsAsync(VariableScope scope, IEnumerable<string> names, CancellationToken ct)
     {
-        await this.inner.DeleteVariableAsync(scope, name, ct).ConfigureAwait(false);
-        await this.inner.SetVariableAsync(scope, name, value, ct).ConfigureAwait(false);
+        if (scope is { Kind: VariableScopeKind.Workflow, WorkflowId: { } workflowId }
+            && names.Where(name => this.secrets.Get(scope, name) is null).ToList() is { Count: > 0 } undecided)
+        {
+            var declared = await this.secrets.DeclaredSecretsAsync(workflowId, ct).ConfigureAwait(false);
+            foreach (var name in undecided.Where(declared.Contains))
+            {
+                await this.secrets.SetModeAsync(scope, name, SecretVariableMode.Secret, Caller ?? RunCaller, ct).ConfigureAwait(false);
+            }
+        }
     }
 
-    private async Task WriteSecretAsync(VariableScope scope, string name, object? value, CancellationToken ct)
+    private Task WriteSecretAsync(VariableScope scope, string name, object? value, CancellationToken ct)
     {
         var json = JsonSerializer.Serialize(value);
         var encrypted = Prefix + this.protector.Protect(json);
 
-        // A secret keeps no earlier values, encrypted or not: replace, don't append a version~
-        await this.inner.DeleteVariableAsync(scope, name, ct).ConfigureAwait(false);
-        await this.inner.SetVariableAsync(scope, name, encrypted, ct).ConfigureAwait(false);
+        // A secret keeps no earlier values, encrypted or not: replace, don't append a version. In one step, because
+        // a run that starts meanwhile needs the secret, and nobody could restore one that is lost~
+        return this.inner.ReplaceVariableAsync(scope, name, encrypted, ct);
     }
 
     private VariableEntry? Open(VariableEntry? entry)
