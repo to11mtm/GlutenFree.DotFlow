@@ -1,0 +1,52 @@
+﻿@page "/admin/people"
+@attribute [Authorize(Policy = Access.Administrator)]
+@inject PeopleDesk People
+
+<PageTitle>People</PageTitle>
+<div class="top"><h1>People</h1><AdminMenu Page="people" /></div>
+<section class="card">
+    <form method="get" action="/admin/people" class="row" role="search">
+        <label>Name<input name="search" value="@Search" autocomplete="off" /></label>
+        <button>Search</button>
+        <a class="button go" href="/admin/person">New person</a>
+    </form>
+    <div class="scroll sec" tabindex="0" role="region" aria-label="People">
+        <table>
+            <thead><tr><th scope="col">Name</th><th scope="col">Id</th><th scope="col">Mail</th><th scope="col">Groups</th></tr></thead>
+            <tbody>
+                @foreach (var p in people)
+                {
+                    <tr>
+                        <td><a href="/admin/person?id=@Uri.EscapeDataString(p.Person)">@p.Name</a>@if (p.SwitchedOff) {<span class="late"> switched off</span>}</td>
+                        <td>@p.Person</td><td>@p.Email</td><td>@string.Join(", ", p.Groups)</td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+    @if (people.Count == Most) {<p class="s">There are more. Search for a name.</p>}
+</section>
+<section class="card">
+    <h2>What was changed</h2>
+    <ol class="log">@foreach (var l in log) {<li><When At="l.At" /><div>@l.What: @l.Person <span class="s">by @l.By</span>@if (l.Detail.Length > 0) {<q>@l.Detail</q>}</div></li>}</ol>
+</section>
+
+@code {
+    private const int Most = 200;
+
+    private List<PersonView> people = [];
+    private List<PeopleLogLine> log = [];
+
+    [CascadingParameter]
+    private HttpContext Http { get; set; } = null!;
+
+    [SupplyParameterFromQuery(Name = "search")]
+    private string? Search { get; set; }
+
+    protected override async Task OnInitializedAsync()
+    {
+        var store = People.Store(Http.User);
+        people = (await store.ListAsync(Most, string.IsNullOrWhiteSpace(Search) ? null : Search.Trim(), true, Http.RequestAborted)).ConvertAll(PersonView.Of);
+        log = await store.LogAsync(30, Http.RequestAborted);
+    }
+}

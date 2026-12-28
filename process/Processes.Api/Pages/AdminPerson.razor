@@ -1,0 +1,154 @@
+﻿@page "/admin/person"
+@attribute [Authorize(Policy = Access.Administrator)]
+@inject PeopleDesk People
+@inject SignInSettings Settings
+@inject NavigationManager Nav
+
+<PageTitle>@(person?.Name ?? "New person")</PageTitle>
+<div class="top"><h1>@(person?.Name ?? "New person")</h1><AdminMenu Page="people" /></div>
+<div class="card">
+    <Wrong Text="@wrong" />
+    @if (link is not null)
+    {
+        <div class="note" role="status">
+            <p>Send this link to @person!.Name, by a way that only they read. With it they choose a password. It works once, until <When At="until" />, and can't be shown again.</p>
+            <pre>@link</pre>
+        </div>
+    }
+    @if (stillNamed.Count > 0)
+    {
+        <div class="note" role="status">
+            <p>Switched off. These open tasks still name them, because their type does. Publish a new version of the type, or let somebody hand them over:</p>
+            <ul>@foreach (var t in stillNamed) {<li><a href="/tasks/@t">@t</a></li>}</ul>
+        </div>
+    }
+    <form method="post" @formname="save" @onsubmit="SaveAsync" class="fields">
+        <AntiforgeryToken />
+        @if (person is null)
+        {
+            <label>Id, such as local:anna. It can't be changed later<input name="NewId" value="@NewId" autocapitalize="none" spellcheck="false" autocomplete="off" required /></label>
+        }
+        else
+        {
+            <p class="s">@person.Person</p>
+        }
+        <label>Name<input name="Name" value="@(Name ?? person?.Name)" autocomplete="off" required maxlength="200" /></label>
+        <label>Mail address<input type="email" name="Email" value="@(Email ?? person?.Email)" autocomplete="off" /></label>
+        <label>Groups, one per line, such as local:data-owners<textarea name="Groups" spellcheck="false">@(Groups ?? string.Join("\n", given))</textarea></label>
+        @if (fromSignIn.Count > 0) {<p class="s">From signing in, and not changed here: @string.Join(", ", fromSignIn)</p>}
+        <div class="row"><button class="go">Save</button></div>
+    </form>
+    @if (person is not null)
+    {
+        <form method="post" @formname="do" @onsubmit="DoAsync" class="decide">
+            <AntiforgeryToken />
+            <div class="row">
+                @if (!person.SwitchedOff && Settings.Accounts && person.Person.StartsWith("local:", StringComparison.Ordinal)) {<button name="What" value="invite">Make a link to choose a password</button>}
+                @if (person.SwitchedOff) {<button name="What" value="on">Switch on again</button>}
+                else {<button name="What" value="off" data-ask="Switch off? They are signed out at once, and for open tasks that name them it is looked up again who decides.">Switch off</button>}
+                <button name="What" value="erase" class="no" data-ask="Erase name, address, groups and account for good? What they decided stays, with the id only. The id can't be used again.">Erase</button>
+            </div>
+        </form>
+    }
+</div>
+
+@code {
+    private PersonView? person;
+    private IReadOnlyList<string> given = [];
+    private IReadOnlyList<string> fromSignIn = [];
+    private IReadOnlyList<Guid> stillNamed = [];
+    private string? link;
+    private DateTimeOffset until;
+    private string? wrong;
+
+    [CascadingParameter]
+    private HttpContext Http { get; set; } = null!;
+
+    [SupplyParameterFromQuery(Name = "id")]
+    private string? Id { get; set; }
+
+    [SupplyParameterFromForm(FormName = "save")]
+    private string? NewId { get; set; }
+
+    [SupplyParameterFromForm(FormName = "save")]
+    private string? Name { get; set; }
+
+    [SupplyParameterFromForm(FormName = "save")]
+    private string? Email { get; set; }
+
+    [SupplyParameterFromForm(FormName = "save")]
+    private string? Groups { get; set; }
+
+    [SupplyParameterFromForm(FormName = "do")]
+    private string? What { get; set; }
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadAsync();
+        if (Id is not null && person is null)
+        {
+            Nav.NavigateTo("/admin/people");
+        }
+    }
+
+    private async Task LoadAsync()
+    {
+        if (!Names.TryPerson(Id, out var who))
+        {
+            return;
+        }
+
+        var store = People.Store(Http.User);
+        person = await store.FindAsync(who, Http.RequestAborted) is { } known ? PersonView.Of(known) : null;
+        given = [.. (await store.GivenGroupsAsync(who, Http.RequestAborted)).Select(Processes.Types.Names.Of)];
+        fromSignIn = [.. (person?.Groups ?? []).Except(given)];
+    }
+
+    private async Task SaveAsync()
+    {
+        var groups = (Groups ?? string.Empty).Split(['\n', '\r', ' ', ','], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        var id = person?.Person ?? NewId?.Trim().ToLowerInvariant() ?? string.Empty;
+        if (person is null && Names.TryPerson(id, out var who) && await People.Store(Http.User).FindAsync(who, Http.RequestAborted) is not null)
+        {
+            wrong = "There is somebody with this id already.";
+            return;
+        }
+
+        var (saved, refused) = await People.SaveAsync(Http.User, id, new PersonRequest(Name ?? string.Empty, string.IsNullOrWhiteSpace(Email) ? null : Email.Trim(), groups), Http.RequestAborted);
+        wrong = refused?.Text;
+        if (saved is not null)
+        {
+            Nav.NavigateTo("/admin/person?id=" + Uri.EscapeDataString(id));
+        }
+    }
+
+    private async Task DoAsync()
+    {
+        var (user, id, ct) = (Http.User, person!.Person, Http.RequestAborted);
+        Refused? refused = null;
+        switch (What)
+        {
+            case "invite":
+                (link, until, refused) = await People.InviteAsync(user, id, Http.Here(), ct);
+                break;
+            case "off":
+                (stillNamed, refused) = await People.SwitchOffAsync(user, id, ct);
+                break;
+            case "on":
+                refused = await People.SwitchOnAsync(user, id, ct);
+                break;
+            case "erase":
+                refused = await People.EraseAsync(user, id, ct);
+                if (refused is null)
+                {
+                    Nav.NavigateTo("/admin/people");
+                    return;
+                }
+
+                break;
+        }
+
+        wrong = refused?.Text;
+        await LoadAsync();
+    }
+}

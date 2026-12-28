@@ -359,8 +359,8 @@ public sealed class SignInTests : IAsyncLifetime
         (Names.Of(person!.Seat.Person), person.Name, person.Email).Should().Be(("company:42", "Anna", "anna@example.com"));
         person.Seat.Groups.Select(Names.Of).Should().Equal("company:a", "company:b");
         Read(("sub", "42"), ("email", "boss@example.com"), ("email_verified", "false")).Person!.Email.Should().BeNull("nobody checked that it is theirs");
-        Read(("name", "Anna")).Problem.Should().Contain("sub");
-        Read(("sub", "42"), ("_claim_names", "{\"groups\":\"src1\"}")).Problem.Should().Contain("too many groups");
+        Read(("name", "Anna")).Problem.Should().Be(SignInProblems.Unknown);
+        Read(("sub", "42"), ("_claim_names", "{\"groups\":\"src1\"}")).Problem.Should().Be(SignInProblems.Groups);
     }
 
     [Fact]

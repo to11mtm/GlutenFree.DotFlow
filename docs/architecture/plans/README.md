@@ -24,7 +24,7 @@ decided and in progress; 15 is a proposal that waits for them.
 | [12 — Business process solution](12-process-engine-solution.md) | the process solution: task service, architecture, audit, non-developer use, milestones | Decided; milestone 0 in progress |
 | [12a — Cases and products](12a-cases-and-products.md) | four real cases, comparison with Elsa, Camunda and others, UX principles, what changes in plan 12 | Milestone 0 |
 | [12b — Templates](12b-templates.md) | a small template language for what people see in tasks, requests and e-mails; shared parts | Built |
-| [12c — Task service](12c-task-service.md) | milestone 1: tasks, types, events, delivery, sign-in, steps S1 to S8 | Accepted; S1 to S6 built |
+| [12c — Task service](12c-task-service.md) | milestone 1: tasks, types, events, delivery, sign-in, steps S1 to S8 | Accepted; S1 to S7 built |
 | [12d — Designer requirements](12d-designer-requirements.md) | what the process designer and the template designer have to do, by number, and how it is checked | Requirements |
 | [13 — Run groundwork](13-run-groundwork.md) | definition revisions, audit log, run record first, outputs, idempotent start, completion notices | Built |
 | [14 — Durable wait](14-durable-wait.md) | a node that waits for an answer or a deadline without using memory, through restarts and upgrades | Built (W1 to W6) |
