@@ -35,20 +35,13 @@ internal sealed class Store : IAsyncDisposable
 
     public bool IsSqlServer => this.Provider is SqlServerPersistenceProvider;
 
-    /// <summary>The benchmark lets the writes of the history through one at a time. The product doesn't.</summary>
-    public bool OneWriter { get; private init; }
-
-    /// <summary>The benchmark saves the node records of all runs together, see <see cref="NodeBatches"/>. The product doesn't.</summary>
-    public bool Batches { get; private init; }
-
     public IPersistenceProvider? Provider { get; }
 
     public string? ConnectionString { get; }
 
     /// <summary>
-    /// none, sqlite (a file) or postgres. Two that show what a change would bring: sqlite-wal has write-ahead logging, which the
-    /// product doesn't switch on, and with "-serial" behind it the writes of the history also queue up in this process.
-    /// "-batch" at the end: node records are saved together. postgres-async: commits don't wait for the disk.
+    /// none, sqlite (a file) or postgres. sqlite-no-wal has the write-ahead log switched off, as on a network drive.
+    /// postgres-async: commits don't wait for the disk.
     /// sqlserver is 2022 as it comes. In the name can also be the version (sqlserver-2019, sqlserver-2025), and at the end "-snapshot" for a
     /// database with READ_COMMITTED_SNAPSHOT, which our documentation recommends.
     /// </summary>
@@ -59,19 +52,13 @@ internal sealed class Store : IAsyncDisposable
             case "none":
                 return new Store(kind, null, null, null, null);
 
-            case "sqlite" or "sqlite-wal" or "sqlite-serial" or "sqlite-wal-serial" or "sqlite-wal-serial-batch":
+            case "sqlite" or "sqlite-no-wal":
                 var path = Path.Combine(Environment.GetEnvironmentVariable("DOTFLOW_BENCH_DIR") ?? Path.GetTempPath(), $"dotflow-bench-{Guid.NewGuid():N}.db");
-                var sqlite = new SqlitePersistenceProvider($"Data Source={path}");
+                var sqlite = new SqlitePersistenceProvider($"Data Source={path}", writeAheadLog: kind == "sqlite");
                 await Quietly(() => sqlite.InitializeAsync());
-                var file = new Store(kind, sqlite, sqlite.ConnectionString, null, path) { OneWriter = kind.Contains("-serial", StringComparison.Ordinal), Batches = kind.EndsWith("-batch", StringComparison.Ordinal) };
-                if (kind.StartsWith("sqlite-wal", StringComparison.Ordinal))
-                {
-                    await file.ExecuteAsync("PRAGMA journal_mode=WAL;"); // stays with the file
-                }
+                return new Store(kind, sqlite, sqlite.ConnectionString, null, path);
 
-                return file;
-
-            case "postgres" or "postgres-batch" or "postgres-async":
+            case "postgres" or "postgres-async":
                 var container = new PostgreSqlBuilder()
                     .WithImage(Image)
                     .WithLogger(Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance)
@@ -83,7 +70,7 @@ internal sealed class Store : IAsyncDisposable
                 await container.StartAsync();
                 var postgres = new PostgresPersistenceProvider(container.GetConnectionString());
                 await Quietly(() => postgres.InitializeAsync());
-                var store = new Store(kind, postgres, postgres.ConnectionString, container, null) { Batches = kind.EndsWith("-batch", StringComparison.Ordinal) };
+                var store = new Store(kind, postgres, postgres.ConnectionString, container, null);
                 if (kind == "postgres-async")
                 {
                     await store.ExecuteAsync("ALTER DATABASE bench SET synchronous_commit = off;");
@@ -108,7 +95,7 @@ internal sealed class Store : IAsyncDisposable
                 return new Store(kind, sqlServer, sqlServer.ConnectionString, server, null);
 
             default:
-                throw new ArgumentException($"Unknown store '{kind}'. There are none, sqlite, sqlite-serial, sqlite-wal, sqlite-wal-serial, sqlite-wal-serial-batch, postgres, postgres-async, postgres-batch, and sqlserver with -2019 or -2025 and -snapshot behind it.");
+                throw new ArgumentException($"Unknown store '{kind}'. There are none, sqlite, sqlite-no-wal, postgres, postgres-async, and sqlserver with -2019 or -2025 and -snapshot behind it.");
         }
     }
 
