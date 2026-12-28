@@ -26,6 +26,21 @@ stateDiagram-v2
 **What stays:** if the server dies while a step runs, or while the last results are saved, the run still fails. Going on there could do a step
 twice, so the workflow has to allow it (`resumeOnFailover`), and that needs a cluster.
 
+**It isn't instant on a single server:** the next process first waits until the lock of the killed one has expired: up to 60 seconds (`RunCleanup:HostLeaseSeconds`).
+
+## Measured
+
+40 waiting runs are answered at the same moment, and the server is killed 100 to 700 ms later: 7 rounds each, SQLite with write-ahead log, one laptop,
+2026-12-28. When a kill hits is chance, so what counts is what the failed runs had already done:
+
+| Of 280 runs | Before | After |
+| --- | ---: | ---: |
+| Failed, and nothing was saved after the wait | 37 | 1 |
+| Failed, and a step after the wait was saved | 1 | 21 |
+
+The 21 had finished all their steps; only their end wasn't saved. The numbers leave out the few runs (2 before, 5 after) that hadn't gone on
+or ended 20 seconds after the restart, because the lock hadn't expired yet.
+
 ## Why a mark of its own
 
 - **Not the checkpoint:** a run that is executing its steps still has the checkpoint from when it was parked.

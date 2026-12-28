@@ -91,8 +91,19 @@ public sealed class PostgresExecutionRecordTests : ExecutionRecordContract, ICla
             (await this.History.GetNodeExecutionsAsync(id)).Single().Error.Should().Be(error);
         }
 
+        async Task<long> NewestMigrationAsync()
+        {
+            await using var source = NpgsqlDataSource.Create(connection);
+            await using var command = source.CreateCommand("SELECT MAX(\"Version\") FROM \"VersionInfo\"");
+            return (long)(await command.ExecuteScalarAsync())!;
+        }
+
         var longRun = await FailAsync(new string('x', 5000));
-        await PostgresMigrationRunner.RollbackLastMigrationAsync(connection);
+        while (await NewestMigrationAsync() >= 15)
+        {
+            await PostgresMigrationRunner.RollbackLastMigrationAsync(connection);
+        }
+
         Guid shortRun;
         try
         {
