@@ -8,7 +8,6 @@ using System.Security.Cryptography;
 using LanguageExt;
 using LinqToDB;
 using LinqToDB.Async;
-using LinqToDB.Data;
 using Workflow.Modules.Database.Abstractions;
 using Workflow.Persistence.Postgres.Data;
 using Workflow.Persistence.Postgres.Data.Entities;
@@ -64,25 +63,25 @@ public sealed class PostgresDbConnectionRegistry : IDbConnectionRegistry
         ArgumentNullException.ThrowIfNull(descriptor);
         ArgumentException.ThrowIfNullOrWhiteSpace(descriptor.Id);
 
-        // SQL, because linq2db can't name an index on an expression as the conflict.
+        var row = new DbConnectionEntity
+        {
+            ConnectionId = descriptor.Id,
+            ProviderKey = descriptor.ProviderKey,
+            ConnectionStringEncrypted = _protector.Protect(descriptor.ConnectionString ?? string.Empty),
+            DisplayName = descriptor.DisplayName,
+            Enabled = descriptor.Enabled,
+        };
         await using var db = _factory.Create();
-        await db.ExecuteAsync(
-            """
-            INSERT INTO db_connections (connection_id, provider_key, connection_string_encrypted, display_name, enabled)
-            VALUES (@id, @provider, @connection, @display, @enabled)
-            ON CONFLICT (lower(connection_id)) DO UPDATE SET
-                connection_id = excluded.connection_id,
-                provider_key = excluded.provider_key,
-                connection_string_encrypted = excluded.connection_string_encrypted,
-                display_name = excluded.display_name,
-                enabled = excluded.enabled
-            """,
-            ct,
-            new DataParameter("id", descriptor.Id, DataType.Text),
-            new DataParameter("provider", descriptor.ProviderKey, DataType.Text),
-            new DataParameter("connection", _protector.Protect(descriptor.ConnectionString ?? string.Empty), DataType.Text),
-            new DataParameter("display", descriptor.DisplayName, DataType.Text),
-            new DataParameter("enabled", descriptor.Enabled)).ConfigureAwait(false);
+        await UniqueIndex.UpdateOrInsertAsync(
+            () => db.DbConnections
+                .Where(c => PostgresFunctions.EqualIgnoringCase(c.ConnectionId, row.ConnectionId))
+                .Set(c => c.ConnectionId, row.ConnectionId)
+                .Set(c => c.ProviderKey, row.ProviderKey)
+                .Set(c => c.ConnectionStringEncrypted, row.ConnectionStringEncrypted)
+                .Set(c => c.DisplayName, row.DisplayName)
+                .Set(c => c.Enabled, row.Enabled)
+                .UpdateAsync(token: ct),
+            () => db.InsertAsync(row, token: ct)).ConfigureAwait(false);
     }
 
     /// <inheritdoc/>

@@ -8,7 +8,7 @@ Made with 💖 by Ami-Chan! UwU ✨
 
 ## Overview
 
-DotFlow's database family lets workflows talk to relational databases (Postgres + SQLite in V1). There are **two authoring surfaces**, and picking the right one matters:
+DotFlow's database family lets workflows talk to relational databases (Postgres, SQLite, SQL Server and Oracle). There are **two authoring surfaces**, and picking the right one matters:
 
 | Surface | Module(s) | When to use |
 |---------|-----------|-------------|
@@ -33,7 +33,7 @@ Write ordinary, strongly-typed C# linq2db against your tables. Roslyn validates 
    ```http
    POST /api/database/catalog/{connectionId}/import
    ```
-   This reads the live schema (`information_schema` on Postgres, `PRAGMA table_info` on SQLite) and upserts `WorkflowTableMetadata` (table + column names/types/nullability) into the catalog. Manual + on-demand in V1 (versioned auto-discovery is 2.4.b.P3).
+   This reads the live schema (`information_schema` on Postgres, the `sys` views on SQL Server, `PRAGMA table_info` on SQLite) and upserts `WorkflowTableMetadata` (table + column names/types/nullability) into the catalog. Manual + on-demand in V1 (versioned auto-discovery is 2.4.b.P3).
 
 2. **Author** the query body — plain C# returning a **materialised** result (a `List<T>`, not an open `IQueryable`). `db` exposes an `ITable<T>` per selected table; `inputs` exposes your typed node inputs:
    ```csharp
@@ -94,9 +94,9 @@ The typed surface runs author-supplied C#, so it ships a defence-in-depth sandbo
 Every module accepts **one of two** connection sources (mutually exclusive — D3):
 
 1. **Named connection (preferred)** — `connectionId: "OrdersDb"` references a registration held by the connection registry. Credentials never appear in the workflow definition.
-2. **Raw connection string (escape hatch)** — `connectionString: "..."` **plus** `provider: "postgres" | "sqlite" | "oracle"`.
+2. **Raw connection string (escape hatch)** — `connectionString: "..."` **plus** `provider: "postgres" | "sqlite" | "sqlserver" | "oracle"`. `sqlserver` asks the server for its version; `sqlserver-2019`, `sqlserver-2022` and `sqlserver-2025` name it.
 
-> 🅾️ **Oracle** (`provider: "oracle"`, via `Oracle.ManagedDataAccess`) is available to the **database modules and Linq Studio only**. `Workflow.Persistence` deliberately has no Oracle provider — DotFlow's own workflows/history/variables continue to live on SQLite/Postgres/NATS. Connection strings use EZConnect (`Data Source=host:port/service;User Id=…;Password=…`) or a full TNS descriptor; the Linq Studio connection builder composes the former for you.
+> 🅾️ **Oracle** (`provider: "oracle"`, via `Oracle.ManagedDataAccess`) is available to the **database modules and Linq Studio only**. `Workflow.Persistence` deliberately has no Oracle provider — DotFlow's own workflows/history/variables continue to live on SQLite/Postgres/SQL Server/NATS. Connection strings use EZConnect (`Data Source=host:port/service;User Id=…;Password=…`) or a full TNS descriptor; the Linq Studio connection builder composes the former for you.
 
 ### Registering named connections
 
@@ -136,7 +136,7 @@ Named connections come from two places:
 
 ### Credentials at rest 🔒
 
-With the **Postgres** or **SQLite** persistence provider, runtime-created connections (API/UI) are stored in that database. With Postgres every node of a cluster shares them, and a connection declared in `Workflow:Database:Connections` replaces the stored one at each start. The connection store below is ignored in both cases.
+With the **Postgres**, **SQL Server** or **SQLite** persistence provider, runtime-created connections (API/UI) are stored in that database. With Postgres or SQL Server every node of a cluster shares them, and a connection declared in `Workflow:Database:Connections` replaces the stored one at each start. The connection store below is ignored in both cases.
 
 With any other provider, or none, they are **in-process only** unless the connection store is enabled — turn it on so they survive restarts:
 
@@ -194,6 +194,7 @@ Runs a parameterised SELECT and returns fully-materialised rows (D8 — no open 
 **`lastInsertId` is provider-aware:**
 - **SQLite** — a follow-up `SELECT last_insert_rowid()` on the same connection.
 - **Postgres** — read from a user-supplied `RETURNING id` clause (Q12: document-only, no auto-rewrite). If you set `expectsLastInsertId` but don't write `RETURNING`, `lastInsertId` is `null` with a logged warning.
+- **SQL Server** — `SCOPE_IDENTITY()`, sent along with the statement. If the statement has an `OUTPUT` clause, its first column counts instead, which also works for ids that aren't `IDENTITY`.
 
 ### 💼 `builtin.database.transaction` — atomic op sequence
 
@@ -251,21 +252,21 @@ Unsupported types throw `SqlParameterBindingException(paramName, reason)`. This 
 ## Transactions & isolation
 
 - The transaction module opens one `IDbTransactionScope`; the scope **owns and disposes** the connection and **auto-rolls-back** on dispose if not committed.
-- **SQLite isolation clamping:** `Microsoft.Data.Sqlite` only accepts `Serializable` and `ReadUncommitted`. Requested levels are clamped for SQLite (`ReadCommitted`/`RepeatableRead`/`Snapshot` → `Serializable`) with a debug log. Postgres passes levels through (`Snapshot` → `Serializable`).
+- **SQLite isolation clamping:** `Microsoft.Data.Sqlite` only accepts `Serializable` and `ReadUncommitted`. Requested levels are clamped for SQLite (`ReadCommitted`/`RepeatableRead`/`Snapshot` → `Serializable`) with a debug log. Postgres passes levels through (`Snapshot` → `Serializable`). SQL Server passes all of them through; `Snapshot` needs `ALLOW_SNAPSHOT_ISOLATION` on the database, otherwise error 3952.
 - **Single node:** an execution, including its transaction bodies, runs on one node: the open transaction's connection lives in that process (`IAmbientDbTransactions`). A database node inside a transaction body that asks for the transaction's `connectionId` and finds no ambient connection is **refused** with an error naming the connection (it would otherwise open its own and run outside the transaction), and the body rolls back. Nodes on a different `connectionId`, and nodes outside the body, are unaffected.
 
 ---
 
-## Provider notes (Postgres vs SQLite)
+## Provider notes
 
-| Concern | Postgres | SQLite |
-|---------|----------|--------|
-| Provider key | `"postgres"` → `ProviderName.PostgreSQL15` | `"sqlite"` → `ProviderName.SQLiteMS` |
-| `lastInsertId` | user writes `RETURNING id` | `SELECT last_insert_rowid()` |
-| `RETURNING` clause | always available | requires SQLite ≥ 3.35 (bundled with `Microsoft.Data.Sqlite` 8.x) |
-| Isolation | all levels | clamped (see above) |
-| Param limit (bulk) | 65535 | ~999 / 32766 |
-| `ATTACH DATABASE` | n/a | non-goal for V1 (Q13) |
+| Concern | Postgres | SQLite | SQL Server |
+|---------|----------|--------| --- |
+| Provider key | `"postgres"` → `ProviderName.PostgreSQL15` | `"sqlite"` → `ProviderName.SQLiteMS` | `"sqlserver"`, or with a version |
+| `lastInsertId` | user writes `RETURNING id` | `SELECT last_insert_rowid()` | `SCOPE_IDENTITY()`, or an `OUTPUT` clause |
+| `RETURNING` clause | always available | requires SQLite ≥ 3.35 (bundled with `Microsoft.Data.Sqlite` 8.x) | `returningColumns` becomes `OUTPUT INSERTED…`; not for tables with triggers |
+| Isolation | all levels | clamped (see above) | all levels; `Snapshot` if the database allows it |
+| Param limit (bulk) | 65535 | ~999 / 32766 | 2,100, and 1,000 rows per statement |
+| `ATTACH DATABASE` | n/a | non-goal for V1 (Q13) | n/a |
 
 ---
 
@@ -281,7 +282,7 @@ Unsupported types throw `SqlParameterBindingException(paramName, reason)`. This 
 
 ## Migration guide — adding a new provider
 
-The provider set is intentionally small in V1. To add one (e.g. MySQL, SQL Server — tracked as 2.4.a.P3):
+The provider set is intentionally small in V1. To add one (e.g. MySQL — tracked as 2.4.a.P3):
 
 1. Add the ADO provider package to `Directory.Packages.props` and reference it from `Workflow.Modules.Database`.
 2. Register the key→`ProviderName` mapping in `DefaultDbProviderRegistry` (or ship your own `IDbProviderRegistry` via DI — the registry is override-friendly, D6).

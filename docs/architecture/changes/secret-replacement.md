@@ -62,7 +62,7 @@ flowchart TD
 
 ```mermaid
 flowchart LR
-    REP["ReplaceVariableAsync"] --> SQLITE & PG & NATS
+    REP["ReplaceVariableAsync"] --> SQLITE & PG & MS & NATS
     subgraph SQLITE["SQLite: one transaction"]
         direction TB
         L1["Take the write lock"] --> L2["Delete all versions"] --> L3["Insert version 1"] --> L4["Commit"]
@@ -70,6 +70,10 @@ flowchart LR
     subgraph PG["Postgres: one transaction"]
         direction TB
         P1["Take the variable's<br/>advisory lock"] --> P2["Delete all versions"] --> P3["Insert version 1"] --> P4["Commit"]
+    end
+    subgraph MS["SQL Server: one transaction"]
+        direction TB
+        M1["Take the variable's<br/>application lock"] --> M2["Delete all versions"] --> M3["Insert version 1"] --> M4["Commit"]
     end
     subgraph NATS["NATS: one message"]
         direction TB
@@ -81,6 +85,7 @@ flowchart LR
 | --- | --- | --- |
 | SQLite | Readers see the change after the commit | They wait for the write lock |
 | Postgres | Readers see the change after the commit | They wait for the same lock as in `SetVariableAsync` |
+| SQL Server | Readers wait for the commit, or with `READ_COMMITTED_SNAPSHOT` see the change after it. See below | They wait for the same lock as in `SetVariableAsync` |
 | NATS | The server stores the new message before it drops the old ones | A `SetVariableAsync` at the same time notices the new revision and reads again |
 
 - **The version is 1 again** after each replacement, as it was with delete and set.
@@ -88,6 +93,12 @@ flowchart LR
 - **`null` is a value**, as in `SetVariableAsync`.
 - **The method has no default** in the interface. One that deletes and sets would bring the gap back without anybody noticing, so each store has to
   say how it does it.
+
+### Reading all variables on SQL Server
+
+`GetAllVariablesAsync` finds the latest version of each variable first, and then its row. Without `READ_COMMITTED_SNAPSHOT`, a replacement can come in between: the
+version that was found is gone, and the variable would be missing from the result. The query therefore also returns the names whose row is gone, and
+then everything is read again. In a test that did nothing but replace and read, that happened about once in 5,000 reads.
 
 ### Reading all variables on NATS
 
@@ -123,8 +134,9 @@ There is no migration and no new setting.
 | `A_replaced_variable_has_only_its_new_value` | No earlier version remains; repeated calls, `null`, and no variable before |
 | `Who_reads_while_a_variable_is_replaced_never_misses_it` | Read by name, with all others, and as history, during 300 replacements |
 | `Of_replacements_and_writes_at_the_same_time_nothing_from_before_the_last_replacement_stays` | Taking turns with `SetVariableAsync` |
+| `Who_reads_while_several_versions_are_replaced_never_misses_the_variable` | SQL Server: the same when the latest version isn't number 1 |
 | `A_replacement_that_fails_changes_nothing` | SQLite: the insert is refused, and the earlier versions are still there |
 | `WhileASecretIsReplaced_RunsAlwaysReadAValue`, `WhenReplacingASecretFails_ItIsNotLost` | The same for secrets, through `SecretVariableStore` |
 
-The first three are in [VariableStoreContract](../../../Workflow.Tests/Persistence/VariableStoreContract.cs), which runs against SQLite, Postgres and NATS. The
+The first three are in [VariableStoreContract](../../../Workflow.Tests/Persistence/VariableStoreContract.cs), which runs against SQLite, Postgres, SQL Server and NATS. The
 last two are in [SecretVariableTests](../../../Workflow.Tests/Api/V1/SecretVariableTests.cs).

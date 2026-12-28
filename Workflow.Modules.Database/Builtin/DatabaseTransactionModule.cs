@@ -11,6 +11,7 @@ using System.Diagnostics;
 using System.Threading;
 using System.Threading.Tasks;
 using LanguageExt;
+using LinqToDB;
 using LinqToDB.Data;
 using Microsoft.Extensions.Logging;
 using Workflow.Core.Models;
@@ -137,11 +138,11 @@ public sealed class DatabaseTransactionModule : IWorkflowModule
                 Name: "provider",
                 DisplayName: "Provider",
                 DataType: typeof(string),
-                Description: "Provider key ('postgres'/'sqlite') — required only with connectionString~ 🗂️",
+                Description: "Provider key ('postgres'/'sqlite'/'sqlserver'/'oracle') — required only with connectionString~ 🗂️",
                 IsRequired: false,
                 DefaultValue: null,
                 EditorType: PropertyEditorType.Dropdown,
-                AllowedValues: Arr.create<object>("postgres", "sqlite")),
+                AllowedValues: DbModuleSupport.ProviderKeys),
             new ModulePropertyDefinition(
                 Name: "operations",
                 DisplayName: "Operations",
@@ -437,6 +438,12 @@ public sealed class DatabaseTransactionModule : IWorkflowModule
             }
 
             return clamped;
+        }
+
+        // SQL Server has Snapshot, if the database allows it; if not, its error says so~
+        if (providerName.StartsWith(ProviderName.SqlServer, StringComparison.OrdinalIgnoreCase))
+        {
+            return requested;
         }
 
         // Postgres (and others): Snapshot isn't supported → Serializable~

@@ -7,7 +7,6 @@ namespace Workflow.Persistence.Postgres.Repositories;
 using LanguageExt;
 using LinqToDB;
 using LinqToDB.Async;
-using LinqToDB.Data;
 using Workflow.Core.Models;
 using Workflow.Persistence.Abstractions;
 using Workflow.Persistence.Postgres.Data;
@@ -36,26 +35,23 @@ public sealed class PostgresWebhookRegistrationRepository : IWebhookRegistration
     {
         ArgumentNullException.ThrowIfNull(registration);
 
-        // One statement, so two nodes registering the same id can't both succeed. SQL, because linq2db can't
-        // name an index on an expression as the conflict.
+        // Two nodes registering the same id can't both succeed: the index refuses one that finds no row, but isn't the first either. The rows come
+        // from a list, because linq2db ignores the condition of an insert from SelectQuery.
         await using var db = _factory.Create();
-        var inserted = await db.ExecuteAsync(
-            """
-            INSERT INTO webhook_registrations
-                (webhook_id, workflow_def_id, allowed_methods, secret_key, signature_scheme, created_at, enabled)
-            VALUES (@id, @workflow, @methods, @secret, @scheme, @created, @enabled)
-            ON CONFLICT (lower(webhook_id)) DO NOTHING
-            """,
-            ct,
-            new DataParameter("id", registration.WebhookId, DataType.Text),
-            new DataParameter("workflow", registration.WorkflowDefinitionId),
-            new DataParameter("methods", registration.AllowedMethods.ToArray()),
-            new DataParameter("secret", OrNull(registration.SecretKey), DataType.Text),
-            new DataParameter("scheme", OrNull(registration.SignatureScheme), DataType.Text),
-            new DataParameter("created", registration.CreatedAt.ToUniversalTime()),
-            new DataParameter("enabled", registration.Enabled)).ConfigureAwait(false);
+        var inserted = await UniqueIndex.TryInsertAsync(() => new[] { registration.WebhookId }
+            .AsQueryable(db, ids => ids.Parameterize())
+            .Where(id => !db.WebhookRegistrations.Any(w => PostgresFunctions.EqualIgnoringCase(w.WebhookId, id)))
+            .Into(db.WebhookRegistrations)
+            .Value(w => w.WebhookId, id => id)
+            .Value(w => w.WorkflowDefId, registration.WorkflowDefinitionId)
+            .Value(w => w.AllowedMethods, registration.AllowedMethods.ToArray())
+            .Value(w => w.SecretKey, OrNull(registration.SecretKey))
+            .Value(w => w.SignatureScheme, OrNull(registration.SignatureScheme))
+            .Value(w => w.CreatedAt, registration.CreatedAt.ToUniversalTime())
+            .Value(w => w.Enabled, registration.Enabled)
+            .InsertAsync(ct)).ConfigureAwait(false);
 
-        return inserted == 1
+        return inserted
             ? WebhookRegistrationResult.Ok(registration)
             : WebhookRegistrationResult.Conflict(registration.WebhookId);
     }

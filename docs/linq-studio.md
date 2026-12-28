@@ -73,8 +73,8 @@ The catalog is per-connection and powers the generated POCOs:
 - `GET/PUT/DELETE /api/database/catalog/{connectionId}[/{table}]` — list, define, remove.
 - `POST /api/database/catalog/{connectionId}/import` — introspect the live connection.
 
-With the Postgres or SQLite persistence provider, the catalog is stored in that database, so it
-survives restarts, and with Postgres every node of a cluster shares it. With any other provider it's
+With the Postgres, SQL Server or SQLite persistence provider, the catalog is stored in that database, so it
+survives restarts, and with Postgres or SQL Server every node of a cluster shares it. With any other provider it's
 in-process: import again after a restart.
 
 Manually defined tables need a name and at least one column (type + nullability); imported
@@ -101,6 +101,7 @@ Pick the provider and the form adapts to it — you never have to remember ADO.N
 | --- | --- |
 | **PostgreSQL** | Host\*, Port (5432), Database\*, Username\*, Password, SSL mode, Pooling, Connect timeout |
 | **SQLite** | Database file\* (path or `:memory:`), Mode, Cache, Enforce foreign keys, Password (SQLCipher) |
+| **SQL Server** (any version, or 2019, 2022, 2025) | Server\* (`host`, `host,port` or `host\instance`), Database\*, User id, Password, Windows sign-in, Encrypt, Trust any server certificate, Connect timeout |
 | **Oracle** | Host\*, Port (1521), Service name\*, User id\*, Password, Connect timeout — composed into an EZConnect `Data Source=host:port/service` |
 
 \* required. A live **Preview** shows the composed connection string with secrets masked, and
@@ -110,7 +111,7 @@ in both directions; a full Oracle TNS descriptor is left untouched rather than d
 
 > 🅾️ **Oracle note:** Oracle is supported for the **database modules and Linq Studio** only —
 > DotFlow's own state (workflows, history, variables) still runs on the persistence providers
-> (SQLite/Postgres/NATS). The table designer switches to Oracle types (`NUMBER`, `VARCHAR2`,
+> (SQLite/Postgres/SQL Server/NATS). The table designer switches to Oracle types (`NUMBER`, `VARCHAR2`,
 > `TIMESTAMP WITH TIME ZONE`, …) when an Oracle connection is selected, and catalog import reads
 > `USER_TABLES`/`USER_TAB_COLUMNS` plus PK constraints and 12c+ identity columns.
 
@@ -120,7 +121,7 @@ and deletes its table definitions, including those you defined by hand.
 
 ### Where connections are stored 💾
 
-With the Postgres or SQLite persistence provider, connections are stored in that database, and the
+With the Postgres, SQL Server or SQLite persistence provider, connections are stored in that database, and the
 setting below is ignored. Otherwise the registry is in-process (config-seeded, lost on restart). Set
 `Workflow:Database:ConnectionStore:Enabled` to persist them to a small purpose-built SQLite
 file instead — connections you define in the studio then survive restarts:

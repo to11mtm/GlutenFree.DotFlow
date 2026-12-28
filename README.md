@@ -16,7 +16,7 @@ happen live.
 - **📡 Real-time hub** — SignalR streaming of execution & node lifecycle events.
 - **🖥️ Blazor WebAssembly UI** — a visual **designer**, **Script Studio**, **execution monitor**, and
   **module manager**.
-- **💾 Pluggable persistence** — SQLite, PostgreSQL, NATS, and S3, individually or **composed**.
+- **💾 Pluggable persistence** — SQLite, PostgreSQL, SQL Server, NATS, and S3, individually or **composed**.
 
 ## Quick start
 
@@ -69,7 +69,7 @@ Workflow.Core          domain models (workflows, nodes, connections, variables)
 Workflow.Engine        Akka.NET execution engine
 Workflow.Modules*      module abstractions + built-ins
 Workflow.Scripting*    scripting engine + JS/C#/Lua executors
-Workflow.Persistence*  persistence abstractions + SQLite/Postgres/NATS/S3
+Workflow.Persistence*  persistence abstractions + SQLite/Postgres/SQL Server/NATS/S3
 Workflow.Api           the REST API + SignalR hub + OpenAPI (the app you run)
 Workflow.UI(.Client)   the Blazor WebAssembly web UI
 Workflow.Tests*        xUnit + bUnit test suites

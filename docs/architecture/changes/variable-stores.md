@@ -27,7 +27,7 @@ sequenceDiagram
 | Store | How writers take turns |
 | --- | --- |
 | SQLite | The transaction takes the write lock before it reads |
-| Postgres | An advisory lock on scope and name, until the commit. Writers of other variables don't wait. It adds three short round trips to each write |
+| Postgres | An advisory lock on scope and name, until the commit. Writers of other variables don't wait. Lock and row go to the server in [one round trip](linq2db-postgres-sqlite.md#variables-in-postgres) |
 | NATS | The write only goes through if nobody wrote since the read. Otherwise it reads again |
 
 ## Names in NATS

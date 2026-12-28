@@ -152,7 +152,7 @@ public sealed class NatsExecutionHistoryRepository : IExecutionHistoryRepository
             }
         }
 
-        return found.OrderBy(r => r.StartedAt).Take(limit).ToList();
+        return found.OrderBy(r => r.StartedAt).Take(limit).Select(r => r with { Inputs = null, Outputs = null }).ToList();
     }
 
     /// <inheritdoc/>

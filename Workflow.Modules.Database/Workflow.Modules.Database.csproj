@@ -19,6 +19,8 @@
         <PackageReference Include="Npgsql" />
         <!-- 🪶 SQLite via Microsoft.Data.Sqlite (ProviderName.SQLiteMS)~ -->
         <PackageReference Include="Microsoft.Data.Sqlite" />
+        <!-- SQL Server; linq2db has it built in and only needs the driver -->
+        <PackageReference Include="Microsoft.Data.SqlClient" />
         <!-- 🅾️ Oracle (linq2db provider adapter + Oracle.ManagedDataAccess ADO driver)~ -->
         <PackageReference Include="linq2db.Oracle" />
         <PackageReference Include="Microsoft.Extensions.DependencyInjection" />

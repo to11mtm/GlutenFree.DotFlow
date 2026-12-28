@@ -14,7 +14,7 @@ internal static class ApiScenarios
 {
     public static async Task ApiAsync(Options options, Report report)
     {
-        foreach (var kind in options.List("store", "sqlite,postgres"))
+        foreach (var kind in options.List("store", "sqlite,postgres,sqlserver"))
         {
             await using var store = await Store.OpenAsync(kind);
             await using var app = new App(store);
@@ -38,12 +38,12 @@ internal static class ApiScenarios
             }
 
             // Many callers at once, and what is still to be done when they all have their answer.
-            var many = options.Number("many", kind == "postgres" ? 2000 : 200, 10);
+            var many = options.Number("many", kind.StartsWith("sqlite", StringComparison.Ordinal) ? 200 : 2000, 10);
             var before = Probe.Read();
             var clock = Stopwatch.StartNew();
             await Parallel.ForEachAsync(Enumerable.Range(0, many), new ParallelOptions { MaxDegreeOfParallelism = 32 }, async (_, _) => await PostAsync(client, $"api/v1/workflows/{chain.Id}/execute"));
             var accepted = clock.Elapsed.TotalSeconds;
-            while ((await store.QueryAsync("SELECT count(*) FROM executions WHERE completed_at IS NULL"))[0][0] is long and > 0)
+            while (Convert.ToInt64((await store.QueryAsync("SELECT count(*) FROM executions WHERE completed_at IS NULL"))[0][0]) > 0)
             {
                 await Task.Delay(20);
             }
@@ -97,7 +97,7 @@ internal static class ApiScenarios
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
             builder.UseEnvironment("Production");
-            builder.UseSetting("Persistence:Provider", store.Kind == "postgres" ? "postgres" : "sqlite");
+            builder.UseSetting("Persistence:Provider", store.IsPostgres ? "postgres" : store.IsSqlServer ? "sqlserver" : "sqlite");
             builder.UseSetting("Persistence:ConnectionString", store.ConnectionString);
             builder.UseSetting("Completion:Endpoints:shop:Url", "http://127.0.0.1:9/");
             builder.UseSetting("Completion:Endpoints:shop:Secret", "a secret that is only for the benchmark, 32+");
