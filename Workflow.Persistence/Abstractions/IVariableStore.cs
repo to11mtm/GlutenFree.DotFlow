@@ -29,6 +29,38 @@ public interface IVariableStore
     Task SetVariableAsync(VariableScope scope, string name, object? value, CancellationToken ct = default);
 
     /// <summary>
+    /// Sets several variables of one scope, each like <see cref="SetVariableAsync"/>. A SQL store saves all of them or,
+    /// if the call fails, none. Other stores save one after the other.
+    /// </summary>
+    /// <param name="scope">The scope.</param>
+    /// <param name="values">The new values by name. None is fine.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns>A task.</returns>
+    async Task SetVariablesAsync(VariableScope scope, IReadOnlyDictionary<string, object?> values, CancellationToken ct = default)
+    {
+        foreach (var (name, value) in values)
+        {
+            await SetVariableAsync(scope, name, value, ct).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>
+    /// Sets a variable and drops all its earlier versions, in one step: whoever reads at the same time gets the old
+    /// value or the new one, and if the call fails, the old one is still there. For values of which no earlier ones may be
+    /// kept, such as secrets.
+    /// </summary>
+    /// <remarks>
+    /// The variable then has one version, number 1, also after a repeated call and if there was none before. There is
+    /// no default that deletes and sets, because a reader or a failure in between would find no variable.
+    /// </remarks>
+    /// <param name="scope">The scope.</param>
+    /// <param name="name">The variable name.</param>
+    /// <param name="value">The new value. <c>null</c> is a value here too.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns>A task.</returns>
+    Task ReplaceVariableAsync(VariableScope scope, string name, object? value, CancellationToken ct = default);
+
+    /// <summary>
     /// Gets a variable entry. Returns <c>null</c> if the variable does not exist.
     /// Returns <c>VariableEntry { Value = null }</c> if the variable exists with a null value~ 🔍.
     /// </summary>

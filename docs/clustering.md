@@ -14,7 +14,7 @@ Clustering is **off by default**. With it off, DotFlow behaves as a single node.
 | **Runs spread over nodes** | A new run starts on one of the worker nodes, whichever node received the request. |
 | **Any node answers** | Status, cancel and live events work on every node, wherever the run executes. |
 | **A dead node is cleaned up** | Its unfinished runs are marked **Failed** with a reason, or continue on another node if the workflow opts in. |
-| **Webhooks, database connections and table definitions are shared** | With Postgres, one added, changed or deleted on any node applies on all of them at once. Table definitions are the table list in Linq Studio. |
+| **Webhooks, database connections and table definitions are shared** | With Postgres or SQL Server, one added, changed or deleted on any node applies on all of them at once. Table definitions are the table list in Linq Studio. |
 | **Locks and migrations are shared** | Nodes can start at the same time on an empty database. |
 
 ---
@@ -24,7 +24,7 @@ Clustering is **off by default**. With it off, DotFlow behaves as a single node.
 1. **Three nodes or more.** When nodes lose contact, the side with the majority continues and the other side
    stops. Two nodes can't form a majority after a split, so they give no high availability. DotFlow
    logs a warning below three.
-2. **One shared Postgres database.** NATS and S3 can't be used to track runs, and DotFlow refuses to start with
+2. **One shared Postgres or SQL Server database.** NATS and S3 can't be used to track runs, and DotFlow refuses to start with
    them. SQLite works only when all nodes run on one machine, for trying things out.
 3. **Shared Data Protection keys.** Checkpoints and secrets are encrypted with them. The default,
    `DataProtection:KeyStorage = PersistenceStore`, keeps them in the shared database. With `Folder`, use a
@@ -63,7 +63,7 @@ Clustering is **off by default**. With it off, DotFlow behaves as a single node.
 | `DrainTimeoutSeconds` | How long a stopping node waits for its runs. Default 30. |
 | `Roles` | `worker` executes runs, `api` serves requests. Leave it empty for both. |
 
-**Database connections:** with Postgres, connections added in the UI are stored in the shared database, encrypted.
+**Database connections:** with Postgres or SQL Server, connections added in the UI are stored in the shared database, encrypted.
 `Workflow:Database:ConnectionStore` (a file on one node) is then ignored, with a warning at startup. Connections
 in the configuration (`Workflow:Database:Connections`) are copied to the shared database whenever a node starts, and replace
 a stored connection with the same name, so keep them the same on every node.

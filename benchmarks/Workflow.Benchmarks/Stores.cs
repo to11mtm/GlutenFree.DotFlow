@@ -1,11 +1,15 @@
 ﻿namespace Workflow.Benchmarks;
 
+using DotNet.Testcontainers.Containers;
+using Microsoft.Data.SqlClient;
 using Microsoft.Data.Sqlite;
 using Npgsql;
+using Testcontainers.MsSql;
 using Testcontainers.PostgreSql;
 using Workflow.Persistence.Abstractions;
 using Workflow.Persistence.Postgres;
 using Workflow.Persistence.Sqlite;
+using Workflow.Persistence.SqlServer;
 
 /// <summary>An empty database that is gone afterwards.</summary>
 internal sealed class Store : IAsyncDisposable
@@ -13,10 +17,10 @@ internal sealed class Store : IAsyncDisposable
     // The image the integration tests use.
     private const string Image = "postgres:15-alpine";
 
-    private readonly PostgreSqlContainer? container;
+    private readonly IContainer? container;
     private readonly string? path;
 
-    private Store(string kind, IPersistenceProvider? provider, string? connectionString, PostgreSqlContainer? container, string? path)
+    private Store(string kind, IPersistenceProvider? provider, string? connectionString, IContainer? container, string? path)
     {
         this.Kind = kind;
         this.Provider = provider;
@@ -26,6 +30,10 @@ internal sealed class Store : IAsyncDisposable
     }
 
     public string Kind { get; }
+
+    public bool IsPostgres => this.Provider is PostgresPersistenceProvider;
+
+    public bool IsSqlServer => this.Provider is SqlServerPersistenceProvider;
 
     /// <summary>The benchmark lets the writes of the history through one at a time. The product doesn't.</summary>
     public bool OneWriter { get; private init; }
@@ -41,6 +49,8 @@ internal sealed class Store : IAsyncDisposable
     /// none, sqlite (a file) or postgres. Two that show what a change would bring: sqlite-wal has write-ahead logging, which the
     /// product doesn't switch on, and with "-serial" behind it the writes of the history also queue up in this process.
     /// "-batch" at the end: node records are saved together. postgres-async: commits don't wait for the disk.
+    /// sqlserver is 2022 as it comes. In the name can also be the version (sqlserver-2019, sqlserver-2025), and at the end "-snapshot" for a
+    /// database with READ_COMMITTED_SNAPSHOT, which our documentation recommends.
     /// </summary>
     public static async Task<Store> OpenAsync(string kind)
     {
@@ -83,14 +93,30 @@ internal sealed class Store : IAsyncDisposable
                 await store.ExecuteAsync("CREATE EXTENSION pg_stat_statements;");
                 return store;
 
+            case "sqlserver" or "sqlserver-snapshot" or "sqlserver-2019" or "sqlserver-2019-snapshot" or "sqlserver-2025" or "sqlserver-2025-snapshot":
+                var version = kind.Contains("2019", StringComparison.Ordinal) ? "2019" : kind.Contains("2025", StringComparison.Ordinal) ? "2025" : "2022";
+                var server = new MsSqlBuilder()
+                    .WithImage($"mcr.microsoft.com/mssql/server:{version}-latest")
+                    .WithLogger(Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance)
+                    .Build();
+                await server.StartAsync();
+                await ExecuteAsync(
+                    new SqlConnection(server.GetConnectionString()),
+                    $"CREATE DATABASE bench; ALTER DATABASE bench SET READ_COMMITTED_SNAPSHOT {(kind.EndsWith("-snapshot", StringComparison.Ordinal) ? "ON" : "OFF")};");
+                var sqlServer = new SqlServerPersistenceProvider(new SqlConnectionStringBuilder(server.GetConnectionString()) { InitialCatalog = "bench" }.ConnectionString);
+                await Quietly(() => sqlServer.InitializeAsync());
+                return new Store(kind, sqlServer, sqlServer.ConnectionString, server, null);
+
             default:
-                throw new ArgumentException($"Unknown store '{kind}'. There are none, sqlite, sqlite-serial, sqlite-wal, sqlite-wal-serial, sqlite-wal-serial-batch, postgres, postgres-async and postgres-batch.");
+                throw new ArgumentException($"Unknown store '{kind}'. There are none, sqlite, sqlite-serial, sqlite-wal, sqlite-wal-serial, sqlite-wal-serial-batch, postgres, postgres-async, postgres-batch, and sqlserver with -2019 or -2025 and -snapshot behind it.");
         }
     }
 
-    public async Task ExecuteAsync(string sql)
+    public Task ExecuteAsync(string sql) => ExecuteAsync(this.Connect(), sql);
+
+    private static async Task ExecuteAsync(System.Data.Common.DbConnection to, string sql)
     {
-        await using var connection = this.Connect();
+        await using var connection = to;
         await connection.OpenAsync();
         await using var command = connection.CreateCommand();
         command.CommandText = sql;
@@ -125,9 +151,15 @@ internal sealed class Store : IAsyncDisposable
     public async Task<long> BytesAsync() => this.Kind switch
     {
         "none" => 0,
-        _ when this.container is not null => (long)(await this.QueryAsync("SELECT pg_database_size(current_database())"))[0][0]!,
+        _ when this.IsSqlServer => (long)(await this.QueryAsync("SELECT SUM(reserved_page_count) * 8192 FROM sys.dm_db_partition_stats"))[0][0]!,
+        _ when this.IsPostgres => (long)(await this.QueryAsync("SELECT pg_database_size(current_database())"))[0][0]!,
         _ => new FileInfo(this.path!).Length,
     };
+
+    /// <summary>How many deadlocks SQL Server has ended since it started; null for other stores. Each is a call that ran again.</summary>
+    public async Task<long?> DeadlocksAsync() => this.IsSqlServer
+        ? (long)(await this.QueryAsync("SELECT cntr_value FROM sys.dm_os_performance_counters WHERE counter_name = 'Number of Deadlocks/sec' AND instance_name = '_Total'"))[0][0]!
+        : null;
 
     public async ValueTask DisposeAsync()
     {
@@ -139,6 +171,7 @@ internal sealed class Store : IAsyncDisposable
         if (this.container is not null)
         {
             NpgsqlConnection.ClearAllPools();
+            SqlConnection.ClearAllPools();
             await this.container.DisposeAsync();
         }
 
@@ -175,5 +208,7 @@ internal sealed class Store : IAsyncDisposable
     }
 
     private System.Data.Common.DbConnection Connect()
-        => this.container is null ? new SqliteConnection(this.ConnectionString) : new NpgsqlConnection(this.ConnectionString);
+        => this.IsPostgres ? new NpgsqlConnection(this.ConnectionString)
+            : this.IsSqlServer ? new SqlConnection(this.ConnectionString)
+            : new SqliteConnection(this.ConnectionString);
 }

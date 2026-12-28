@@ -8,6 +8,7 @@ namespace Workflow.Persistence.Sqlite.Repositories;
 
 using System.Text.Json;
 using LinqToDB;
+using LinqToDB.Data;
 using Workflow.Core.Models;
 using Workflow.Persistence.Abstractions;
 using Workflow.Persistence.Models;
@@ -25,7 +26,34 @@ public sealed class SqliteExecutionHistoryRepository : IExecutionHistoryReposito
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
+    // SQLite has one writer at a time. Others would only collide with it, and wait much longer than it takes.
+    private static readonly WriteQueueLimits NodeWrites = new(Writers: 1);
+
+    private const int MostIdsInAQuery = 500;
+
+    // Everything but the inputs and outputs, which can be megabytes for each run.
+    private static readonly System.Linq.Expressions.Expression<Func<ExecutionEntity, ExecutionEntity>> WithoutValues = e => new ExecutionEntity
+    {
+        Id = e.Id,
+        WorkflowId = e.WorkflowId,
+        State = e.State,
+        StartedAt = e.StartedAt,
+        CompletedAt = e.CompletedAt,
+        Error = e.Error,
+        TriggeredBy = e.TriggeredBy,
+        WorkflowRevision = e.WorkflowRevision,
+        BeginToken = e.BeginToken,
+        RequestCaller = e.RequestCaller,
+        RequestKey = e.RequestKey,
+        RequestSalt = e.RequestSalt,
+        RequestHash = e.RequestHash,
+        CorrelationId = e.CorrelationId,
+        OnBehalfOf = e.OnBehalfOf,
+        CallbackEndpoint = e.CallbackEndpoint,
+    };
+
     private readonly WorkflowDataConnectionFactory _factory;
+    private readonly WriteQueue<ExecutionNodeEntity> _nodeWrites;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="SqliteExecutionHistoryRepository"/> class~ 🔌.
@@ -34,6 +62,7 @@ public sealed class SqliteExecutionHistoryRepository : IExecutionHistoryReposito
     public SqliteExecutionHistoryRepository(WorkflowDataConnectionFactory factory)
     {
         _factory = factory ?? throw new ArgumentNullException(nameof(factory));
+        _nodeWrites = new WriteQueue<ExecutionNodeEntity>(SaveNodesAsync, SizeOf, NodeWrites);
     }
 
     /// <inheritdoc/>
@@ -115,18 +144,39 @@ public sealed class SqliteExecutionHistoryRepository : IExecutionHistoryReposito
             .Set(e => e.CompletedAt, completedAt)
             .Set(e => e.Error, error)
             .Set(e => e.Outputs, savedOutputs)
-            .UpdateAsync(token: ct)
+            .UpdateWithOutputAsync((_, e) => new
+            {
+                e.WorkflowId,
+                e.WorkflowRevision,
+                e.StartedAt,
+                e.CompletedAt,
+                e.Error,
+                e.CorrelationId,
+                e.CallbackEndpoint,
+            })
+            .ToListAsync(ct)
             .ConfigureAwait(false);
-        if (ended == 1)
+        if (ended.Count == 1)
         {
             // Nothing waits any more. A parked run executes nowhere, so nobody else would remove its ownership row.
             await db.RunWaits.Where(w => w.ExecutionId == id).DeleteAsync(token: ct).ConfigureAwait(false);
             await db.ExecutionOwners.Where(o => o.ExecutionId == id && o.Owner == IRunWaitStore.ParkedOwner).DeleteAsync(token: ct).ConfigureAwait(false);
 
             // Whoever ends a run, and there are several, the notice is there if and only if the end is.
-            if (await db.Executions.FirstOrDefaultAsync(e => e.Id == id && e.CallbackEndpoint != null, token: ct).ConfigureAwait(false) is { } run)
+            var run = ended[0];
+            if (run.CallbackEndpoint is not null)
             {
-                var notice = CompletionNotice.For(MapToRecord(run), run.CallbackEndpoint!);
+                var record = new ExecutionRecord(
+                    executionId,
+                    Guid.Parse(run.WorkflowId),
+                    state,
+                    DateTimeOffset.Parse(run.StartedAt, null, System.Globalization.DateTimeStyles.RoundtripKind),
+                    endTime,
+                    Outputs: outputs,
+                    Error: run.Error,
+                    WorkflowRevision: run.WorkflowRevision,
+                    Request: new RunRequest(run.CorrelationId));
+                var notice = CompletionNotice.For(record, run.CallbackEndpoint);
                 await db.InsertAsync(CompletionNoticeEntity.From(notice), token: ct).ConfigureAwait(false);
             }
 
@@ -153,6 +203,7 @@ public sealed class SqliteExecutionHistoryRepository : IExecutionHistoryReposito
             .Where(e => e.State == name && string.Compare(e.StartedAt, before, StringComparison.Ordinal) < 0)
             .OrderBy(e => e.StartedAt)
             .Take(limit)
+            .Select(WithoutValues)
             .ToListAsync(token: ct)
             .ConfigureAwait(false);
         return items.Select(MapToRecord).ToList();
@@ -167,6 +218,32 @@ public sealed class SqliteExecutionHistoryRepository : IExecutionHistoryReposito
             .ConfigureAwait(false);
 
         return entity is null ? null : MapToRecord(entity);
+    }
+
+    /// <inheritdoc/>
+    public async Task<ExecutionRecord?> GetExecutionSummaryAsync(Guid executionId, CancellationToken ct = default)
+    {
+        var id = executionId.ToString();
+        await using var db = _factory.Create();
+        var entity = await db.Executions.Where(e => e.Id == id).Select(WithoutValues).FirstOrDefaultAsync(token: ct).ConfigureAwait(false);
+        return entity is null ? null : MapToRecord(entity);
+    }
+
+    /// <inheritdoc/>
+    public async Task<IReadOnlyDictionary<Guid, ExecutionRecord>> GetExecutionSummariesAsync(IReadOnlyCollection<Guid> executionIds, CancellationToken ct = default)
+    {
+        var found = new Dictionary<Guid, ExecutionRecord>();
+        await using var db = _factory.Create();
+        foreach (var ids in executionIds.Distinct().Select(id => id.ToString()).Chunk(MostIdsInAQuery))
+        {
+            foreach (var entity in await db.Executions.Where(e => ids.Contains(e.Id)).Select(WithoutValues).ToListAsync(token: ct).ConfigureAwait(false))
+            {
+                var run = MapToRecord(entity);
+                found.Add(run.ExecutionId, run);
+            }
+        }
+
+        return found;
     }
 
     /// <inheritdoc/>
@@ -212,6 +289,7 @@ public sealed class SqliteExecutionHistoryRepository : IExecutionHistoryReposito
             .OrderByDescending(e => e.StartedAt)
             .Skip(pagination.Skip)
             .Take(pagination.PageSize)
+            .Select(WithoutValues)
             .ToListAsync(token: ct)
             .ConfigureAwait(false);
 
@@ -223,9 +301,8 @@ public sealed class SqliteExecutionHistoryRepository : IExecutionHistoryReposito
     }
 
     /// <inheritdoc/>
-    public async Task RecordNodeExecutionAsync(NodeExecutionRecord nodeRecord, CancellationToken ct = default)
+    public Task RecordNodeExecutionAsync(NodeExecutionRecord nodeRecord, CancellationToken ct = default)
     {
-        await using var db = _factory.Create();
         var execIdStr = nodeRecord.ExecutionId.ToString();
 
         // Every record is its own row: a node runs once per loop iteration / branch and once per
@@ -256,7 +333,7 @@ public sealed class SqliteExecutionHistoryRepository : IExecutionHistoryReposito
             MetadataJson = SerializeMetadata(nodeRecord),
         };
 
-        await db.InsertAsync(entity, token: ct).ConfigureAwait(false);
+        return _nodeWrites.WriteAsync(entity, ct);
     }
 
     /// <inheritdoc/>
@@ -272,6 +349,26 @@ public sealed class SqliteExecutionHistoryRepository : IExecutionHistoryReposito
             .ConfigureAwait(false);
 
         return items.Select(MapToNodeRecord).ToList();
+    }
+
+    /// <inheritdoc/>
+    public async Task<IReadOnlyList<NodeState>> GetNodeStatesAsync(Guid executionId, CancellationToken ct = default)
+    {
+        var id = executionId.ToString();
+        await using var db = _factory.Create();
+        var nodes = await db.ExecutionNodes
+            .Where(n => n.ExecutionId == id)
+            .OrderBy(n => n.StartedAt)
+            .Select(n => new { n.NodeId, n.State, n.StartedAt, n.CompletedAt })
+            .ToListAsync(token: ct)
+            .ConfigureAwait(false);
+        return nodes
+            .Select(n => new NodeState(
+                n.NodeId,
+                Enum.Parse<NodeExecutionState>(n.State),
+                DateTimeOffset.Parse(n.StartedAt, null, System.Globalization.DateTimeStyles.RoundtripKind),
+                n.CompletedAt is null ? null : DateTimeOffset.Parse(n.CompletedAt, null, System.Globalization.DateTimeStyles.RoundtripKind)))
+            .ToList();
     }
 
     // ── Helpers ──────────────────────────────────────────────────────────────
@@ -320,6 +417,33 @@ public sealed class SqliteExecutionHistoryRepository : IExecutionHistoryReposito
         return key is null && entity.CorrelationId is null && entity.OnBehalfOf is null && entity.CallbackEndpoint is null
             ? null
             : new RunRequest(entity.CorrelationId, entity.OnBehalfOf, key, entity.CallbackEndpoint);
+    }
+
+    private static long SizeOf(ExecutionNodeEntity node)
+        => (node.Inputs?.Length ?? 0L) + (node.Outputs?.Length ?? 0L) + (node.MetadataJson?.Length ?? 0L) + (node.Error?.Length ?? 0L);
+
+    // All or none, as the queue wants it.
+    private async Task SaveNodesAsync(IReadOnlyList<ExecutionNodeEntity> nodes)
+    {
+        await using var db = _factory.Create();
+        if (nodes.Count == 1)
+        {
+            await db.InsertAsync(nodes[0]).ConfigureAwait(false);
+            return;
+        }
+
+        await using var tx = await db.BeginTransactionAsync().ConfigureAwait(false);
+        try
+        {
+            await db.BulkCopyAsync(new BulkCopyOptions { BulkCopyType = BulkCopyType.MultipleRows, UseParameters = true }, nodes).ConfigureAwait(false);
+        }
+        catch (Microsoft.Data.Sqlite.SqliteException ex) when (ex.SqliteErrorCode is not (5 or 6))
+        {
+            // Before the commit, so nothing is saved. Not when another writer has the lock (5 and 6).
+            throw new BatchRefusedException(ex);
+        }
+
+        await tx.CommitAsync().ConfigureAwait(false);
     }
 
     // Inserts the run unless there already is one with this id or request key. Any other failure is thrown.

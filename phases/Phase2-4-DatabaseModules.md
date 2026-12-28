@@ -1043,6 +1043,9 @@ public sealed record DbOperationSpec
 
 **Complexity:** 🟠 Medium *(packages + provider quirks + test infrastructure)*
 
+> **SQL Server is done** (2026-12-27, `SqlServerModuleTests`, [notes](../docs/architecture/changes/sql-server.md)); MySQL is still open. Keys: `sqlserver` and one
+> per version. Not done: `SqlBulkCopy`, which was slower than multi-row inserts at the usual batch sizes.
+
 #### Tasks
 - [ ] Add `MySqlConnector` (8.0+) + `Microsoft.Data.SqlClient` (5.2+) to `Directory.Packages.props`
 - [ ] Reference both from `Workflow.Modules.Database`
@@ -1058,9 +1061,9 @@ public sealed record DbOperationSpec
 - [ ] `MySQL_Execute_LastInsertId`
 - [ ] `MySQL_Transaction_FullRollback`
 - [ ] `MySQL_BulkInsert_10k`
-- [ ] `SqlServer_Query_RoundTrips`
-- [ ] `SqlServer_Execute_LastInsertId` *(`SCOPE_IDENTITY()` path)*
-- [ ] `SqlServer_Transaction_SnapshotIsolation`
+- [x] `SqlServer_Query_RoundTrips`
+- [x] `SqlServer_Execute_LastInsertId` *(`SCOPE_IDENTITY()` path)*
+- [x] `SqlServer_Transaction_SnapshotIsolation`
 - [ ] `SqlServer_BulkInsert_NativeSqlBulkCopy` *(opt-in `ProviderSpecific` path)*
 - [ ] *(plus 8 more covering provider-specific corner cases — JSON columns, IDENTITY semantics, DEFAULT VALUES, etc.)*
 
@@ -1207,7 +1210,7 @@ When 2.4 ships (Week 14), all of the following must be true:
 **Post-MVP slices (tracked, non-blocking 2.5+):**
 - [ ] **2.4.a.P1** Stored Procedure Support — ~5 tests
 - [ ] **2.4.a.P2** Savepoint / Nested Transactions — ~6 tests
-- [ ] **2.4.a.P3** MySQL + SQL Server Providers — ~16 tests
+- [ ] **2.4.a.P3** MySQL + SQL Server Providers — ~16 tests *(SQL Server done, MySQL open)*
 - [ ] **2.4.a.P4** Connection-Pool Metrics + OpenTelemetry — ~4 tests
 - [ ] **2.4.a.P5** Streaming Query + Concurrent BulkInsert — ~10 tests
 - [ ] **2.4.a.P6** Typed Bulk Insert (`AsQueryable`/`InsertWithOutput`, depends on 2.4.b) — ~6 tests

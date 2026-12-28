@@ -8,6 +8,7 @@ namespace Workflow.Persistence.Postgres.Repositories;
 
 using System.Text.Json;
 using LinqToDB;
+using LinqToDB.Data;
 using Workflow.Core.Models;
 using Workflow.Persistence.Abstractions;
 using Workflow.Persistence.Models;
@@ -21,7 +22,36 @@ public sealed class PostgresExecutionHistoryRepository : IExecutionHistoryReposi
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
+    // Measured with 128 runs at once: 4 fall behind, so that runs are saved later than they were without the queue, and 16 are no faster.
+    // Each uses a connection.
+    private static readonly WriteQueueLimits NodeWrites = new(Writers: 8);
+
+    private const int MostIdsInAQuery = 500;
+
+    // Everything but the inputs and outputs, which can be megabytes for each run.
+    private static readonly System.Linq.Expressions.Expression<Func<ExecutionEntity, ExecutionEntity>> WithoutValues = e => new ExecutionEntity
+    {
+        Id = e.Id,
+        WorkflowId = e.WorkflowId,
+        State = e.State,
+        StartedAt = e.StartedAt,
+        CompletedAt = e.CompletedAt,
+        Error = e.Error,
+        TriggeredBy = e.TriggeredBy,
+        WorkflowRevision = e.WorkflowRevision,
+        BeginToken = e.BeginToken,
+        RequestCaller = e.RequestCaller,
+        RequestKey = e.RequestKey,
+        RequestSalt = e.RequestSalt,
+        RequestHash = e.RequestHash,
+        CorrelationId = e.CorrelationId,
+        OnBehalfOf = e.OnBehalfOf,
+        CallbackEndpoint = e.CallbackEndpoint,
+    };
+
     private readonly WorkflowDataConnectionFactory _factory;
+    private readonly WriteQueue<ExecutionNodeEntity> _nodeWrites;
+    private readonly ReadQueue<Guid, ExecutionEntity, ExecutionRecord?> _summaryReads;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="PostgresExecutionHistoryRepository"/> class~ 🔌.
@@ -30,6 +60,12 @@ public sealed class PostgresExecutionHistoryRepository : IExecutionHistoryReposi
     public PostgresExecutionHistoryRepository(WorkflowDataConnectionFactory factory)
     {
         _factory = factory ?? throw new ArgumentNullException(nameof(factory));
+        _nodeWrites = new WriteQueue<ExecutionNodeEntity>(SaveNodesAsync, SizeOf, NodeWrites);
+        _summaryReads = new ReadQueue<Guid, ExecutionEntity, ExecutionRecord?>(
+            ReadSummariesAsync,
+            entity => entity is null ? null : MapToRecord(entity),
+            maxReaders: 4,
+            maxKeys: 25);
     }
 
     /// <inheritdoc/>
@@ -111,18 +147,39 @@ public sealed class PostgresExecutionHistoryRepository : IExecutionHistoryReposi
             .Set(e => e.CompletedAt, completedAt)
             .Set(e => e.Error, Text(error))
             .Set(e => e.Outputs, savedOutputs)
-            .UpdateAsync(token: ct)
+            .UpdateWithOutputAsync((_, e) => new
+            {
+                e.WorkflowId,
+                e.WorkflowRevision,
+                e.StartedAt,
+                e.CompletedAt,
+                e.Error,
+                e.CorrelationId,
+                e.CallbackEndpoint,
+            })
+            .ToListAsync(ct)
             .ConfigureAwait(false);
-        if (ended == 1)
+        if (ended.Count == 1)
         {
             // Nothing waits any more. A parked run executes nowhere, so nobody else would remove its ownership row.
             await db.RunWaits.Where(w => w.ExecutionId == id).DeleteAsync(token: ct).ConfigureAwait(false);
             await db.ExecutionOwners.Where(o => o.ExecutionId == id && o.Owner == IRunWaitStore.ParkedOwner).DeleteAsync(token: ct).ConfigureAwait(false);
 
             // Whoever ends a run, and there are several, the notice is there if and only if the end is.
-            if (await db.Executions.FirstOrDefaultAsync(e => e.Id == id && e.CallbackEndpoint != null, token: ct).ConfigureAwait(false) is { } run)
+            var run = ended[0];
+            if (run.CallbackEndpoint is not null)
             {
-                var notice = CompletionNotice.For(MapToRecord(run), run.CallbackEndpoint!);
+                var record = new ExecutionRecord(
+                    executionId,
+                    run.WorkflowId,
+                    state,
+                    run.StartedAt,
+                    run.CompletedAt,
+                    Outputs: outputs,
+                    Error: run.Error,
+                    WorkflowRevision: run.WorkflowRevision,
+                    Request: new RunRequest(run.CorrelationId));
+                var notice = CompletionNotice.For(record, run.CallbackEndpoint);
                 await db.InsertAsync(CompletionNoticeEntity.From(notice), token: ct).ConfigureAwait(false);
             }
 
@@ -149,6 +206,7 @@ public sealed class PostgresExecutionHistoryRepository : IExecutionHistoryReposi
             .Where(e => e.State == name && e.StartedAt < before)
             .OrderBy(e => e.StartedAt)
             .Take(limit)
+            .Select(WithoutValues)
             .ToListAsync(token: ct)
             .ConfigureAwait(false);
         return items.Select(MapToRecord).ToList();
@@ -163,6 +221,26 @@ public sealed class PostgresExecutionHistoryRepository : IExecutionHistoryReposi
             .ConfigureAwait(false);
 
         return entity is null ? null : MapToRecord(entity);
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>Live views ask for each run that starts, so those that ask at the same time are read together.</remarks>
+    public Task<ExecutionRecord?> GetExecutionSummaryAsync(Guid executionId, CancellationToken ct = default) => _summaryReads.ReadAsync(executionId, ct);
+
+    /// <inheritdoc/>
+    public async Task<IReadOnlyDictionary<Guid, ExecutionRecord>> GetExecutionSummariesAsync(IReadOnlyCollection<Guid> executionIds, CancellationToken ct = default)
+    {
+        var found = new Dictionary<Guid, ExecutionRecord>();
+        await using var db = _factory.Create();
+        foreach (var ids in executionIds.Distinct().Chunk(MostIdsInAQuery))
+        {
+            foreach (var entity in await db.Executions.Where(e => ids.Contains(e.Id)).Select(WithoutValues).ToListAsync(token: ct).ConfigureAwait(false))
+            {
+                found.Add(entity.Id, MapToRecord(entity));
+            }
+        }
+
+        return found;
     }
 
     /// <inheritdoc/>
@@ -208,6 +286,7 @@ public sealed class PostgresExecutionHistoryRepository : IExecutionHistoryReposi
             .OrderByDescending(e => e.StartedAt)
             .Skip(pagination.Skip)
             .Take(pagination.PageSize)
+            .Select(WithoutValues)
             .ToListAsync(token: ct)
             .ConfigureAwait(false);
 
@@ -219,28 +298,28 @@ public sealed class PostgresExecutionHistoryRepository : IExecutionHistoryReposi
     }
 
     /// <inheritdoc/>
-    public async Task RecordNodeExecutionAsync(NodeExecutionRecord nodeRecord, CancellationToken ct = default)
+    public Task RecordNodeExecutionAsync(NodeExecutionRecord nodeRecord, CancellationToken ct = default)
     {
-        await using var db = _factory.Create();
-
         // Every record is its own row: one per loop iteration / branch and per retry attempt (this
         // used to upsert on (execution, node), so later runs overwrote earlier ones)~
-        await db.InsertAsync(new ExecutionNodeEntity
-        {
-            ExecutionId = nodeRecord.ExecutionId,
-            NodeId = nodeRecord.NodeId,
-            State = nodeRecord.State.ToString(),
-            StartedAt = nodeRecord.StartedAt,
-            CompletedAt = nodeRecord.CompletedAt,
-            Inputs = nodeRecord.Inputs is not null ? JsonSerializer.Serialize(nodeRecord.Inputs, JsonOptions) : null,
-            Outputs = nodeRecord.Outputs is not null ? JsonSerializer.Serialize(nodeRecord.Outputs, JsonOptions) : null,
-            Error = Text(nodeRecord.Error),
-            DurationMs = nodeRecord.Duration == default ? null : (long)nodeRecord.Duration.TotalMilliseconds,
-            LoopId = nodeRecord.LoopId,
-            LoopIteration = nodeRecord.LoopIteration,
-            SubGraphId = nodeRecord.Metadata?.TryGetValue("subGraphId", out var subGraphId) == true ? subGraphId?.ToString() : null,
-            Metadata = nodeRecord.Metadata is { Count: > 0 } ? JsonSerializer.Serialize(nodeRecord.Metadata, JsonOptions) : null,
-        }, token: ct).ConfigureAwait(false);
+        return _nodeWrites.WriteAsync(
+            new ExecutionNodeEntity
+            {
+                ExecutionId = nodeRecord.ExecutionId,
+                NodeId = nodeRecord.NodeId,
+                State = nodeRecord.State.ToString(),
+                StartedAt = nodeRecord.StartedAt,
+                CompletedAt = nodeRecord.CompletedAt,
+                Inputs = nodeRecord.Inputs is not null ? JsonSerializer.Serialize(nodeRecord.Inputs, JsonOptions) : null,
+                Outputs = nodeRecord.Outputs is not null ? JsonSerializer.Serialize(nodeRecord.Outputs, JsonOptions) : null,
+                Error = Text(nodeRecord.Error),
+                DurationMs = nodeRecord.Duration == default ? null : (long)nodeRecord.Duration.TotalMilliseconds,
+                LoopId = nodeRecord.LoopId,
+                LoopIteration = nodeRecord.LoopIteration,
+                SubGraphId = nodeRecord.Metadata?.TryGetValue("subGraphId", out var subGraphId) == true ? subGraphId?.ToString() : null,
+                Metadata = nodeRecord.Metadata is { Count: > 0 } ? JsonSerializer.Serialize(nodeRecord.Metadata, JsonOptions) : null,
+            },
+            ct);
     }
 
     /// <inheritdoc/>
@@ -256,6 +335,21 @@ public sealed class PostgresExecutionHistoryRepository : IExecutionHistoryReposi
             .ConfigureAwait(false);
 
         return items.Select(MapToNodeRecord).ToList();
+    }
+
+    /// <inheritdoc/>
+    public async Task<IReadOnlyList<NodeState>> GetNodeStatesAsync(Guid executionId, CancellationToken ct = default)
+    {
+        await using var db = _factory.Create();
+        var nodes = await db.ExecutionNodes
+            .Where(n => n.ExecutionId == executionId)
+            .OrderBy(n => n.StartedAt)
+            .Select(n => new { n.NodeId, n.State, n.StartedAt, n.CompletedAt })
+            .ToListAsync(token: ct)
+            .ConfigureAwait(false);
+        return nodes
+            .Select(n => new NodeState(n.NodeId, Enum.Parse<NodeExecutionState>(n.State), n.StartedAt, n.CompletedAt))
+            .ToList();
     }
 
     // ── Helpers ──────────────────────────────────────────────────────────────
@@ -308,6 +402,43 @@ public sealed class PostgresExecutionHistoryRepository : IExecutionHistoryReposi
         return key is null && entity.CorrelationId is null && entity.OnBehalfOf is null && entity.CallbackEndpoint is null
             ? null
             : new RunRequest(entity.CorrelationId, entity.OnBehalfOf, key, entity.CallbackEndpoint);
+    }
+
+    private async Task<IReadOnlyDictionary<Guid, ExecutionEntity>> ReadSummariesAsync(IReadOnlyList<Guid> ids)
+    {
+        await using var db = _factory.Create();
+        var first = ids[0];
+
+        // One is a query that linq2db has ready. It makes one with a list anew for other ids.
+        var runs = ids.Count == 1 ? db.Executions.Where(e => e.Id == first) : db.Executions.Where(e => ids.Contains(e.Id));
+        return (await runs.Select(WithoutValues).ToListAsync().ConfigureAwait(false)).ToDictionary(e => e.Id);
+    }
+
+    private static long SizeOf(ExecutionNodeEntity node)
+        => (node.Inputs?.Length ?? 0L) + (node.Outputs?.Length ?? 0L) + (node.Metadata?.Length ?? 0L) + (node.Error?.Length ?? 0L);
+
+    // All or none, as the queue wants it.
+    private async Task SaveNodesAsync(IReadOnlyList<ExecutionNodeEntity> nodes)
+    {
+        await using var db = _factory.Create();
+        if (nodes.Count == 1)
+        {
+            await db.InsertAsync(nodes[0]).ConfigureAwait(false);
+            return;
+        }
+
+        await using var tx = await db.BeginTransactionAsync().ConfigureAwait(false);
+        try
+        {
+            await db.BulkCopyAsync(new BulkCopyOptions { BulkCopyType = BulkCopyType.MultipleRows, UseParameters = true }, nodes).ConfigureAwait(false);
+        }
+        catch (Npgsql.PostgresException ex) when (!ex.IsTransient)
+        {
+            // Before the commit, so nothing is saved.
+            throw new BatchRefusedException(ex);
+        }
+
+        await tx.CommitAsync().ConfigureAwait(false);
     }
 
     // Inserts the run unless there already is one with this id or request key. Any other failure is thrown.

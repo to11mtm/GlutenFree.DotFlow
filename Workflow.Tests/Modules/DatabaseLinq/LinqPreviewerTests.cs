@@ -107,6 +107,20 @@ public sealed class LinqPreviewerTests
         result.PostRollbackRowCount.Should().Be(3, "the insert was rolled back~ 🔒");
     }
 
+    /// <summary>The sandbox has no schemas; two tables of one name would be one there, but one with a schema works.</summary>
+    [Fact]
+    public async Task Preview_TableInASchema_Works()
+    {
+        var table = new WorkflowTableMetadata("conn", "Orders", "sales", new[] { new WorkflowColumnMetadata("id", "integer", false) });
+        var schema = new ModuleSchema(Arr<PortDefinition>.Empty, Arr<PortDefinition>.Empty, Arr<ModulePropertyDefinition>.Empty);
+
+        var result = await this.previewer.PreviewAsync(new LinqPreviewRequest(
+            new LinqCompileRequest("def1", "node1", "return db.Orders.ToList();", new[] { table }, schema), SampleRowsPerTable: 3));
+
+        result.Success.Should().BeTrue(Dump(result));
+        result.RowCount.Should().Be(3);
+    }
+
     // ── Identity / primary key columns (L9a) ─────────────────────────────────────────────
 
     [Fact]

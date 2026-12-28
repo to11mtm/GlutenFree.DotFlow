@@ -3155,19 +3155,14 @@ public partial class WorkflowExecutor : ReceiveActor
                         return new PersistenceVariableUpdatesSaved(nodeId, false, NoLongerOwned);
                     }
 
-                    foreach (var (name, value) in updatesCopy)
+                    if (_variableWriteMode is VariableWriteMode.Execution or VariableWriteMode.Dual)
                     {
-                        if (_variableWriteMode is VariableWriteMode.Execution or VariableWriteMode.Dual)
-                        {
-                            await _variableStore.SetVariableAsync(VariableScope.ForExecution(_executionId), name, executionCopy[name])
-                                .ConfigureAwait(false);
-                        }
+                        await _variableStore.SetVariablesAsync(VariableScope.ForExecution(_executionId), executionCopy).ConfigureAwait(false);
+                    }
 
-                        if (_variableWriteMode is VariableWriteMode.Workflow or VariableWriteMode.Dual)
-                        {
-                            await _variableStore.SetVariableAsync(VariableScope.ForWorkflow(_definition.Id), name, value)
-                                .ConfigureAwait(false);
-                        }
+                    if (_variableWriteMode is VariableWriteMode.Workflow or VariableWriteMode.Dual)
+                    {
+                        await _variableStore.SetVariablesAsync(VariableScope.ForWorkflow(_definition.Id), updatesCopy).ConfigureAwait(false);
                     }
 
                     return new PersistenceVariableUpdatesSaved(nodeId, true);

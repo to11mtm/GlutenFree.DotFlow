@@ -9,6 +9,7 @@ using System.Collections.Generic;
 using System.Data;
 using System.Threading;
 using System.Threading.Tasks;
+using LinqToDB;
 using LinqToDB.Data;
 using Workflow.Modules.Database.Abstractions;
 
@@ -61,6 +62,7 @@ public sealed class CatalogSchemaImporter : ICatalogSchemaImporter
         var tables =
             providerName.Contains("SQLite", StringComparison.OrdinalIgnoreCase) ? ReadSqlite(db)
             : providerName.Contains("Oracle", StringComparison.OrdinalIgnoreCase) ? ReadOracle(db)
+            : providerName.StartsWith(ProviderName.SqlServer, StringComparison.OrdinalIgnoreCase) ? ReadSqlServer(db)
             : ReadPostgres(db);
 
         foreach (var table in tables)
@@ -168,6 +170,36 @@ public sealed class CatalogSchemaImporter : ICatalogSchemaImporter
         }
 
         return result;
+    }
+
+    // ── SQL Server ───────────────────────────────────────────────────────────────────────
+
+    private static List<TableSchema> ReadSqlServer(DataConnection db)
+    {
+        // From the catalog views and not INFORMATION_SCHEMA: only they know about identities. A type of the user's is shown as the one it is
+        // made of. "timestamp" is no time here but a counter, so it gets its other name.
+        const string sql =
+            "SELECT s.name AS schema_name, t.name AS table_name, c.name AS column_name, "
+            + "CASE COALESCE(b.name, u.name) WHEN 'timestamp' THEN 'rowversion' ELSE COALESCE(b.name, u.name) END AS data_type, "
+            + "c.is_nullable, c.is_identity, "
+            + "CAST(CASE WHEN EXISTS (SELECT 1 FROM sys.indexes i JOIN sys.index_columns k ON k.object_id = i.object_id AND k.index_id = i.index_id "
+            + "WHERE i.object_id = t.object_id AND i.is_primary_key = 1 AND k.column_id = c.column_id) THEN 1 ELSE 0 END AS BIT) AS is_key "
+            + "FROM sys.tables t JOIN sys.schemas s ON s.schema_id = t.schema_id JOIN sys.columns c ON c.object_id = t.object_id "
+            + "JOIN sys.types u ON u.user_type_id = c.user_type_id "
+            + "LEFT JOIN sys.types b ON u.is_user_defined = 1 AND b.user_type_id = c.system_type_id "
+            + "WHERE t.is_ms_shipped = 0 ORDER BY s.name, t.name, c.column_id";
+        return Read(db, sql)
+            .GroupBy(row => (Schema: Convert.ToString(row["schema_name"]), Table: Convert.ToString(row["table_name"])))
+            .Select(table => new TableSchema(
+                table.Key.Table ?? string.Empty,
+                table.Key.Schema,
+                table.Select(c => new WorkflowColumnMetadata(
+                    Convert.ToString(c["column_name"]) ?? string.Empty,
+                    Convert.ToString(c["data_type"]) ?? string.Empty,
+                    Convert.ToBoolean(c["is_nullable"]),
+                    Convert.ToBoolean(c["is_key"]),
+                    Convert.ToBoolean(c["is_identity"]))).ToList()))
+            .ToList();
     }
 
     // ── 🅾️ Oracle ─────────────────────────────────────────────────────────────────────────

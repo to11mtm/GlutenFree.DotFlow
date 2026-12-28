@@ -6,6 +6,7 @@ namespace Workflow.Persistence.Sqlite.Data;
 
 using LinqToDB;
 using LinqToDB.Data;
+using LinqToDB.Mapping;
 
 /// <summary>
 /// 🏭 Creates <see cref="WorkflowDataConnection"/> instances from a connection string~ ✨💖
@@ -16,6 +17,10 @@ using LinqToDB.Data;
 /// </remarks>
 public sealed class WorkflowDataConnectionFactory
 {
+    // Says for all entities that their texts have no length. Without it, linq2db takes 255 characters for the length in one place, BulkCopy
+    // with parameters, and cuts off the rest without an error. One for all connections, because linq2db caches queries by it.
+    private static readonly MappingSchema Mapping = TextsOfAnyLength();
+
     private readonly string _connectionString;
 
     /// <summary>
@@ -70,9 +75,17 @@ public sealed class WorkflowDataConnectionFactory
     public WorkflowDataConnection Create()
     {
         var options = new DataOptions()
-            .UseSQLite(_connectionString);
+            .UseSQLite(_connectionString)
+            .UseMappingSchema(Mapping);
 
         return new WorkflowDataConnection(options);
+    }
+
+    private static MappingSchema TextsOfAnyLength()
+    {
+        var mapping = new MappingSchema();
+        mapping.SetDataType(typeof(string), DataType.Text);
+        return mapping;
     }
 }
 

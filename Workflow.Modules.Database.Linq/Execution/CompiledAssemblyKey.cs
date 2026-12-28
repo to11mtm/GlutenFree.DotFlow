@@ -77,7 +77,7 @@ public static class CompiledAssemblyKey
         foreach (var t in ordered)
         {
             sb.Append(t.ConnectionId).Append('|')
-              .Append(t.Schema ?? string.Empty).Append('|')
+              .Append(string.IsNullOrWhiteSpace(t.Schema) ? string.Empty : $"schema:{t.Schema}").Append('|') // marked: assemblies from before had it wrong
               .Append(t.TableName).Append('|')
               .Append(t.ClrTypeName ?? string.Empty).Append('|')
               .Append(t.AssemblyName ?? string.Empty).Append('|');

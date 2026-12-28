@@ -152,7 +152,7 @@ public sealed class NatsExecutionHistoryRepository : IExecutionHistoryRepository
             }
         }
 
-        return found.OrderBy(r => r.StartedAt).Take(limit).ToList();
+        return found.OrderBy(r => r.StartedAt).Take(limit).Select(r => r with { Inputs = null, Outputs = null }).ToList();
     }
 
     /// <inheritdoc/>
@@ -199,7 +199,7 @@ public sealed class NatsExecutionHistoryRepository : IExecutionHistoryRepository
 
         var list = filtered.OrderByDescending(e => e.StartedAt).ToList();
         var totalCount = list.Count;
-        var paged = list.Skip(pagination.Skip).Take(pagination.PageSize).ToList();
+        var paged = list.Skip(pagination.Skip).Take(pagination.PageSize).Select(e => e with { Inputs = null, Outputs = null }).ToList();
 
         return new PagedResult<ExecutionRecord>(paged, totalCount, pagination.Page, pagination.PageSize);
     }

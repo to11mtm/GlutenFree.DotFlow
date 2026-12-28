@@ -12,9 +12,11 @@ using System.Net.Http;
 using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
+using System.Threading;
 using System.Threading.Tasks;
 using FluentAssertions;
 using LanguageExt;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
@@ -157,6 +159,65 @@ public sealed class SecretVariableTests
         redactor.Text("calling with abc12345").Should().NotContain("abc12345");
     }
 
+    /// <summary>A run that starts while a secret is changed reads it: the old value or the new one.</summary>
+    [Fact]
+    public async Task WhileASecretIsReplaced_RunsAlwaysReadAValue()
+    {
+        using var host = new Host();
+        var store = Store(host);
+        await host.Services.GetRequiredService<SecretVariableService>().SetModeAsync(VariableScope.Global, "key", SecretVariableMode.Secret, "test");
+        await store.SetVariableAsync(VariableScope.Global, "key", "value 0");
+
+        var writer = Task.Run(async () =>
+        {
+            for (var i = 1; i <= 100; i++)
+            {
+                await store.SetVariableAsync(VariableScope.Global, "key", $"value {i}");
+            }
+        });
+        var (reads, missing) = (0, 0);
+        while (!writer.IsCompleted || reads == 0)
+        {
+            reads++;
+            missing += (await store.GetAllVariablesAsync(VariableScope.Global)).ContainsKey("key") ? 0 : 1;
+        }
+
+        await writer;
+        missing.Should().Be(0, "of {0} reads none may miss the secret", reads);
+    }
+
+    /// <summary>If the store fails, whichever of its writes it is, the secret still has a value.</summary>
+    [Theory]
+    [InlineData(0, false)]
+    [InlineData(1, false)]
+    [InlineData(0, true)]
+    [InlineData(1, true)]
+    public async Task WhenReplacingASecretFails_ItIsNotLost(int writesThatWork, bool withPlain)
+    {
+        using var host = new Host();
+        var service = host.Services.GetRequiredService<SecretVariableService>();
+        await service.SetModeAsync(VariableScope.Global, "key", SecretVariableMode.Secret, "test");
+        await Store(host).SetVariableAsync(VariableScope.Global, "key", "old");
+        var failing = new SecretVariableStore(
+            new FailingStore(Store(host).Inner, writesThatWork), service, host.Services.GetRequiredService<IDataProtectionProvider>());
+
+        var failed = false;
+        try
+        {
+            await (withPlain
+                ? failing.ReplaceWithPlainAsync(VariableScope.Global, "key", "new")
+                : failing.SetVariableAsync(VariableScope.Global, "key", "new"));
+        }
+        catch (InvalidOperationException)
+        {
+            failed = true;
+        }
+
+        var entry = await Store(host).GetVariableAsync(VariableScope.Global, "key");
+        entry.Should().NotBeNull(because: "a write that fails must not take the secret with it");
+        entry!.Value!.ToString().Should().Be(failed ? "old" : "new");
+    }
+
     private static SecretVariableStore Store(Host host) => (SecretVariableStore)host.Services.GetRequiredService<IVariableStore>();
 
     private static WorkflowDefinition Definition(Guid id, params (string Name, bool Secret)[] variables)
@@ -182,6 +243,36 @@ public sealed class SecretVariableTests
         var content = new StringContent(JsonSerializer.Serialize(Definition(id, variables), WfJson), Encoding.UTF8, "application/json");
         var response = await client.PutAsync($"/api/v1/workflows/{id}", content);
         response.StatusCode.Should().Be(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
+    }
+
+    /// <summary>A store that stops working after some writes.</summary>
+    private sealed class FailingStore : IVariableStore
+    {
+        private readonly IVariableStore inner;
+        private int left;
+
+        public FailingStore(IVariableStore inner, int writesThatWork) => (this.inner, this.left) = (inner, writesThatWork);
+
+        public Task SetVariableAsync(VariableScope scope, string name, object? value, CancellationToken ct = default)
+            => this.Write(() => this.inner.SetVariableAsync(scope, name, value, ct));
+
+        public Task ReplaceVariableAsync(VariableScope scope, string name, object? value, CancellationToken ct = default)
+            => this.Write(() => this.inner.ReplaceVariableAsync(scope, name, value, ct));
+
+        public Task<bool> DeleteVariableAsync(VariableScope scope, string name, CancellationToken ct = default)
+            => this.Write(() => this.inner.DeleteVariableAsync(scope, name, ct));
+
+        public Task<VariableEntry?> GetVariableAsync(VariableScope scope, string name, int? version = null, CancellationToken ct = default)
+            => this.inner.GetVariableAsync(scope, name, version, ct);
+
+        public Task<IReadOnlyList<VariableEntry>> GetVariableHistoryAsync(VariableScope scope, string name, CancellationToken ct = default)
+            => this.inner.GetVariableHistoryAsync(scope, name, ct);
+
+        public Task<IReadOnlyDictionary<string, object?>> GetAllVariablesAsync(VariableScope scope, CancellationToken ct = default)
+            => this.inner.GetAllVariablesAsync(scope, ct);
+
+        private T Write<T>(Func<T> write)
+            => this.left-- > 0 ? write() : throw new InvalidOperationException("The store doesn't answer.");
     }
 
     private sealed class Host : WebApplicationFactory<Program>

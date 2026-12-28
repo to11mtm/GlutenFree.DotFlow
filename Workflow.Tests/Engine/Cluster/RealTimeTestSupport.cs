@@ -159,7 +159,7 @@ public sealed class BridgeNode
     {
         this.System = system;
         this.history
-            .Setup(h => h.GetExecutionAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .Setup(h => h.GetExecutionSummaryAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((Guid id, CancellationToken _) => this.workflows.TryGetValue(id, out var wf)
                 ? new ExecutionRecord(id, wf, ExecutionState.Running, DateTimeOffset.UtcNow)
                 : null);

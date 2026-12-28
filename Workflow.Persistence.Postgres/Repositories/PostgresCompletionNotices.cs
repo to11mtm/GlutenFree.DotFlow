@@ -6,6 +6,7 @@ namespace Workflow.Persistence.Postgres.Repositories;
 
 using LinqToDB;
 using LinqToDB.Async;
+using LinqToDB.DataProvider.PostgreSQL;
 using Workflow.Persistence.Abstractions;
 using Workflow.Persistence.Models;
 using Workflow.Persistence.Postgres.Data;
@@ -31,34 +32,28 @@ public sealed class PostgresCompletionNotices : ICompletionNotices
     {
         var time = now.ToUniversalTime();
         var until = (now + lease).ToUniversalTime();
+        var token = Guid.NewGuid();
         await using var db = _factory.Create();
-        var due = await db.CompletionNotices
+
+        // Rows that another node is taking right now are skipped. In a common table expression, because Postgres may run
+        // a subquery with a limit more than once, and would take more than the limit.
+        var due = db.CompletionNotices
             .Where(n => n.Endpoint == endpoint && n.State == Waiting && n.NextAttemptAt <= time)
             .OrderBy(n => n.NextAttemptAt)
             .Take(limit)
-            .ToListAsync(token: ct)
+            .AsPostgreSQL()
+            .ForUpdateSkipLockedHint()
+            .Select(n => n.Id)
+            .AsCte("due");
+        var taken = await db.CompletionNotices
+            .Where(n => due.Contains(n.Id))
+            .Set(n => n.NextAttemptAt, until)
+            .Set(n => n.Attempts, n => n.Attempts + 1)
+            .Set(n => n.Lease, token)
+            .UpdateWithOutputAsync((_, notice) => notice)
+            .ToListAsync(ct)
             .ConfigureAwait(false);
-
-        var taken = new List<CompletionNotice>();
-        foreach (var notice in due)
-        {
-            // Still due: another node may have read the same rows.
-            var token = Guid.NewGuid();
-            var updated = await db.CompletionNotices
-                .Where(n => n.Id == notice.Id && n.State == Waiting && n.NextAttemptAt <= time)
-                .Set(n => n.NextAttemptAt, until)
-                .Set(n => n.Attempts, n => n.Attempts + 1)
-                .Set(n => n.Lease, token)
-                .UpdateAsync(token: ct)
-                .ConfigureAwait(false);
-            if (updated == 1
-                && await db.CompletionNotices.FirstOrDefaultAsync(n => n.Id == notice.Id && n.Lease == token, token: ct).ConfigureAwait(false) is { } mine)
-            {
-                taken.Add(mine.ToNotice());
-            }
-        }
-
-        return taken;
+        return taken.OrderBy(n => n.CreatedAt).Select(n => n.ToNotice()).ToList();
     }
 
     /// <inheritdoc/>

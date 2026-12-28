@@ -196,29 +196,37 @@ public sealed class ActorWorkflowExecutionService : IWorkflowExecutionService
         }
     }
 
+    // Null: no executor has the run, or none answered in time.
+    private async Task<ExecutionStatusResult?> AskExecutorAsync(Guid executionId, CancellationToken ct)
+    {
+        using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        linkedCts.CancelAfter(AskTimeout);
+        try
+        {
+            var status = await this.supervisor.ActorRef
+                .Ask<WorkflowStatusResponse>(new GetWorkflowStatus(executionId), Timeout.InfiniteTimeSpan, cancellationToken: linkedCts.Token)
+                .ConfigureAwait(false);
+
+            return FromLiveStatus(status);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            // Unknown/terminal execution (supervisor replied Status.Failure): history knows~
+            this.logger.LogDebug("📊 Live status unavailable for {ExecutionId}, trying history~", executionId);
+            return null;
+        }
+    }
+
     // Live: an executor answered. Otherwise the status is what history says.
     private async Task<(ExecutionStatusResult? Status, bool Live)> FindAsync(Guid executionId, CancellationToken ct)
     {
         // 1️⃣ Try the live actor status~
-        using (var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(ct))
+        if (await this.AskExecutorAsync(executionId, ct).ConfigureAwait(false) is { } live)
         {
-            linkedCts.CancelAfter(AskTimeout);
-            try
-            {
-                var status = await this.supervisor.ActorRef
-                    .Ask<WorkflowStatusResponse>(new GetWorkflowStatus(executionId), Timeout.InfiniteTimeSpan, cancellationToken: linkedCts.Token)
-                    .ConfigureAwait(false);
-
-                return (FromLiveStatus(status), true);
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
-            {
-                // Unknown/terminal execution (supervisor replied Status.Failure) — fall through to history~
-                this.logger.LogDebug("📊 Live status unavailable for {ExecutionId}, trying history~", executionId);
-            }
+            return (live, true);
         }
 
-        // 2️⃣ Fall back to persisted history~
+        // 2️⃣ Fall back to persisted history: the whole record, because a finished run's status has its outputs~
         var record = await this.history.GetExecutionAsync(executionId, ct).ConfigureAwait(false);
         if (record is null)
         {
@@ -227,7 +235,7 @@ public sealed class ActorWorkflowExecutionService : IWorkflowExecutionService
 
         // §12.2: finished executors stop, so history is the normal source for done runs — include
         // per-node states (latest record per node; loop bodies record one per iteration)~
-        var nodes = await this.history.GetNodeExecutionsAsync(executionId, ct).ConfigureAwait(false);
+        var nodes = await this.history.GetNodeStatesAsync(executionId, ct).ConfigureAwait(false);
         var recorded = FromHistory(record, nodes);
         if (record.State != ExecutionState.Waiting || this.waits is null)
         {
@@ -247,13 +255,15 @@ public sealed class ActorWorkflowExecutionService : IWorkflowExecutionService
     /// <inheritdoc/>
     public async Task<bool> CancelAsync(Guid executionId, ChangeContext change, CancellationToken ct = default)
     {
-        var (status, live) = await this.FindAsync(executionId, ct).ConfigureAwait(false);
-        if (status is null)
+        // Only its state matters here, not its values or nodes.
+        var live = await this.AskExecutorAsync(executionId, ct).ConfigureAwait(false);
+        var run = live is null ? await this.history.GetExecutionSummaryAsync(executionId, ct).ConfigureAwait(false) : null;
+        if ((live?.State ?? run?.State) is not { } state)
         {
             return false;
         }
 
-        if (status.State is ExecutionState.Completed or ExecutionState.Failed or ExecutionState.Cancelled)
+        if (IsTerminal(state))
         {
             return true; // already over: nothing to cancel, nothing to record
         }
@@ -261,7 +271,7 @@ public sealed class ActorWorkflowExecutionService : IWorkflowExecutionService
         // First, so that no run is cancelled without a trace: if this fails, the run goes on.
         if (this.audit is not null)
         {
-            var run = await this.history.GetExecutionAsync(executionId, ct).ConfigureAwait(false);
+            run ??= await this.history.GetExecutionSummaryAsync(executionId, ct).ConfigureAwait(false);
             await this.audit.RecordAsync(
                 new AuditEntry(
                     change,
@@ -278,12 +288,12 @@ public sealed class ActorWorkflowExecutionService : IWorkflowExecutionService
         // Accepted but not begun, or stored while it waits, and no executor to tell: end the record, and whoever would
         // still begin or continue it doesn't.
         var now = DateTimeOffset.UtcNow;
-        if (!live && status.State is ExecutionState.Pending or ExecutionState.Waiting
+        if (live is null && state is ExecutionState.Pending or ExecutionState.Waiting
             && await this.history
-                .EndExecutionAsync(executionId, ExecutionState.Cancelled, now, cancel.Description, onlyFrom: status.State, ct: ct)
+                .EndExecutionAsync(executionId, ExecutionState.Cancelled, now, cancel.Description, onlyFrom: state, ct: ct)
                 .ConfigureAwait(false) == EndExecutionResult.Ended)
         {
-            if (status.State == ExecutionState.Waiting)
+            if (state == ExecutionState.Waiting)
             {
                 this.supervisor.ActorRef.Tell(new ParkedRunCancelled(executionId, cancel.Description, now));
             }
@@ -361,7 +371,7 @@ public sealed class ActorWorkflowExecutionService : IWorkflowExecutionService
 
     private static ExecutionStatusResult FromHistory(
         Workflow.Persistence.Models.ExecutionRecord r,
-        IReadOnlyList<Workflow.Persistence.Models.NodeExecutionRecord> nodes)
+        IReadOnlyList<Workflow.Persistence.Models.NodeState> nodes)
         => new(
             r.ExecutionId,
             r.State,
