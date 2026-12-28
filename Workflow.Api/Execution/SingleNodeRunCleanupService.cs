@@ -154,7 +154,7 @@ public sealed class SingleNodeRunCleanupService : BackgroundService
         }
     }
 
-    /// <summary>Fails the runs of processes that are gone.</summary>
+    /// <summary>Fails the runs of processes that are gone. One that was just taken after its wait waits again instead: nothing of it had begun.</summary>
     /// <returns>Whether all of them were handled.</returns>
     private async Task<bool> FailLeftBehindAsync(ILockLease held, DateTimeOffset startedBefore, CancellationToken ct)
     {
@@ -164,6 +164,9 @@ public sealed class SingleNodeRunCleanupService : BackgroundService
                 .GetExecutionsInStateAsync(ExecutionState.Running, startedBefore, LeftBehindRuns.BatchSize, ct)
                 .ConfigureAwait(false);
             var ended = 0;
+            var justTaken = runs.Count == 0 || this.waits is null
+                ? new Dictionary<Guid, string>()
+                : (await this.waits.Ownership.ListAsync(ct).ConfigureAwait(false)).Where(row => row.JustTaken && row.Owner != this.waits.Owner).ToDictionary(row => row.ExecutionId, row => row.Owner);
             foreach (var run in runs)
             {
                 switch (await this.IsRunningHereAsync(run.ExecutionId, ct).ConfigureAwait(false))
@@ -172,6 +175,13 @@ public sealed class SingleNodeRunCleanupService : BackgroundService
                         continue;
                     case null:
                         return false; // the engine doesn't answer: don't wait for every run while the lease runs out
+                }
+
+                if (justTaken.TryGetValue(run.ExecutionId, out var gone) && await this.waits!.Waits.TryReturnAsync(run.ExecutionId, gone, ct).ConfigureAwait(false))
+                {
+                    ended++;
+                    this.logger.LogInformation("Run {ExecutionId} was just going on after its wait when an earlier process stopped; it goes on now", run.ExecutionId);
+                    continue;
                 }
 
                 // It may have ended by itself between the two questions; then its own end stays.

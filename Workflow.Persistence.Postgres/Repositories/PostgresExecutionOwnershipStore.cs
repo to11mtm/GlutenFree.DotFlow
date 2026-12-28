@@ -81,7 +81,7 @@ public sealed class PostgresExecutionOwnershipStore : IExecutionOwnershipStore
         var row = await db.ExecutionOwners.FirstOrDefaultAsync(o => o.ExecutionId == executionId, token: ct).ConfigureAwait(false);
         return row is null
             ? null
-            : new ExecutionOwnership(executionId, row.WorkflowId, row.Owner, row.Resumable, row.Sequence, row.Checkpoint);
+            : new ExecutionOwnership(executionId, row.WorkflowId, row.Owner, row.Resumable, row.Sequence, row.Checkpoint, row.JustTaken);
     }
 
     /// <inheritdoc/>
@@ -92,11 +92,11 @@ public sealed class PostgresExecutionOwnershipStore : IExecutionOwnershipStore
         // Without the checkpoints, which can be megabytes each.
         var rows = await db.ExecutionOwners
             .Where(o => o.Owner != IRunWaitStore.ParkedOwner)
-            .Select(o => new { o.ExecutionId, o.WorkflowId, o.Owner, o.Resumable, o.Sequence })
+            .Select(o => new { o.ExecutionId, o.WorkflowId, o.Owner, o.Resumable, o.Sequence, o.JustTaken })
             .ToListAsync(token: ct)
             .ConfigureAwait(false);
         return rows
-            .Select(row => new ExecutionOwnership(row.ExecutionId, row.WorkflowId, row.Owner, row.Resumable, row.Sequence, null))
+            .Select(row => new ExecutionOwnership(row.ExecutionId, row.WorkflowId, row.Owner, row.Resumable, row.Sequence, null, row.JustTaken))
             .ToList();
     }
 }

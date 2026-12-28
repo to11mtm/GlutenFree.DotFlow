@@ -88,7 +88,7 @@ public sealed class SqliteExecutionOwnershipStore : IExecutionOwnershipStore
         var row = await db.ExecutionOwners.FirstOrDefaultAsync(o => o.ExecutionId == id, token: ct).ConfigureAwait(false);
         return row is null
             ? null
-            : new ExecutionOwnership(executionId, Guid.Parse(row.WorkflowId), row.Owner, row.Resumable != 0, row.Sequence, row.Checkpoint);
+            : new ExecutionOwnership(executionId, Guid.Parse(row.WorkflowId), row.Owner, row.Resumable != 0, row.Sequence, row.Checkpoint, row.JustTaken != 0);
     }
 
     /// <inheritdoc/>
@@ -99,11 +99,11 @@ public sealed class SqliteExecutionOwnershipStore : IExecutionOwnershipStore
         // Without the checkpoints, which can be megabytes each.
         var rows = await db.ExecutionOwners
             .Where(o => o.Owner != IRunWaitStore.ParkedOwner)
-            .Select(o => new { o.ExecutionId, o.WorkflowId, o.Owner, o.Resumable, o.Sequence })
+            .Select(o => new { o.ExecutionId, o.WorkflowId, o.Owner, o.Resumable, o.Sequence, o.JustTaken })
             .ToListAsync(token: ct)
             .ConfigureAwait(false);
         return rows
-            .Select(row => new ExecutionOwnership(Guid.Parse(row.ExecutionId), Guid.Parse(row.WorkflowId), row.Owner, row.Resumable != 0, row.Sequence, null))
+            .Select(row => new ExecutionOwnership(Guid.Parse(row.ExecutionId), Guid.Parse(row.WorkflowId), row.Owner, row.Resumable != 0, row.Sequence, null, row.JustTaken != 0))
             .ToList();
     }
 }

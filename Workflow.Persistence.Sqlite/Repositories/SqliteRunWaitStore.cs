@@ -65,6 +65,7 @@ public sealed class SqliteRunWaitStore : IRunWaitStore
             .Set(o => o.Owner, IRunWaitStore.ParkedOwner)
             .Set(o => o.Checkpoint, run.Checkpoint)
             .Set(o => o.Sequence, run.Sequence)
+            .Set(o => o.JustTaken, 0)
             .Set(o => o.UpdatedAt, () => SqliteFunctions.UtcText())
             .UpdateAsync(token: ct)
             .ConfigureAwait(false) == 0)
@@ -150,6 +151,16 @@ public sealed class SqliteRunWaitStore : IRunWaitStore
         }
 
         var outcome = await ReadAsync(db, id, nodeId, ct).ConfigureAwait(false);
+        if (outcome.State != WaitState.Open)
+        {
+            // From here on the caller can start steps, so the run can't be put back any more.
+            await db.ExecutionOwners
+                .Where(o => o.ExecutionId == id && o.JustTaken == 1)
+                .Set(o => o.JustTaken, 0)
+                .UpdateAsync(token: ct)
+                .ConfigureAwait(false);
+        }
+
         await tx.CommitAsync(ct).ConfigureAwait(false);
         return outcome;
     }
@@ -164,6 +175,7 @@ public sealed class SqliteRunWaitStore : IRunWaitStore
             || await db.ExecutionOwners
                 .Where(o => o.ExecutionId == id && o.Owner == IRunWaitStore.ParkedOwner)
                 .Set(o => o.Owner, owner)
+                .Set(o => o.JustTaken, 1)
                 .Set(o => o.UpdatedAt, () => SqliteFunctions.UtcText())
                 .UpdateAsync(token: ct)
                 .ConfigureAwait(false) == 0)
@@ -184,8 +196,9 @@ public sealed class SqliteRunWaitStore : IRunWaitStore
         await using var tx = await db.BeginTransactionAsync(ct).ConfigureAwait(false);
         if (await LockRunAsync(db, id, ct).ConfigureAwait(false) != Running
             || await db.ExecutionOwners
-                .Where(o => o.ExecutionId == id && o.Owner == owner && o.Checkpoint != null)
+                .Where(o => o.ExecutionId == id && o.Owner == owner && o.JustTaken == 1)
                 .Set(o => o.Owner, IRunWaitStore.ParkedOwner)
+                .Set(o => o.JustTaken, 0)
                 .Set(o => o.UpdatedAt, () => SqliteFunctions.UtcText())
                 .UpdateAsync(token: ct)
                 .ConfigureAwait(false) == 0)

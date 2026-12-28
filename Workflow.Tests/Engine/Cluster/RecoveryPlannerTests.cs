@@ -152,6 +152,16 @@ public sealed class RecoveryPlannerTests
         this.Decide(row, History(ExecutionState.Running)).Should().BeOfType<RecoveryPlan.Fail>(because: "a node that died may have been killed by the run");
     }
 
+    [Fact]
+    public void ARunThatWasJustTakenAfterAWait_GoesOn_ThoughItsWorkflowDoesNotResume()
+    {
+        var row = Row(resumable: false, checkpoint: this.Stored(Checkpoint() with { ResumesWithoutProgress = 9 })) with { JustTaken = true };
+
+        this.Decide(row, History(ExecutionState.Running)).Should().BeOfType<RecoveryPlan.Resume>().Which.Checkpoint.ResumesWithoutProgress.Should().Be(0);
+        this.Decide(row with { JustTaken = false }, History(ExecutionState.Running)).Should().BeOfType<RecoveryPlan.Fail>("a step may have begun");
+        this.Decide(row, History(ExecutionState.Cancelled)).Should().BeOfType<RecoveryPlan.RemoveRow>();
+    }
+
     private static ExecutionRecord History(ExecutionState state) => new(Guid.NewGuid(), Guid.NewGuid(), state, DateTimeOffset.UtcNow);
 
     private RecoveryPlan Decide(ExecutionOwnership? row, ExecutionRecord? history)
