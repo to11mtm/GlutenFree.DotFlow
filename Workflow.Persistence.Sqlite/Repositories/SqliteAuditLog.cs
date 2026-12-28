@@ -26,7 +26,7 @@ public sealed class SqliteAuditLog : IAuditLog
     /// <inheritdoc/>
     public async Task RecordAsync(AuditEntry entry, CancellationToken ct = default)
     {
-        await using var db = _factory.Create();
+        await using var db = await _factory.CreateForWritingAsync(ct).ConfigureAwait(false);
         await db.InsertAsync(AuditEntity.From(entry), token: ct).ConfigureAwait(false);
     }
 

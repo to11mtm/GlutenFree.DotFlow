@@ -44,7 +44,7 @@ public sealed class SqliteVariableStore : IVariableStore
         object? value,
         CancellationToken ct = default)
     {
-        await using var db = _factory.Create();
+        await using var db = await _factory.CreateForWritingAsync(ct).ConfigureAwait(false);
         var (scopeKind, scopeId) = GetScopeColumns(scope);
         var now = DateTimeOffset.UtcNow.ToString("O");
 
@@ -87,7 +87,7 @@ public sealed class SqliteVariableStore : IVariableStore
             return;
         }
 
-        await using var db = _factory.Create();
+        await using var db = await _factory.CreateForWritingAsync(ct).ConfigureAwait(false);
         var (scopeKind, scopeId) = GetScopeColumns(scope);
         var now = DateTimeOffset.UtcNow.ToString("O");
         var names = values.Keys.ToArray();
@@ -119,7 +119,7 @@ public sealed class SqliteVariableStore : IVariableStore
     /// <inheritdoc/>
     public async Task ReplaceVariableAsync(VariableScope scope, string name, object? value, CancellationToken ct = default)
     {
-        await using var db = _factory.Create();
+        await using var db = await _factory.CreateForWritingAsync(ct).ConfigureAwait(false);
         var (scopeKind, scopeId) = GetScopeColumns(scope);
         var now = DateTimeOffset.UtcNow.ToString("O");
         var entity = new VariableEntity
@@ -202,7 +202,7 @@ public sealed class SqliteVariableStore : IVariableStore
         string name,
         CancellationToken ct = default)
     {
-        await using var db = _factory.Create();
+        await using var db = await _factory.CreateForWritingAsync(ct).ConfigureAwait(false);
         var (scopeKind, scopeId) = GetScopeColumns(scope);
 
         var affected = await db.Variables

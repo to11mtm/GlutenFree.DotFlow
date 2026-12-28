@@ -574,6 +574,7 @@ if (persistenceProvider is not null)
 {
     await persistenceProvider.InitializeAsync().ConfigureAwait(false);
     WarnIfReadsWaitForWrites(persistenceProvider, app.Logger);
+    WarnWithoutWriteAheadLog(persistenceProvider, app.Logger);
 }
 
 // Before anything is encrypted: seeding the connections below would otherwise create the first key on several
@@ -615,6 +616,12 @@ app.MapGet("/weatherforecast", (HttpContext httpContext) =>
 
 app.Run();
 
+// After the last run has stopped. SQLite then has everything in one file, so that a copy of it is complete.
+if (persistenceProvider is not null)
+{
+    await persistenceProvider.DisposeAsync().ConfigureAwait(false);
+}
+
 // The setting is the administrator's to change: it applies to the whole database, also to other applications in it.
 static void WarnIfReadsWaitForWrites(IPersistenceProvider provider, Microsoft.Extensions.Logging.ILogger logger)
 {
@@ -628,6 +635,25 @@ static void WarnIfReadsWaitForWrites(IPersistenceProvider provider, Microsoft.Ex
     }
 }
 
+static void WarnWithoutWriteAheadLog(IPersistenceProvider provider, Microsoft.Extensions.Logging.ILogger logger)
+{
+    var providers = provider is CompositePersistenceProvider composite ? composite.SubProviders : new[] { provider };
+    foreach (var sqlite in providers.OfType<SqlitePersistenceProvider>().Where(p => p.WriteAheadLogProblem is not null))
+    {
+        logger.LogWarning(
+            "The write-ahead log of the SQLite database {Database} isn't as configured: {Problem}. Everything works, but without the log it is slow with several runs at once",
+            new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder(sqlite.ConnectionString).DataSource,
+            sqlite.WriteAheadLogProblem);
+    }
+}
+
+// Unset: with it. A typing error must not pass for "on", where somebody wanted it off.
+static bool UsesWriteAheadLog(string? setting)
+    => string.IsNullOrWhiteSpace(setting)
+        || (bool.TryParse(setting, out var use)
+            ? use
+            : throw new InvalidOperationException($"Persistence:WriteAheadLog is '{setting}'; it can be true or false."));
+
 static IPersistenceProvider? BuildPersistenceProvider(IConfiguration configuration)
 {
     var providerName = configuration["Persistence:Provider"];
@@ -638,7 +664,9 @@ static IPersistenceProvider? BuildPersistenceProvider(IConfiguration configurati
 
     return providerName.Trim().ToLowerInvariant() switch
     {
-        "sqlite" => new SqlitePersistenceProvider(NormalizeSqliteConnectionString(configuration["Persistence:ConnectionString"])),
+        "sqlite" => new SqlitePersistenceProvider(
+            NormalizeSqliteConnectionString(configuration["Persistence:ConnectionString"]),
+            UsesWriteAheadLog(configuration["Persistence:WriteAheadLog"])),
         "postgres" => new PostgresPersistenceProvider(configuration["Persistence:ConnectionString"]
             ?? throw new InvalidOperationException("Persistence:ConnectionString is required for postgres provider.")),
         "sqlserver" => new SqlServerPersistenceProvider(
@@ -752,14 +780,14 @@ static ProviderConfig? ReadProviderSection(IConfiguration section)
         return null;
     }
 
-    return new ProviderConfig(provider.Trim(), section["ConnectionString"] ?? string.Empty, section["ServerVersion"]);
+    return new ProviderConfig(provider.Trim(), section["ConnectionString"] ?? string.Empty, section["ServerVersion"], section["WriteAheadLog"]);
 }
 
 static IPersistenceProvider CreateProvider(ProviderConfig config)
 {
     return config.Provider.ToLowerInvariant() switch
     {
-        "sqlite" => new SqlitePersistenceProvider(NormalizeSqliteConnectionString(config.ConnectionString)),
+        "sqlite" => new SqlitePersistenceProvider(NormalizeSqliteConnectionString(config.ConnectionString), UsesWriteAheadLog(config.WriteAheadLog)),
         "postgres" => new PostgresPersistenceProvider(config.ConnectionString),
         "sqlserver" => new SqlServerPersistenceProvider(config.ConnectionString, SqlServerReleases.Parse(config.ServerVersion)),
         "nats" => new NatsPersistenceProvider(config.ConnectionString),
@@ -791,4 +819,4 @@ record WeatherForecast(DateOnly Date, int TemperatureC, string? Summary)
     public int TemperatureF => 32 + (int)(TemperatureC / 0.5556);
 }
 
-internal sealed record ProviderConfig(string Provider, string ConnectionString, string? ServerVersion = null);
+internal sealed record ProviderConfig(string Provider, string ConnectionString, string? ServerVersion = null, string? WriteAheadLog = null);

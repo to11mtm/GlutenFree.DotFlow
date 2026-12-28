@@ -11,15 +11,46 @@ using Workflow.Persistence.Sqlite.Data.Entities;
 /// <summary>
 /// ️ Linq2Db DataConnection that exposes typed table accessors for all workflow tables~ ✨
 /// </summary>
-public class WorkflowDataConnection : DataConnection
+public class WorkflowDataConnection : DataConnection, IDisposable, IAsyncDisposable
 {
+    private Action? _disposed;
+
     /// <summary>
     /// Initializes a new instance of the <see cref="WorkflowDataConnection"/> class~ .
     /// </summary>
     /// <param name="options">The Linq2Db data connection options.</param>
-    public WorkflowDataConnection(DataOptions options)
+    /// <param name="disposed">Called once, when the connection is disposed.</param>
+    public WorkflowDataConnection(DataOptions options, Action? disposed = null)
         : base(options)
     {
+        _disposed = disposed;
+    }
+
+    /// <summary>Closes the connection, and lets the next writer go on. The base class has no method to override for that.</summary>
+    public new void Dispose()
+    {
+        try
+        {
+            base.Dispose();
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _disposed, null)?.Invoke();
+        }
+    }
+
+    /// <summary>Like <see cref="Dispose"/>.</summary>
+    /// <returns>A task.</returns>
+    public new async ValueTask DisposeAsync()
+    {
+        try
+        {
+            await base.DisposeAsync().ConfigureAwait(false);
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _disposed, null)?.Invoke();
+        }
     }
 
     /// <summary>Gets the <c>workflows</c> table~ .</summary>

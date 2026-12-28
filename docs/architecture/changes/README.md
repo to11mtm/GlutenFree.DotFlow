@@ -27,6 +27,7 @@ when things fail.
 | Stores | A new value of a secret replaces the old one in one step: no run misses it, and a failure doesn't lose it | [secret-replacement.md](secret-replacement.md) |
 | Stores | Fewer round trips to the database; tags are searched right; node records are saved together | [sql-round-trips.md](sql-round-trips.md) |
 | Stores | SQL Server as a store, and as a target of the database modules | [sql-server.md](sql-server.md) |
+| Stores | SQLite is 20 times faster: a write-ahead log, and one writer at a time | [sqlite-write-ahead-log.md](sqlite-write-ahead-log.md) |
 | Engine | Throughput stays level under steady load | [steady-load.md](steady-load.md) |
 | T0 | With sign-in required, every route needs a role unless it is open on purpose | [t0-endpoint-policies.md](t0-endpoint-policies.md) |
 | Fixes | Loops may use their whole limit, and pass-through stops repeating history | [loop-limit-and-passthrough.md](loop-limit-and-passthrough.md) |
