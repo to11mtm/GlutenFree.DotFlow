@@ -17,8 +17,8 @@
     <PackageReference Include="linq2db" />
     <PackageReference Include="Npgsql" />
     <!-- 🔄 FluentMigrator for schema migrations -->
+    <!-- Not FluentMigrator.Runner: it brings every database, and with SQL Server a vulnerable package. -->
     <PackageReference Include="FluentMigrator" />
-    <PackageReference Include="FluentMigrator.Runner" />
     <PackageReference Include="FluentMigrator.Runner.Postgres" />
     <!-- 💉 DI + logging -->
     <PackageReference Include="Microsoft.Extensions.DependencyInjection" />

@@ -18,7 +18,7 @@ using Xunit;
 /// 🧪 Split preview V2/V3 — bUnit specs for the PropertiesPanel section: live rows, empty state,
 /// missing-key warning, persist toggle + confirm-on-off (Q2), merged-upstream shape mode (Q1a)~ 🧩.
 /// </summary>
-public sealed class SplitPreviewPanelTests : TestContext
+public sealed class SplitPreviewPanelTests : UiTestContext
 {
     public SplitPreviewPanelTests()
     {
@@ -52,7 +52,7 @@ public sealed class SplitPreviewPanelTests : TestContext
     }
 
     private IRenderedComponent<PropertiesPanel> Render(DesignerDocument doc, SelectionState sel, CommandStack cmd)
-        => this.RenderComponent<PropertiesPanel>(p => p
+        => this.Render<PropertiesPanel>(p => p
             .Add(x => x.Document, doc)
             .Add(x => x.Selection, sel)
             .Add(x => x.Commands, cmd));

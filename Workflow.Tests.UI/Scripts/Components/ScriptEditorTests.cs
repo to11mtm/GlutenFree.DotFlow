@@ -20,7 +20,7 @@ using Xunit;
 /// 🧪 Phase 3.4.0 — bUnit tests for the generalized <see cref="ScriptEditor"/> + the Script Studio
 /// shell. Monaco interop is faked (loose mode) so the tested edit surface is the textarea fallback~ ✨.
 /// </summary>
-public sealed class ScriptEditorTests : TestContext
+public sealed class ScriptEditorTests : UiTestContext
 {
     private readonly AuthState auth = new();
     private readonly ToastService toasts = new();
@@ -41,7 +41,7 @@ public sealed class ScriptEditorTests : TestContext
     [Fact]
     public void ScriptEditor_FallsBackToTextarea_WhenMonacoUnavailable()
     {
-        var cut = this.RenderComponent<ScriptEditor>(p => p
+        var cut = this.Render<ScriptEditor>(p => p
             .Add(e => e.Value, "const x = 1;")
             .Add(e => e.Language, "javascript"));
 
@@ -55,7 +55,7 @@ public sealed class ScriptEditorTests : TestContext
     {
         this.UseHandler(FakeHttpMessageHandler.Json("[{\"languageId\":\"javascript\",\"displayName\":\"JavaScript\"},{\"languageId\":\"lua\",\"displayName\":\"Lua\"}]"));
 
-        var cut = this.RenderComponent<ClientScriptStudio>();
+        var cut = this.Render<ClientScriptStudio>();
 
         cut.WaitForAssertion(() =>
         {
@@ -71,7 +71,7 @@ public sealed class ScriptEditorTests : TestContext
     {
         this.UseHandler(FakeHttpMessageHandler.Json("[{\"languageId\":\"javascript\",\"displayName\":\"JavaScript\"}]"));
 
-        var cut = this.RenderComponent<ClientScriptStudio>();
+        var cut = this.Render<ClientScriptStudio>();
         cut.WaitForAssertion(() => cut.Find("[data-testid=language-select]").InnerHtml.Should().Contain("Python"));
 
         cut.Find("[data-testid=language-select]").Change("python");
@@ -88,7 +88,7 @@ public sealed class ScriptEditorTests : TestContext
             Content = new System.Net.Http.StringContent("{\"title\":\"Service unavailable\"}", System.Text.Encoding.UTF8, "application/problem+json"),
         }));
 
-        var cut = this.RenderComponent<ClientScriptStudio>();
+        var cut = this.Render<ClientScriptStudio>();
 
         // Python is still offered even when the languages call fails.
         cut.WaitForAssertion(() => cut.Find("[data-testid=languages-error]").Should().NotBeNull());

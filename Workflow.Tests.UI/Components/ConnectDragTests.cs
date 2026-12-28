@@ -18,7 +18,7 @@ using Xunit;
 /// <summary>
 /// 🧪 Phase 3.3.b.2 — Port-to-port connection drag interaction specs via CanvasView~ ✨.
 /// </summary>
-public sealed class ConnectDragTests : TestContext
+public sealed class ConnectDragTests : UiTestContext
 {
     public ConnectDragTests()
     {
@@ -41,7 +41,7 @@ public sealed class ConnectDragTests : TestContext
     }
 
     private IRenderedComponent<CanvasView> Render(DesignerDocument doc, CommandStack cmd)
-        => this.RenderComponent<CanvasView>(p => p
+        => this.Render<CanvasView>(p => p
             .Add(x => x.Document, doc)
             .Add(x => x.Selection, new SelectionState())
             .Add(x => x.Commands, cmd));
