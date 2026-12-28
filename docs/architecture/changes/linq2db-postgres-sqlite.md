@@ -81,6 +81,8 @@ those were measured by themselves (scenario `writes`). Postgres 15 in Docker, th
   processor time; we don't know what for.
 - **Asking for a lock that somebody has takes 0.6 ms longer**, for the second command. Only the hourly clean-up and the setup of keys at the start use these locks.
 - Replacing a variable, and taking a lock with 32 callers, are 7% slower.
+- The locks with 32 callers have two passes of the old version, not three: one stopped with an error while taking and releasing locks. It didn't happen again in
+  94,000 calls, and the message is lost.
 - In SQLite, asking for a held lock takes 0.18 ms instead of 0.08 ms. The code for its variables is the same as before.
 - SQL Server's change to linq2db (`19474b1` against `da3a458`) made no clear difference to any of these.
 
