@@ -5,6 +5,7 @@
 namespace Workflow.Persistence.Sqlite;
 
 using System.Diagnostics;
+using LinqToDB;
 using Microsoft.Data.Sqlite;
 using Workflow.Modules.Database.Abstractions;
 using Workflow.Persistence.Abstractions;
@@ -133,11 +134,8 @@ public sealed class SqlitePersistenceProvider : IPersistenceProvider
         var sw = Stopwatch.StartNew();
         try
         {
-            await using var conn = new SqliteConnection(ConnectionString);
-            await conn.OpenAsync(ct).ConfigureAwait(false);
-            await using var cmd = conn.CreateCommand();
-            cmd.CommandText = "SELECT 1;";
-            await cmd.ExecuteScalarAsync(ct).ConfigureAwait(false);
+            await using var db = _factory.Create();
+            await db.SelectAsync(() => SqliteFunctions.UnixMilliseconds(), ct).ConfigureAwait(false); // any answer will do
             sw.Stop();
 
             return new HealthCheckResult(true, ProviderName, sw.Elapsed);

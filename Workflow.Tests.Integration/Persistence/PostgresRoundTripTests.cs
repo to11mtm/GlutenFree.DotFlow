@@ -34,8 +34,40 @@ public sealed class PostgresRoundTripTests : IClassFixture<ExecutionRecordPostgr
         var scope = VariableScope.ForWorkflow(Guid.NewGuid());
         var values = Enumerable.Range(0, 30).ToDictionary(i => $"v{i}", i => (object?)i);
 
-        (await CommandsAsync(() => this.provider.Variables.SetVariablesAsync(scope, values))).Should().Be(3, "locks, versions, rows");
+        (await CommandsAsync(() => this.provider.Variables.SetVariablesAsync(scope, values))).Should().Be(1, "the locks and the rows go together");
+        (await CommandsAsync(() => this.provider.Variables.SetVariableAsync(scope, "v0", "again"))).Should().Be(1);
+        (await CommandsAsync(() => this.provider.Variables.ReplaceVariableAsync(scope, "v1", "new"))).Should().Be(3, "lock, delete, row");
         (await CommandsAsync(() => this.provider.Variables.GetAllVariablesAsync(scope))).Should().Be(1);
+    }
+
+    [Fact]
+    public async Task More_variables_than_one_statement_takes_are_saved_together()
+    {
+        var scope = VariableScope.ForWorkflow(Guid.NewGuid());
+        var values = Enumerable.Range(0, 2_500).ToDictionary(i => $"v{i}", i => (object?)i);
+
+        (await CommandsAsync(() => this.provider.Variables.SetVariablesAsync(scope, values))).Should().Be(1);
+
+        var saved = await this.provider.Variables.GetAllVariablesAsync(scope);
+        saved.ToDictionary(v => v.Key, v => v.Value!.ToString()).Should().Equal(values.ToDictionary(v => v.Key, v => v.Value!.ToString()));
+
+        // One that is refused in the last statement takes the others along.
+        var other = VariableScope.ForWorkflow(Guid.NewGuid());
+        values["v2499"] = "a \0 in jsonb";
+        await this.provider.Variables.Invoking(v => v.SetVariablesAsync(other, values)).Should().ThrowAsync<Npgsql.PostgresException>();
+        (await this.provider.Variables.GetAllVariablesAsync(other)).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Taking_a_lock()
+    {
+        var name = $"lock-{Guid.NewGuid():N}";
+        ILockLease? lease = null;
+
+        (await CommandsAsync(async () => lease = await this.provider.Locks!.TryAcquireAsync(name, TimeSpan.FromMinutes(5)))).Should().Be(2, "nobody has had it yet");
+        await lease!.ReleaseAsync();
+        (await CommandsAsync(async () => lease = await this.provider.Locks!.TryAcquireAsync(name, TimeSpan.FromMinutes(5)))).Should().Be(1);
+        lease!.FencingToken.Should().Be(2);
     }
 
     [Fact]

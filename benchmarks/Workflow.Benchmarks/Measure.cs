@@ -133,6 +133,43 @@ internal static class Measure
         };
     }
 
+    /// <summary>Lets several callers repeat a call for some time, and says how many calls that were and how long they took.</summary>
+    /// <param name="atOnce">The number of callers.</param>
+    /// <param name="time">How long, after a warm-up of half of it.</param>
+    /// <param name="call">The call; it gets the number of its caller, from 0.</param>
+    public static async Task<Dictionary<string, object?>> CallsAtOnceAsync(int atOnce, TimeSpan time, Func<int, Task> call)
+    {
+        async Task<List<double>[]> RepeatAsync(TimeSpan length)
+        {
+            var end = Stopwatch.GetTimestamp() + (long)(length.TotalSeconds * Stopwatch.Frequency);
+            return await Task.WhenAll(Enumerable.Range(0, atOnce).Select(caller => Task.Run(async () =>
+            {
+                var times = new List<double>();
+                while (Stopwatch.GetTimestamp() < end)
+                {
+                    var from = Stopwatch.GetTimestamp();
+                    await call(caller).ConfigureAwait(false);
+                    times.Add(RunTimes.Ms(from, Stopwatch.GetTimestamp()));
+                }
+
+                return times;
+            })));
+        }
+
+        await RepeatAsync(time / 2);
+        var clock = Stopwatch.StartNew();
+        var all = (await RepeatAsync(time)).SelectMany(t => t).ToArray();
+        return new Dictionary<string, object?>
+        {
+            ["calls"] = all.Length,
+            ["atOnce"] = atOnce,
+            ["callsPerSecond"] = all.Length / clock.Elapsed.TotalSeconds,
+            ["p50Ms"] = Percentile(all, 50),
+            ["p95Ms"] = Percentile(all, 95),
+            ["maxMs"] = all.Max(),
+        };
+    }
+
     /// <summary>What the process still holds after a full collection.</summary>
     public static double LiveMb()
     {

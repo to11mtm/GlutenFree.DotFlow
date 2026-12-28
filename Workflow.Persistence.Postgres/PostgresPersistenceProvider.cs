@@ -5,7 +5,7 @@
 namespace Workflow.Persistence.Postgres;
 
 using System.Diagnostics;
-using Npgsql;
+using LinqToDB;
 using Workflow.Modules.Database.Abstractions;
 using Workflow.Persistence.Abstractions;
 using Workflow.Persistence.Models;
@@ -117,11 +117,8 @@ public sealed class PostgresPersistenceProvider : IPersistenceProvider, ISharedD
         var sw = Stopwatch.StartNew();
         try
         {
-            await using var conn = new NpgsqlConnection(ConnectionString);
-            await conn.OpenAsync(ct).ConfigureAwait(false);
-            await using var cmd = conn.CreateCommand();
-            cmd.CommandText = "SELECT 1;";
-            await cmd.ExecuteScalarAsync(ct).ConfigureAwait(false);
+            await using var db = _factory.Create();
+            await db.SelectAsync(() => PostgresFunctions.Clock(), ct).ConfigureAwait(false); // any answer will do
             sw.Stop();
             return new HealthCheckResult(true, ProviderName, sw.Elapsed);
         }
