@@ -6,7 +6,7 @@ Some store methods of SQLite and Postgres sent a query for each row. With a data
 | --- | --- | --- |
 | Read all variables of a scope, twice at the start of every run | 1, and 1 for each variable | 1, or a part of one (Postgres, SQL Server) |
 | Read a workflow, twice at the start of every run | 1 | 1, or a part of one (Postgres, SQL Server) |
-| Save the variables that a node sets, for each scope | 2 for each variable, and a commit | 3, and a commit |
+| Save the variables that a node sets, for each scope | 2 for each variable, and a commit | 3, and a commit. In Postgres [1 since then](linq2db-postgres-sqlite.md#variables-in-postgres) |
 | Take the notices that are due | 1, and 2 for each notice | 1 (SQLite: a look first, so that it takes the write lock only if there are some) |
 | Purge a workflow | 12 with one run, 132 with 25 | 12 |
 | End a run | 4, or 5 with a notice | 3, or 4 |
