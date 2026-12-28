@@ -60,9 +60,11 @@
     <PackageVersion Include="MailKit" Version="5.2.0" />
     <PackageVersion Include="Microsoft.Data.Sqlite" Version="10.0.16" />
     <PackageVersion Include="Npgsql" Version="8.0.5" />
+    <PackageVersion Include="Microsoft.Data.SqlClient" Version="7.1.2" />
     <PackageVersion Include="FluentMigrator" Version="8.0.1" />
     <PackageVersion Include="FluentMigrator.Runner.SQLite" Version="8.0.1" />
     <PackageVersion Include="FluentMigrator.Runner.Postgres" Version="8.0.1" />
+    <PackageVersion Include="FluentMigrator.Runner.SqlServer" Version="8.0.1" />
     <!--  Testing Packages -->
     <PackageVersion Include="Testcontainers.Nats" Version="4.15.0" />
     <PackageVersion Include="xunit" Version="2.9.2" />
@@ -73,6 +75,7 @@
     <PackageVersion Include="Moq" Version="4.20.72" />
     <PackageVersion Include="Akka.TestKit.Xunit2" Version="1.6.0-beta10" />
     <PackageVersion Include="Testcontainers.PostgreSql" Version="4.15.0" />
+    <PackageVersion Include="Testcontainers.MsSql" Version="4.15.0" />
     <!-- 🌐 HTTP test infrastructure (Phase 2.3) — in-process mock HTTP server, Docker-free~ -->
     <PackageVersion Include="WireMock.Net" Version="2.39.0" />
     <!-- 🪝 API integration test infrastructure (Phase 2.3.6) — WebApplicationFactory for webhook tests~ -->

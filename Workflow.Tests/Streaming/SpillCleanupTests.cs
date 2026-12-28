@@ -133,6 +133,25 @@ public class SpillCleanupTests
     }
 
     [Fact]
+    public async Task Sweep_OneRunThatCannotBeRead_KeepsOnlyItsOwnSpill()
+    {
+        // The runs are read together. One bad record must not stop the clean-up of all others for good.
+        var now = new DateTimeOffset(2026, 1, 1, 12, 0, 0, TimeSpan.Zero);
+        var (over, unreadable, gone, running) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+        var store = new FakeSpillStore(over, unreadable, gone, running);
+        var history = new HistoryWithABadRecord(unreadable)
+        {
+            [over] = new ExecutionRecord(over, Guid.NewGuid(), ExecutionState.Completed, now.AddHours(-5), now.AddHours(-3)),
+            [running] = new ExecutionRecord(running, Guid.NewGuid(), ExecutionState.Running, now.AddMinutes(-5)),
+        };
+
+        var reclaimed = await Service(store, history, new FakeTimeProvider(now)).SweepAsync();
+
+        reclaimed.Should().Be(2);
+        store.Purged.Should().BeEquivalentTo(new[] { over, gone });
+    }
+
+    [Fact]
     public async Task Sweep_ReclaimsSpill_WhenTheExecutionRecordIsGone()
     {
         // A purged history row means nothing will ever mark this terminal. Keeping forever would
@@ -204,6 +223,12 @@ public class SpillCleanupTests
 
             await Task.CompletedTask;
         }
+    }
+
+    private sealed class HistoryWithABadRecord(Guid bad) : InMemoryExecutionHistory
+    {
+        public override Task<ExecutionRecord?> GetExecutionAsync(Guid executionId, CancellationToken ct = default)
+            => executionId == bad ? throw new FormatException("unknown state") : base.GetExecutionAsync(executionId, ct);
     }
 
     private sealed class ThrowingHistory : InMemoryExecutionHistory

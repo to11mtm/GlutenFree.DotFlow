@@ -318,6 +318,9 @@ public sealed class VariableSeedingIntegrationTests : TestKit, IAsyncLifetime
         public Task SetVariableAsync(VariableScope scope, string name, object? value, CancellationToken ct = default)
             => Task.CompletedTask;
 
+        public Task ReplaceVariableAsync(VariableScope scope, string name, object? value, CancellationToken ct = default)
+            => Task.CompletedTask;
+
         public Task<VariableEntry?> GetVariableAsync(VariableScope scope, string name, int? version = null, CancellationToken ct = default)
             => throw new InvalidOperationException("store unavailable~ 💥");
 

@@ -293,7 +293,7 @@ public sealed class ExecutionEventBridge : IHostedService
 
         try
         {
-            var record = await history.GetExecutionAsync(executionId, ct).ConfigureAwait(false);
+            var record = await history.GetExecutionSummaryAsync(executionId, ct).ConfigureAwait(false);
             if (record is not null)
             {
                 this.workflowIds.Add(executionId, record.WorkflowId, now);

@@ -1,4 +1,4 @@
-# Runs every scenario, one after the other, and never two at a time. About 100 minutes; Docker has to run.
+# Runs every scenario, one after the other, and never two at a time. About 3 hours (estimated); Docker has to run.
 # Nothing else should use the machine meanwhile. The engine's log goes nowhere; the results go to the folder.
 param(
     [string]$Out = "benchmark-results/$(Get-Date -Format 'yyyyMMdd-HHmm')",
@@ -12,7 +12,7 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 $exe = "$root/benchmarks/Workflow.Benchmarks/bin/Release/net10.0/Workflow.Benchmarks.dll"
 $extra = if ($Smoke) { @('--smoke') } else { @() }
-foreach ($scenario in 'shapes', 'concurrency', 'sustained', 'payload', 'echo', 'loop-limit', 'wal', 'logging', 'phases', 'growth', 'cluster', 'checkpoints', 'parked', 'due', 'history', 'variables', 'api') {
+foreach ($scenario in 'shapes', 'concurrency', 'matrix', 'sustained', 'payload', 'echo', 'loop-limit', 'wal', 'logging', 'phases', 'growth', 'cluster', 'checkpoints', 'parked', 'due', 'history', 'variables', 'writes', 'api') {
     dotnet $exe $scenario --out $Out @extra 1>$null
     if ($LASTEXITCODE -ne 0) { Write-Warning "$scenario failed; going on with the next one" }
 }

@@ -8,6 +8,7 @@ using System;
 using System.Collections.Generic;
 using System.Data;
 using System.Text;
+using LinqToDB;
 using LinqToDB.Data;
 using Workflow.Modules.Database.Abstractions;
 
@@ -34,6 +35,10 @@ public static class BatchInsertWriter
     private const int SqliteParamLimit = 900;
     private const int PostgresParamLimit = 60000;
     private const int DefaultParamLimit = 900;
+
+    // SQL Server: 2,100 parameters including two of the driver, and 1,000 rows in one VALUES.
+    private const int SqlServerParamLimit = 2000;
+    private const int SqlServerRowLimit = 1000;
 
     /// <summary>
     /// The result of a bulk write — inserted-row count plus any RETURNING output rows~ 📊.
@@ -119,10 +124,18 @@ public static class BatchInsertWriter
             ? " RETURNING " + string.Join(", ", QuoteAll(returningColumns!))
             : string.Empty;
 
+        // SQL Server says it before the values, and in other words.
+        var outputClause = string.Empty;
+        if (hasReturning && IsSqlServer(db.DataProvider.Name))
+        {
+            outputClause = "OUTPUT " + string.Join(", ", QuoteAll(returningColumns!).Select(c => "INSERTED." + c)) + " ";
+            returningClause = string.Empty;
+        }
+
         var rowsPerStatement = ComputeRowsPerStatement(db.DataProvider.Name, batchSize, columns.Count);
 
         var insertColumnList = string.Join(", ", QuoteAll(ColumnNames(columns)));
-        var insertPrefix = $"INSERT INTO {tableName} ({insertColumnList}) VALUES ";
+        var insertPrefix = $"INSERT INTO {tableName} ({insertColumnList}) {outputClause}VALUES ";
 
         var insertedCount = 0;
         var outputRows = new List<IReadOnlyDictionary<string, object?>>();
@@ -253,12 +266,21 @@ public static class BatchInsertWriter
             ? SqliteParamLimit
             : providerName.Contains("PostgreSQL", StringComparison.OrdinalIgnoreCase)
                 ? PostgresParamLimit
-                : DefaultParamLimit;
+                : IsSqlServer(providerName)
+                    ? SqlServerParamLimit
+                    : DefaultParamLimit;
 
         var byParams = Math.Max(1, paramLimit / Math.Max(1, columnCount));
         var requested = batchSize > 0 ? batchSize : 1;
+        if (IsSqlServer(providerName))
+        {
+            requested = Math.Min(requested, SqlServerRowLimit);
+        }
+
         return Math.Max(1, Math.Min(requested, byParams));
     }
+
+    private static bool IsSqlServer(string providerName) => providerName.StartsWith(ProviderName.SqlServer, StringComparison.OrdinalIgnoreCase);
 
     private static IEnumerable<string> ColumnNames(IReadOnlyList<(string SourceKey, string Column)> columns)
     {
@@ -268,7 +290,7 @@ public static class BatchInsertWriter
         }
     }
 
-    /// <summary>Double-quotes identifiers (standard SQL; works on SQLite + Postgres)~ 🏷️.</summary>
+    /// <summary>Double-quotes identifiers (standard SQL; works on SQLite, Postgres and SQL Server)~ 🏷️.</summary>
     private static IEnumerable<string> QuoteAll(IEnumerable<string> identifiers)
     {
         foreach (var id in identifiers)

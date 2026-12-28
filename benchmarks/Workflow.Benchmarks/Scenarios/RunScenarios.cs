@@ -6,7 +6,7 @@ using Workflow.Core.Models;
 /// <summary>Whole runs on one server.</summary>
 internal static class RunScenarios
 {
-    private const string Stores = "none,sqlite,sqlite-wal,postgres";
+    private const string Stores = "none,sqlite,sqlite-wal,postgres,sqlserver";
 
     public static async Task ShapesAsync(Options options, Report report)
     {
@@ -38,8 +38,58 @@ internal static class RunScenarios
                 var definition = await host.SaveAsync(Workflows.All[shape]());
 
                 // SQLite is an order of magnitude slower than the others.
-                var runs = options.Number("runs", (kind == "none" ? 40 : kind.StartsWith("postgres", StringComparison.Ordinal) ? 20 : 1) * Math.Max(25, atOnce), 8);
+                var runs = options.Number("runs", (kind == "none" ? 40 : !kind.StartsWith("sqlite", StringComparison.Ordinal) ? 20 : 1) * Math.Max(25, atOnce), 8);
                 report.Add($"{shape}, {kind}, {atOnce} at once", await Measure.RunsAsync(host, definition, runs / 2, options.Number("rounds", kind.StartsWith("sqlite", StringComparison.Ordinal) ? 3 : 5, 1), runs, atOnce));
+            }
+        }
+    }
+
+    /// <summary>
+    /// Every store with every shape and load, to compare the stores. Each cell takes about as long, however slow the store is, and the stores take
+    /// turns in each pass, so that a machine that gets slower meanwhile does no harm to one of them. <see cref="Table"/> makes tables of it.
+    /// </summary>
+    public static async Task MatrixAsync(Options options, Report report)
+    {
+        var stores = options.List("store", options.Smoke ? "none,sqlserver" : "none,postgres,sqlserver,sqlserver-snapshot");
+        var rounds = options.Number("rounds", 3, 1);
+        var seconds = options.Number("seconds", 6, 1);
+        for (var pass = 1; pass <= options.Number("passes", 3, 1); pass++)
+        {
+            foreach (var shape in options.List("shape", options.Smoke ? "chain10" : "chain1,chain10,wide100"))
+            {
+                foreach (var kind in stores)
+                {
+                    await using var store = await Store.OpenAsync(kind);
+                    await using var host = await Host.StartAsync(store, Settings(options));
+                    var definitions = new List<WorkflowDefinition>();
+                    for (var i = 0; i < options.Number("workflows", 1, 2); i++)
+                    {
+                        definitions.Add(await host.SaveAsync(Workflows.All[shape]()));
+                    }
+
+                    await Measure.RoundAsync(host, definitions, 20, 4); // compiles most of what is needed
+                    foreach (var atOnce in options.Numbers("at-once", "1,8,32,128", "4"))
+                    {
+                        // Grows until it takes a second: that warms up, and tells how many runs fit into the time.
+                        var (runs, speed) = (atOnce * 2, 0.0);
+                        for (var clock = System.Diagnostics.Stopwatch.StartNew(); clock.Elapsed.TotalSeconds < (options.Smoke ? 0.1 : 2);)
+                        {
+                            var (took, _) = await Measure.RoundAsync(host, definitions, runs, atOnce);
+                            speed = runs / took;
+                            runs = took < 1 ? runs * 2 : runs;
+                        }
+
+                        var each = Math.Max(atOnce * 2, (int)(speed * seconds / rounds));
+                        var deadlocks = await store.DeadlocksAsync();
+                        var row = await Measure.RunsAsync(host, definitions, atOnce, rounds, each, atOnce);
+                        row["deadlocks"] = await store.DeadlocksAsync() - deadlocks;
+                        row["store"] = kind;
+                        row["shape"] = shape;
+                        row["pass"] = pass;
+                        row["workflows"] = definitions.Count;
+                        report.Add($"{shape}, {kind}, {atOnce} at once, pass {pass}", row);
+                    }
+                }
             }
         }
     }
@@ -87,7 +137,7 @@ internal static class RunScenarios
 
     public static async Task PayloadAsync(Options options, Report report)
     {
-        foreach (var kind in options.List("store", "none,sqlite,postgres"))
+        foreach (var kind in options.List("store", "none,sqlite,postgres,sqlserver"))
         {
             foreach (var bytes in options.Numbers("bytes", "1024,102400,5242880", "1024"))
             {
@@ -167,7 +217,7 @@ internal static class RunScenarios
     /// <summary>The steps of a run that wait for one another, from the first call to the saved end.</summary>
     public static async Task PhasesAsync(Options options, Report report)
     {
-        foreach (var kind in options.List("store", "sqlite,sqlite-wal,postgres"))
+        foreach (var kind in options.List("store", "sqlite,sqlite-wal,postgres,sqlserver"))
         {
             foreach (var shape in options.List("shape", "chain10"))
             {
@@ -195,10 +245,12 @@ internal static class RunScenarios
                 };
                 report.Add($"{shape}, {kind}", row);
 
-                if (kind == "postgres")
+                if (store.IsPostgres || store.IsSqlServer)
                 {
-                    foreach (var statement in await store.QueryAsync(
-                        "SELECT calls, round(mean_exec_time::numeric, 4)::float8, left(regexp_replace(query, '\\s+', ' ', 'g'), 110) FROM pg_stat_statements WHERE calls >= 100 ORDER BY calls * mean_exec_time DESC LIMIT 25"))
+                    foreach (var statement in await store.QueryAsync(store.IsPostgres
+                        ? "SELECT calls, round(mean_exec_time::numeric, 4)::float8, left(regexp_replace(query, '\\s+', ' ', 'g'), 110) FROM pg_stat_statements WHERE calls >= 100 ORDER BY calls * mean_exec_time DESC LIMIT 25"
+                        : "SELECT TOP 25 s.execution_count, s.total_elapsed_time / 1000.0 / s.execution_count, LEFT(REPLACE(REPLACE(REPLACE(SUBSTRING(t.text, CHARINDEX(')', t.text) * CASE WHEN t.text LIKE '(@%' THEN 1 ELSE 0 END + 1, 400), CHAR(13), ''), CHAR(10), ' '), CHAR(9), ''), 110) "
+                          + "FROM sys.dm_exec_query_stats s CROSS APPLY sys.dm_exec_sql_text(s.sql_handle) t WHERE s.execution_count >= 100 ORDER BY s.total_elapsed_time DESC"))
                     {
                         report.Add($"statement in {shape}", new Dictionary<string, object?> { ["calls"] = statement[0], ["meanMs"] = statement[1], ["text"] = statement[2] });
                     }
@@ -214,9 +266,9 @@ internal static class RunScenarios
 
         // A timer of 30 s for its last writes holds on to a stopped executor.
         var settle = TimeSpan.FromSeconds(options.Number("settle", 35, 1));
-        foreach (var (kind, snapshots) in new[] { ("none", false), ("none", true), ("postgres", true) })
+        foreach (var (kind, snapshots) in new[] { ("none", false), ("none", true), ("postgres", true), ("sqlserver", true) })
         {
-            if (!options.List("store", "none,postgres").Contains(kind))
+            if (!options.List("store", "none,postgres,sqlserver").Contains(kind))
             {
                 continue;
             }

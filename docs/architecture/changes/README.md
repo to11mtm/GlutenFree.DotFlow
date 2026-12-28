@@ -17,12 +17,16 @@ when things fail.
 | W6 | Other systems answer a wait; designer and monitor | [w6-signal-address.md](w6-signal-address.md) |
 | HTTP | The HTTP Request node fills in `{{…}}` in its body and headers | [http-body-bindings.md](http-body-bindings.md) |
 | JSON | The JSON node emits what the designer's JSON editor stores, with `{{…}}` filled in | [json-node-values.md](json-node-values.md) |
-| Stores | The SQL stores use linq2db like their neighbours; what stayed SQL, and why | [linq2db-stores.md](linq2db-stores.md) |
+| Stores | The SQL stores use linq2db like their neighbours | [linq2db-stores.md](linq2db-stores.md) |
+| Stores | The last raw SQL in the Postgres and SQLite stores is linq2db; saving variables in Postgres takes one round trip | [linq2db-postgres-sqlite.md](linq2db-postgres-sqlite.md) |
 | Stores | Ids in SQLite ignore case, and writes at the same time no longer fail | [sql-store-ids-and-races.md](sql-store-ids-and-races.md) |
 | Stores | On Postgres, a run that fails with a long error ends | [long-errors.md](long-errors.md) |
 | Stores | With NATS, encryption keys and settings survive a restart | [nats-blobs.md](nats-blobs.md) |
 | Stores | With NATS, runs see global variables | [nats-global-variables.md](nats-global-variables.md) |
 | Stores | Variables: no lost writes, no wrong versions, any name, and nothing left after a purge | [variable-stores.md](variable-stores.md) |
+| Stores | A new value of a secret replaces the old one in one step: no run misses it, and a failure doesn't lose it | [secret-replacement.md](secret-replacement.md) |
+| Stores | Fewer round trips to the database; tags are searched right; node records are saved together | [sql-round-trips.md](sql-round-trips.md) |
+| Stores | SQL Server as a store, and as a target of the database modules | [sql-server.md](sql-server.md) |
 | Engine | Throughput stays level under steady load | [steady-load.md](steady-load.md) |
 | T0 | With sign-in required, every route needs a role unless it is open on purpose | [t0-endpoint-policies.md](t0-endpoint-policies.md) |
 | Fixes | Loops may use their whole limit, and pass-through stops repeating history | [loop-limit-and-passthrough.md](loop-limit-and-passthrough.md) |

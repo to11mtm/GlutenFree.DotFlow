@@ -41,6 +41,11 @@ public static class DbErrorContext
             AppendProp(sb, ex, "ColumnName", "column");
             AppendProp(sb, ex, "TableName", "table");
         }
+        else if (ex is Microsoft.Data.SqlClient.SqlException sqlServer)
+        {
+            // It has no SQLSTATE; the message names the constraint, column or table.
+            sb.Append(" [sqlServerError=").Append(sqlServer.Number).Append(']');
+        }
         else if (ex is DbException dbEx && dbEx.SqlState is { Length: > 0 } state)
         {
             sb.Append(" [sqlState=").Append(state).Append(']');

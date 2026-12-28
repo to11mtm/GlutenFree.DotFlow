@@ -8,6 +8,7 @@ namespace Workflow.Persistence.Postgres.Repositories;
 
 using System.Text.Json;
 using LinqToDB;
+using LinqToDB.DataProvider.PostgreSQL;
 using Workflow.Core.Models;
 using Workflow.Persistence.Abstractions;
 using Workflow.Persistence.Models;
@@ -27,6 +28,7 @@ public sealed class PostgresWorkflowRepository : IWorkflowRepository
     private static readonly JsonSerializerOptions JsonOptions = WorkflowJsonOptions.Create();
 
     private readonly WorkflowDataConnectionFactory _factory;
+    private readonly ReadQueue<Guid, WorkflowEntity, WorkflowDefinition?> _reads;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="PostgresWorkflowRepository"/> class~ 🔌.
@@ -35,6 +37,11 @@ public sealed class PostgresWorkflowRepository : IWorkflowRepository
     public PostgresWorkflowRepository(WorkflowDataConnectionFactory factory)
     {
         _factory = factory ?? throw new ArgumentNullException(nameof(factory));
+        _reads = new ReadQueue<Guid, WorkflowEntity, WorkflowDefinition?>(
+            ReadActiveAsync,
+            entity => entity is null ? null : DeserializeEntity(entity),
+            maxReaders: 4,
+            maxKeys: 25);
     }
 
     /// <inheritdoc/>
@@ -177,36 +184,33 @@ public sealed class PostgresWorkflowRepository : IWorkflowRepository
 
         var purged = await db.Workflows.FirstOrDefaultAsync(w => w.Id == id, token: ct).ConfigureAwait(false);
 
-        // Delete related records first (execution_nodes → executions)~ ⚠️
-        var executionIds = await db.Executions
+        // The runs are locked first, like everywhere that changes both a run and what belongs to it: whoever stores an answer
+        // or ends a run waits here, and finds no run afterwards. In order, so that two purges can't block each other.
+        await db.Executions
             .Where(e => e.WorkflowId == id)
+            .OrderBy(e => e.Id)
             .Select(e => e.Id)
+            .AsPostgreSQL()
+            .ForUpdateHint()
             .ToListAsync(token: ct)
             .ConfigureAwait(false);
 
-        foreach (var execId in executionIds)
-        {
-            await db.ExecutionNodes
-                .Where(n => n.ExecutionId == execId)
-                .DeleteAsync(token: ct)
-                .ConfigureAwait(false);
+        // One statement per table, however many runs there are.
+        var runs = db.Executions.Where(e => e.WorkflowId == id).Select(e => e.Id);
+        await db.ExecutionNodes.Where(n => runs.Contains(n.ExecutionId)).DeleteAsync(token: ct).ConfigureAwait(false);
 
-            // One that is still waiting is kept: its receiver was promised to hear about the run.
-            await db.CompletionNotices
-                .Where(n => n.ExecutionId == execId && n.State != nameof(CompletionNoticeState.Waiting))
-                .DeleteAsync(token: ct)
-                .ConfigureAwait(false);
-        }
-
+        // One that is still waiting is kept: its receiver was promised to hear about the run.
+        await db.CompletionNotices
+            .Where(n => runs.Contains(n.ExecutionId) && n.State != nameof(CompletionNoticeState.Waiting))
+            .DeleteAsync(token: ct)
+            .ConfigureAwait(false);
+        await db.RunWaits.Where(w => runs.Contains(w.ExecutionId)).DeleteAsync(token: ct).ConfigureAwait(false);
+        await db.ExecutionOwners.Where(o => runs.Contains(o.ExecutionId) && o.Owner == IRunWaitStore.ParkedOwner).DeleteAsync(token: ct).ConfigureAwait(false);
+        await db.Variables
+            .Where(v => v.ScopeKind == nameof(VariableScopeKind.Execution) && runs.Contains(v.ScopeId!.Value))
+            .DeleteAsync(token: ct)
+            .ConfigureAwait(false);
         await db.Executions.Where(e => e.WorkflowId == id).DeleteAsync(token: ct).ConfigureAwait(false);
-
-        // After the runs, like everything that changes both: whoever stores an answer locks the run first.
-        foreach (var execId in executionIds)
-        {
-            await db.RunWaits.Where(w => w.ExecutionId == execId).DeleteAsync(token: ct).ConfigureAwait(false);
-            await db.ExecutionOwners.Where(o => o.ExecutionId == execId && o.Owner == IRunWaitStore.ParkedOwner).DeleteAsync(token: ct).ConfigureAwait(false);
-            await db.Variables.Where(v => v.ScopeKind == nameof(VariableScopeKind.Execution) && v.ScopeId == execId).DeleteAsync(token: ct).ConfigureAwait(false);
-        }
         await db.Variables.Where(v => v.ScopeKind == "Workflow" && v.ScopeId == id).DeleteAsync(token: ct).ConfigureAwait(false);
 
         var affected = await db.Workflows.Where(w => w.Id == id).DeleteAsync(token: ct).ConfigureAwait(false);
@@ -226,20 +230,19 @@ public sealed class PostgresWorkflowRepository : IWorkflowRepository
         => SetActiveAsync(id, active: true, change, AuditActions.WorkflowRestore, ct);
 
     /// <inheritdoc/>
-    public async Task<WorkflowDefinition?> GetByIdAsync(Guid id, CancellationToken ct = default)
-        => await GetByIdAsync(id, includeDeleted: false, ct).ConfigureAwait(false);
+    /// <remarks>Every start of a run reads its workflow, twice, so those of runs that start at the same time are read together.</remarks>
+    public Task<WorkflowDefinition?> GetByIdAsync(Guid id, CancellationToken ct = default) => _reads.ReadAsync(id, ct);
 
     /// <inheritdoc/>
     public async Task<WorkflowDefinition?> GetByIdAsync(Guid id, bool includeDeleted, CancellationToken ct = default)
     {
-        await using var db = _factory.Create();
-        var query = db.Workflows.Where(w => w.Id == id);
         if (!includeDeleted)
         {
-            query = query.Where(w => w.IsActive);
+            return await GetByIdAsync(id, ct).ConfigureAwait(false);
         }
 
-        var entity = await query.FirstOrDefaultAsync(token: ct).ConfigureAwait(false);
+        await using var db = _factory.Create();
+        var entity = await db.Workflows.FirstOrDefaultAsync(w => w.Id == id, token: ct).ConfigureAwait(false);
         return entity is null ? null : DeserializeEntity(entity);
     }
 
@@ -275,9 +278,12 @@ public sealed class PostgresWorkflowRepository : IWorkflowRepository
             query = query.Where(w => w.CreatedAt <= before);
         }
 
-        // CopilotNote: Tag filtering via text[] @> containment is a Postgres raw query.
-        // linq2db doesn't natively support @> so we fall back to client-side filtering after
-        // fetching — acceptable for moderate dataset sizes. For large datasets use Execute.Sql~ 🐘
+        // Before counting and paging, or a page would hold fewer workflows than there are.
+        if (filter.Tags is { Length: > 0 } tags)
+        {
+            query = query.Where(w => PostgresFunctions.ContainsAll(w.Tags, tags));
+        }
+
         var totalCount = await query.CountAsync(token: ct).ConfigureAwait(false);
         var items = await query
             .OrderBy(w => w.CreatedAt)
@@ -286,17 +292,7 @@ public sealed class PostgresWorkflowRepository : IWorkflowRepository
             .ToListAsync(token: ct)
             .ConfigureAwait(false);
 
-        var definitions = items.Select(DeserializeEntity).ToList();
-
-        // Client-side tag filtering (post-fetch) for linq2db Postgres compatibility~ 🏷️
-        if (filter.Tags is { Length: > 0 })
-        {
-            definitions = definitions
-                .Where(d => d.Tags.HasValue && filter.Tags.All(t => d.Tags.Value.Contains(t)))
-                .ToList();
-        }
-
-        return new PagedResult<WorkflowDefinition>(definitions, totalCount, pagination.Page, pagination.PageSize);
+        return new PagedResult<WorkflowDefinition>(items.Select(DeserializeEntity).ToList(), totalCount, pagination.Page, pagination.PageSize);
     }
 
     /// <inheritdoc/>
@@ -324,6 +320,21 @@ public sealed class PostgresWorkflowRepository : IWorkflowRepository
     }
 
     // ── Helpers ──────────────────────────────────────────────────────────────
+
+    private async Task<IReadOnlyDictionary<Guid, WorkflowEntity>> ReadActiveAsync(IReadOnlyList<Guid> ids)
+    {
+        await using var db = _factory.Create();
+        var active = db.Workflows.Where(w => w.IsActive);
+
+        // One is a query that linq2db has ready. It makes one with a list anew for other ids, which takes longer than the query.
+        if (ids.Count == 1)
+        {
+            var id = ids[0];
+            return await active.Where(w => w.Id == id).ToDictionaryAsync(w => w.Id).ConfigureAwait(false);
+        }
+
+        return await active.Where(w => ids.Contains(w.Id)).ToDictionaryAsync(w => w.Id).ConfigureAwait(false);
+    }
 
     private async Task<bool> SetActiveAsync(Guid id, bool active, ChangeContext? change, string action, CancellationToken ct)
     {
