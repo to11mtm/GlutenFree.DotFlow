@@ -42,7 +42,7 @@ public sealed class SqliteRunWaitStore : IRunWaitStore
         }
 
         var id = run.ExecutionId.ToString();
-        await using var db = _factory.Create();
+        await using var db = await _factory.CreateForWritingAsync(ct).ConfigureAwait(false);
         await using var tx = await db.BeginTransactionAsync(ct).ConfigureAwait(false);
         var state = await LockRunAsync(db, id, ct).ConfigureAwait(false);
         if (state == Waiting)
@@ -98,7 +98,7 @@ public sealed class SqliteRunWaitStore : IRunWaitStore
     {
         var id = executionId.ToString();
         var time = Text(at);
-        await using var db = _factory.Create();
+        await using var db = await _factory.CreateForWritingAsync(ct).ConfigureAwait(false);
         await using var tx = await db.BeginTransactionAsync(ct).ConfigureAwait(false);
         var state = await LockRunAsync(db, id, ct).ConfigureAwait(false);
         if (state is null or nameof(ExecutionState.Completed) or nameof(ExecutionState.Failed) or nameof(ExecutionState.Cancelled))
@@ -125,7 +125,7 @@ public sealed class SqliteRunWaitStore : IRunWaitStore
     public async Task<WaitOutcome?> SettleAsync(Guid executionId, string owner, string nodeId, bool timeOut, DateTimeOffset now, CancellationToken ct = default)
     {
         var id = executionId.ToString();
-        await using var db = _factory.Create();
+        await using var db = await _factory.CreateForWritingAsync(ct).ConfigureAwait(false);
         await using var tx = await db.BeginTransactionAsync(ct).ConfigureAwait(false);
         await LockRunAsync(db, id, ct).ConfigureAwait(false);
 
@@ -158,7 +158,7 @@ public sealed class SqliteRunWaitStore : IRunWaitStore
     public async Task<bool> TryWakeAsync(Guid executionId, string owner, CancellationToken ct = default)
     {
         var id = executionId.ToString();
-        await using var db = _factory.Create();
+        await using var db = await _factory.CreateForWritingAsync(ct).ConfigureAwait(false);
         await using var tx = await db.BeginTransactionAsync(ct).ConfigureAwait(false);
         if (await LockRunAsync(db, id, ct).ConfigureAwait(false) != Waiting
             || await db.ExecutionOwners
@@ -180,7 +180,7 @@ public sealed class SqliteRunWaitStore : IRunWaitStore
     public async Task<bool> TryReturnAsync(Guid executionId, string owner, CancellationToken ct = default)
     {
         var id = executionId.ToString();
-        await using var db = _factory.Create();
+        await using var db = await _factory.CreateForWritingAsync(ct).ConfigureAwait(false);
         await using var tx = await db.BeginTransactionAsync(ct).ConfigureAwait(false);
         if (await LockRunAsync(db, id, ct).ConfigureAwait(false) != Running
             || await db.ExecutionOwners

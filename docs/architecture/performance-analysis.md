@@ -266,7 +266,7 @@ Nearly all of a list's time is the count; the page itself takes 0.1 ms. 500,000 
 | `execute/sync` takes at least 50 ms | **Confirmed** |
 | A loop with exactly `maxIterations` items fails | **Confirmed.** With a limit of 10: 9 items complete, 10 fail with "exceeded maxIterations limit". Fixed since |
 
-**Why is write-ahead logging off?** `SqliteMigrationRunner.EnableWalModeAsync` begins with `return;`. It has been there since the file's first commit (`b09785f`,
+**Why was write-ahead logging off?** (It is on [since](changes/sqlite-write-ahead-log.md).) `SqliteMigrationRunner.EnableWalModeAsync` begins with `return;`. It has been there since the file's first commit (`b09785f`,
 2026-04-19), without a reason. The in-memory databases of the tests don't seem to be one: SQLite answers `memory` and changes nothing, also with a shared
 cache and while somebody writes. One thing to watch: the check behind the `return;` only knows `:memory:`, not `Mode=Memory`.
 
@@ -280,7 +280,7 @@ owns it, and no node of a resumable run starts before its checkpoint is saved.
 | 1 | **Done** ([steady load](changes/steady-load.md)). **Supervisor: find a stopped executor directly**, by a second map or by its name, which contains the id | Halved throughput under steady load | Small | Low |
 | 2 | **Done** ([loop limit and pass-through](changes/loop-limit-and-passthrough.md)). **Fix the two bugs.** `builtin.passthrough` shouldn't hand on the engine's own keys, and a loop should look for a next item before it checks its limit | 32 MB per run; failed loops | Small | Low. Somebody may read the repeated values |
 | 3 | **Keep `__incomingBranches__` out of node records** and store each input once | 4 copies of each value | Small | Low. Old records stay as they are |
-| 4 | **SQLite: write-ahead logging and one writer per process**, for all writes and not only the history | 6 to 9 → 125 runs/s | Medium | Medium. Two more files next to the database, which backups must include; not for network drives |
+| 4 | **Done** ([write-ahead log](changes/sqlite-write-ahead-log.md)). **SQLite: write-ahead logging and one writer per process**, for all writes and not only the history | 6 to 9 → 125 runs/s | Medium | Medium. Two more files next to the database, which backups must include; not for network drives |
 | 5 | **Loop and branch records: limit how many are under way, and log the lost ones** (`SubGraphExecutor.QueuePersistNode`) | A run can be saved as ended before they are; failures are silent | Small | Low |
 | 6 | **Done** ([fewer round trips](changes/sql-round-trips.md)). **Save node records together** in one background writer. Whoever waits for a record still waits for its commit | Half the statements, a third more runs/s; SQLite 250 runs/s with #4 | Medium | Medium. Needs several writers on Postgres, and a small batch must not wait |
 | 7 | **`execute/sync`: wait for the end event**, and poll only as a fallback | 62 ms for a run of 3 to 6 ms | Medium | Low. In a cluster the event comes from another node |
@@ -295,7 +295,7 @@ owns it, and no node of a resumable run starts before its checkpoint is saved.
 | 16 | **An index on workflow and start time**, and no exact count for long lists | 35 to 55 ms at 500,000 runs | Small | Low. Not urgent |
 | 17 | **Cache by workflow id and revision** what is derived from a definition | 1.2 ms and 4 MB for 100 nodes | Medium | Low. Not urgent |
 
-#1, #2, #6 and #13 are done. #3 is small and next. #4 decides whether SQLite is good for more than a trial.
+#1, #2, #4, #6 and #13 are done. #3 is small and next.
 
 ## What a laptop can't tell
 

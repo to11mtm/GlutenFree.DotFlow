@@ -6,7 +6,7 @@ using Workflow.Core.Models;
 /// <summary>Whole runs on one server.</summary>
 internal static class RunScenarios
 {
-    private const string Stores = "none,sqlite,sqlite-wal,postgres,sqlserver";
+    private const string Stores = "none,sqlite,sqlite-no-wal,postgres,sqlserver";
 
     public static async Task ShapesAsync(Options options, Report report)
     {
@@ -108,6 +108,7 @@ internal static class RunScenarios
                 var clock = Stopwatch.StartNew();
                 var until = TimeSpan.FromSeconds(options.Number("seconds", 120, 4));
                 var step = TimeSpan.FromSeconds(options.Smoke ? 2 : 10);
+                var ids = new System.Collections.Concurrent.ConcurrentBag<Guid>();
                 for (var slot = 1; clock.Elapsed < until; slot++)
                 {
                     var times = new System.Collections.Concurrent.ConcurrentBag<double>();
@@ -116,7 +117,9 @@ internal static class RunScenarios
                     {
                         while (clock.Elapsed < slot * step)
                         {
-                            times.Add((await host.RunAsync(definition).ConfigureAwait(false)).TotalMs);
+                            var run = await host.RunAsync(definition).ConfigureAwait(false);
+                            times.Add(run.TotalMs);
+                            ids.Add(run.Id);
                         }
                     })));
                     var seconds = (clock.Elapsed - from).TotalSeconds;
@@ -131,6 +134,8 @@ internal static class RunScenarios
                         ["heapMb"] = GC.GetTotalMemory(false) / 1048576.0,
                     });
                 }
+
+                await host.SavedAsync(ids); // or the store is deleted while it is still being written
             }
         }
     }
@@ -217,7 +222,7 @@ internal static class RunScenarios
     /// <summary>The steps of a run that wait for one another, from the first call to the saved end.</summary>
     public static async Task PhasesAsync(Options options, Report report)
     {
-        foreach (var kind in options.List("store", "sqlite,sqlite-wal,postgres,sqlserver"))
+        foreach (var kind in options.List("store", "sqlite,sqlite-no-wal,postgres,sqlserver"))
         {
             foreach (var shape in options.List("shape", "chain10"))
             {

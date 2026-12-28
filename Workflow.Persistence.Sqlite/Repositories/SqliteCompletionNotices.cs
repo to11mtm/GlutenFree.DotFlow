@@ -32,18 +32,18 @@ public sealed class SqliteCompletionNotices : ICompletionNotices
         var time = now.ToUniversalTime().ToString("O");
         var until = (now + lease).ToUniversalTime().ToString("O");
         var token = Guid.NewGuid().ToString();
-        await using var db = _factory.Create();
-        var due = db.CompletionNotices
-            .Where(n => n.Endpoint == endpoint && n.State == Waiting && string.Compare(n.NextAttemptAt, time, StringComparison.Ordinal) <= 0)
-            .OrderBy(n => n.NextAttemptAt)
-            .Take(limit)
-            .Select(n => n.Id);
 
         // Mostly there is nothing to take. Look before taking the write lock, which all other writers wait for.
-        if (!await due.AnyAsync(token: ct).ConfigureAwait(false))
+        await using (var look = _factory.Create())
         {
-            return Array.Empty<CompletionNotice>();
+            if (!await Due(look).AnyAsync(token: ct).ConfigureAwait(false))
+            {
+                return Array.Empty<CompletionNotice>();
+            }
         }
+
+        await using var db = await _factory.CreateForWritingAsync(ct).ConfigureAwait(false);
+        var due = Due(db);
 
         // In a transaction, because of RETURNING: without one, SQLite commits when the reader closes, and doesn't wait for a lock then.
         await using var tx = await db.BeginTransactionAsync(ct).ConfigureAwait(false);
@@ -57,6 +57,12 @@ public sealed class SqliteCompletionNotices : ICompletionNotices
             .ConfigureAwait(false);
         await tx.CommitAsync(ct).ConfigureAwait(false);
         return taken.OrderBy(n => n.CreatedAt, StringComparer.Ordinal).Select(n => n.ToNotice()).ToList();
+
+        IQueryable<string> Due(WorkflowDataConnection connection) => connection.CompletionNotices
+            .Where(n => n.Endpoint == endpoint && n.State == Waiting && string.Compare(n.NextAttemptAt, time, StringComparison.Ordinal) <= 0)
+            .OrderBy(n => n.NextAttemptAt)
+            .Take(limit)
+            .Select(n => n.Id);
     }
 
     /// <inheritdoc/>
@@ -64,7 +70,7 @@ public sealed class SqliteCompletionNotices : ICompletionNotices
     {
         var key = id.ToString();
         var time = at.ToUniversalTime().ToString("O");
-        await using var db = _factory.Create();
+        await using var db = await _factory.CreateForWritingAsync(ct).ConfigureAwait(false);
         await db.CompletionNotices
             .Where(n => n.Id == key && n.State != Delivered)
             .Set(n => n.State, Delivered)
@@ -81,7 +87,7 @@ public sealed class SqliteCompletionNotices : ICompletionNotices
         var lease = notice.Lease?.ToString();
         var state = nextAttempt is null ? nameof(CompletionNoticeState.GivenUp) : Waiting;
         var next = (nextAttempt ?? notice.NextAttemptAt).ToUniversalTime().ToString("O");
-        await using var db = _factory.Create();
+        await using var db = await _factory.CreateForWritingAsync(ct).ConfigureAwait(false);
         await db.CompletionNotices
             .Where(n => n.Id == key && n.State == Waiting && n.Lease == lease)
             .Set(n => n.State, state)
@@ -96,7 +102,7 @@ public sealed class SqliteCompletionNotices : ICompletionNotices
     {
         var key = id.ToString();
         var time = now.ToUniversalTime().ToString("O");
-        await using var db = _factory.Create();
+        await using var db = await _factory.CreateForWritingAsync(ct).ConfigureAwait(false);
         var updated = await db.CompletionNotices
             .Where(n => n.Id == key && n.State != Delivered)
             .Set(n => n.State, Waiting)
