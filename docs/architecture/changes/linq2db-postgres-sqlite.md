@@ -56,7 +56,33 @@ The lock of each name and the insert go to the server together, as one batch, wh
 
 The locks have the same names as before, so older and newer servers wait for each other.
 
-The speed before and after is being measured.
+## How fast it is
+
+Whole runs are as fast as before in all stores, see [the comparison](sql-server.md#compared-with-the-other-stores). They save no variables and take no locks, so
+those were measured by themselves (scenario `writes`). Postgres 15 in Docker, the median of three passes, `da3a458` against `24e51e8`:
+
+| Calls per second | Before | Now |
+| --- | ---: | ---: |
+| Set 1 variable, one caller | 167 | 627 |
+| Set 10 variables, one caller | 279 | 466 |
+| Set 1 variable, 32 callers with a scope each | 2,192 | 15,682 |
+| Set 1 variable, 32 callers, all the same one | 138 | 2,966 |
+| Set 10 variables, 32 callers with a scope each | 5,701 | 9,377 |
+| Set 10 variables, 32 callers, all the same ones | 263 | 1,794 |
+| Replace a variable, one caller | 415 | 401 |
+| Replace a variable, 32 callers | 8,224 | 7,681 |
+| Take and release a lock, one caller | 736 | 725 |
+| Take and release a lock, 32 callers | 13,265 | 12,322 |
+| Ask for a lock that somebody has, one caller | 1,724 | 823 |
+| Ask for a lock that somebody has, 32 callers | 12,405 | 13,857 |
+
+- **Writers of the same variable gain most.** They no longer hold its lock over several round trips.
+- For one caller, setting one variable gained more than the saved round trips explain. The rest was time spent waiting, neither in the database's execution nor in our
+  processor time; we don't know what for.
+- **Asking for a lock that somebody has takes 0.6 ms longer**, for the second command. Only the hourly clean-up and the setup of keys at the start use these locks.
+- Replacing a variable, and taking a lock with 32 callers, are 7% slower.
+- In SQLite, asking for a held lock takes 0.18 ms instead of 0.08 ms. The code for its variables is the same as before.
+- SQL Server's change to linq2db (`19474b1` against `da3a458`) made no clear difference to any of these.
 
 ## Tests
 

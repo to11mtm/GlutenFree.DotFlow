@@ -111,7 +111,8 @@ Full runs are in `benchmarks/results/<date>`, so a later one can be compared wit
 | Folder | What | Report |
 | --- | --- | --- |
 | [2026-12-27](results/2026-12-27) | All scenarios, after W5 (`d3da03b`, `a93c1a7`), Ryzen 9 7945HX | [Performance analysis](../docs/architecture/performance-analysis.md) |
-| [2026-12-27-stores](results/2026-12-27-stores) | `matrix`: Postgres, SQL Server 2022 and 2025, SQLite (`19474b1`), same machine | [SQL Server](../docs/architecture/changes/sql-server.md#compared-with-the-other-stores) |
+| [2026-12-27-stores](results/2026-12-27-stores) | `matrix`: Postgres, SQL Server 2022 and 2025, SQLite (`19474b1`), same machine | Before linq2db made the SQL of SQL Server |
+| [2026-12-28-linq2db](results/2026-12-28-linq2db) | `matrix` for Postgres, SQL Server 2022 and SQLite (`24e51e8`), and `writes` before and after, in a folder for each store and commit; same machine | [SQL Server](../docs/architecture/changes/sql-server.md#compared-with-the-other-stores), [linq2db](../docs/architecture/changes/linq2db-postgres-sqlite.md#how-fast-it-is) |
 
 If a result is there more than once, `compare` takes the last one. Numbers from another machine can't be compared; repeat the old commit there.
 
