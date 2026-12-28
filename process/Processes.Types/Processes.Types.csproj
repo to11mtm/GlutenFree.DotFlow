@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+    <PropertyGroup>
+        <Description>Task types: who decides, what they see and what follows, as files that can be read and compared.</Description>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <ProjectReference Include="..\Processes.Core\Processes.Core.csproj" />
+        <ProjectReference Include="..\Processes.Templates\Processes.Templates.csproj" />
+    </ItemGroup>
+
+</Project>

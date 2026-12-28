@@ -18,7 +18,7 @@ using Xunit;
 /// Stage 7.5 — a streaming region's time limits are edited on its source node (in seconds, stored
 /// as milliseconds in the node's metadata; blank = the server's setting, 0 = off), and only there.
 /// </summary>
-public sealed class RegionLimitsPanelTests : TestContext
+public sealed class RegionLimitsPanelTests : UiTestContext
 {
     public RegionLimitsPanelTests()
     {
@@ -45,7 +45,7 @@ public sealed class RegionLimitsPanelTests : TestContext
     {
         var selection = new SelectionState();
         selection.SelectNode(selected);
-        return this.RenderComponent<PropertiesPanel>(p => p.Add(x => x.Document, doc).Add(x => x.Selection, selection).Add(x => x.Commands, cmd));
+        return this.Render<PropertiesPanel>(p => p.Add(x => x.Document, doc).Add(x => x.Selection, selection).Add(x => x.Commands, cmd));
     }
 
     [Theory]

@@ -18,7 +18,7 @@ using Xunit;
 /// <summary>
 /// 📦 Phase 3.6.0 — bUnit tests for the Module Manager shell (grouped grid + search)~ ✨.
 /// </summary>
-public sealed class ManagerShellTests : TestContext
+public sealed class ManagerShellTests : UiTestContext
 {
     public ManagerShellTests()
     {
@@ -45,7 +45,7 @@ public sealed class ManagerShellTests : TestContext
     {
         this.UseList(ListJson);
 
-        var cut = this.RenderComponent<ModuleManager>();
+        var cut = this.Render<ModuleManager>();
 
         cut.WaitForAssertion(() =>
         {
@@ -60,7 +60,7 @@ public sealed class ManagerShellTests : TestContext
     {
         this.UseList(ListJson);
 
-        var cut = this.RenderComponent<ModuleManager>();
+        var cut = this.Render<ModuleManager>();
         cut.WaitForAssertion(() => cut.Find("[data-testid=mod-search]"));
 
         cut.Find("[data-testid=mod-search]").Input("script");
@@ -85,7 +85,7 @@ public sealed class ManagerShellTests : TestContext
                 : new System.Net.Http.HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new System.Net.Http.StringContent(detailsJson) });
         this.Services.AddSingleton(new ModulesClient(handler.CreateClient()));
 
-        var cut = this.RenderComponent<ModuleManager>();
+        var cut = this.Render<ModuleManager>();
         cut.WaitForAssertion(() => cut.Find("[data-testid='modcard-builtin.script']"));
         cut.Find("[data-testid='modcard-builtin.script']").Click();
 
@@ -97,7 +97,7 @@ public sealed class ManagerShellTests : TestContext
     {
         this.UseList(ListJson);
 
-        var cut = this.RenderComponent<ModuleManager>();
+        var cut = this.Render<ModuleManager>();
         cut.WaitForAssertion(() => cut.Find("[data-testid=mod-enabled-only]"));
 
         cut.Find("[data-testid=mod-enabled-only]").Change(true);

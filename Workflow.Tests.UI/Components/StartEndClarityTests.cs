@@ -16,7 +16,7 @@ using Xunit;
 /// 🧪 Start/End clarity C2/C3/C4/C5 — bUnit specs for the canvas role badges, ambiguity
 /// presentation, catalog icons, issue→node highlighting, and the StatusBar summary~ 🧭.
 /// </summary>
-public sealed class StartEndClarityTests : TestContext
+public sealed class StartEndClarityTests : UiTestContext
 {
     public StartEndClarityTests()
     {
@@ -47,7 +47,7 @@ public sealed class StartEndClarityTests : TestContext
     {
         var doc = Doc([Node("a", x: 0), Node("b", x: 300), Node("c", x: 600)], [Conn("a", "b"), Conn("b", "c")]);
 
-        var cut = this.RenderComponent<CanvasView>(p => p.Add(x => x.Document, doc));
+        var cut = this.Render<CanvasView>(p => p.Add(x => x.Document, doc));
 
         var start = cut.Find("[data-node-id=a]");
         start.ClassList.Should().Contain("df-node--role-start");
@@ -67,7 +67,7 @@ public sealed class StartEndClarityTests : TestContext
     {
         var doc = Doc([Node("a"), Node("b")], [Conn("a", "b")]);
 
-        var cut = this.RenderComponent<CanvasView>(p => p.Add(x => x.Document, doc));
+        var cut = this.Render<CanvasView>(p => p.Add(x => x.Document, doc));
 
         cut.Find("[data-node-id=a] .df-badge--start").TextContent.Trim().Should().Be("▶ Start");
     }
@@ -77,7 +77,7 @@ public sealed class StartEndClarityTests : TestContext
     {
         var doc = Doc([Node("a"), Node("b"), Node("lonely")], [Conn("a", "b")]);
 
-        var cut = this.RenderComponent<CanvasView>(p => p.Add(x => x.Document, doc));
+        var cut = this.Render<CanvasView>(p => p.Add(x => x.Document, doc));
 
         var lonely = cut.Find("[data-node-id=lonely]");
         lonely.ClassList.Should().Contain("df-node--unwired");
@@ -93,7 +93,7 @@ public sealed class StartEndClarityTests : TestContext
             [Node("s1"), Node("s2"), Node("join")],
             [Conn("s1", "join"), Conn("s2", "join")]);
 
-        var cut = this.RenderComponent<CanvasView>(p => p.Add(x => x.Document, doc));
+        var cut = this.Render<CanvasView>(p => p.Add(x => x.Document, doc));
 
         cut.Find("[data-node-id=s1] .df-badge--start").TextContent.Should().Contain("Start 1 of 2");
         cut.Find("[data-node-id=s2] .df-badge--start").TextContent.Should().Contain("Start 2 of 2");
@@ -108,7 +108,7 @@ public sealed class StartEndClarityTests : TestContext
             [Node("a"), Node("e1"), Node("e2")],
             [Conn("a", "e1"), Conn("a", "e2")]);
 
-        var cut = this.RenderComponent<CanvasView>(p => p.Add(x => x.Document, doc));
+        var cut = this.Render<CanvasView>(p => p.Add(x => x.Document, doc));
 
         cut.Find("[data-node-id=e1] .df-badge--end").TextContent.Should().Contain("End 1 of 2");
         cut.Find("[data-node-id=e2] .df-badge--end").TextContent.Should().Contain("End 2 of 2");
@@ -122,7 +122,7 @@ public sealed class StartEndClarityTests : TestContext
         // Regression for F3: NodeView's private icon table missed builtin.start/end (rendered ⚙️).
         var doc = Doc([Node("s", "builtin.start"), Node("e", "builtin.end")], [Conn("s", "e")]);
 
-        var cut = this.RenderComponent<CanvasView>(p => p.Add(x => x.Document, doc));
+        var cut = this.Render<CanvasView>(p => p.Add(x => x.Document, doc));
 
         cut.Find("[data-node-id=s] .df-node__icon").TextContent.Should().Be("🚀");
         cut.Find("[data-node-id=e] .df-node__icon").TextContent.Should().Be("🏁");
@@ -133,7 +133,7 @@ public sealed class StartEndClarityTests : TestContext
     {
         var doc = Doc([Node("n", "custom.thing")]);
 
-        var cut = this.RenderComponent<CanvasView>(p => p
+        var cut = this.Render<CanvasView>(p => p
             .Add(x => x.Document, doc)
             .Add(x => x.ModuleIcon, _ => "🦄"));
 
@@ -151,7 +151,7 @@ public sealed class StartEndClarityTests : TestContext
             new(IssueSeverity.Warning, "Something looks off here.", "b"),
         };
 
-        var cut = this.RenderComponent<CanvasView>(p => p
+        var cut = this.Render<CanvasView>(p => p
             .Add(x => x.Document, doc)
             .Add(x => x.Issues, issues));
 
@@ -171,7 +171,7 @@ public sealed class StartEndClarityTests : TestContext
             new(IssueSeverity.Error, "boom", "a"),
         };
 
-        var cut = this.RenderComponent<CanvasView>(p => p
+        var cut = this.Render<CanvasView>(p => p
             .Add(x => x.Document, doc)
             .Add(x => x.Issues, issues));
 
@@ -187,7 +187,7 @@ public sealed class StartEndClarityTests : TestContext
         var doc = Doc([Node("a")]);
         var issues = new List<GraphIssue> { new(IssueSeverity.Warning, "global concern") };
 
-        var cut = this.RenderComponent<CanvasView>(p => p
+        var cut = this.Render<CanvasView>(p => p
             .Add(x => x.Document, doc)
             .Add(x => x.Issues, issues));
 
@@ -201,7 +201,7 @@ public sealed class StartEndClarityTests : TestContext
     {
         var doc = Doc([Node("a"), Node("b")], [Conn("a", "b")]);
 
-        var cut = this.RenderComponent<StatusBar>(p => p.Add(x => x.Document, doc));
+        var cut = this.Render<StatusBar>(p => p.Add(x => x.Document, doc));
 
         cut.Find("[data-testid=status-starts]").TextContent.Should().Contain("1 start").And.NotContain("parallel");
         cut.Find("[data-testid=status-ends]").TextContent.Should().Contain("1 end");
@@ -214,7 +214,7 @@ public sealed class StartEndClarityTests : TestContext
             [Node("s1"), Node("s2"), Node("e1"), Node("e2")],
             [Conn("s1", "e1"), Conn("s2", "e2")]);
 
-        var cut = this.RenderComponent<StatusBar>(p => p.Add(x => x.Document, doc));
+        var cut = this.Render<StatusBar>(p => p.Add(x => x.Document, doc));
 
         cut.Find("[data-testid=status-starts]").TextContent.Should().Contain("2 starts (parallel)");
         cut.Find("[data-testid=status-ends]").TextContent.Should().Contain("2 ends");
@@ -223,7 +223,7 @@ public sealed class StartEndClarityTests : TestContext
     [Fact]
     public void StatusBar_EmptyDocument_HidesTheSummary()
     {
-        var cut = this.RenderComponent<StatusBar>(p => p.Add(x => x.Document, new DesignerDocument()));
+        var cut = this.Render<StatusBar>(p => p.Add(x => x.Document, new DesignerDocument()));
 
         cut.FindAll("[data-testid=status-starts]").Should().BeEmpty();
     }
@@ -236,7 +236,7 @@ public sealed class StartEndClarityTests : TestContext
             [Conn("s1", "join"), Conn("s2", "join")]);
         var jumps = new List<string>();
 
-        var cut = this.RenderComponent<StatusBar>(p => p
+        var cut = this.Render<StatusBar>(p => p
             .Add(x => x.Document, doc)
             .Add(x => x.OnJumpTo, (string id) => jumps.Add(id)));
 
@@ -253,7 +253,7 @@ public sealed class StartEndClarityTests : TestContext
         var doc = Doc([Node("a"), Node("b")], [Conn("a", "b")]);
         var jumps = new List<string>();
 
-        var cut = this.RenderComponent<StatusBar>(p => p
+        var cut = this.Render<StatusBar>(p => p
             .Add(x => x.Document, doc)
             .Add(x => x.OnJumpTo, (string id) => jumps.Add(id)));
 

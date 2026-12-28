@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+    <PropertyGroup>
+        <Description>The task service: systems ask for decisions, people decide.</Description>
+        <UserSecretsId>dotflow-processes</UserSecretsId>
+        <!-- Log messages here are rare; readable code matters more than saving an allocation. -->
+        <NoWarn>$(NoWarn);CA1848;CA1873</NoWarn>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <InternalsVisibleTo Include="Processes.Tests.Api" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <ProjectReference Include="..\Processes.Store\Processes.Store.csproj" />
+        <ProjectReference Include="..\Processes.Types\Processes.Types.csproj" />
+    </ItemGroup>
+
+</Project>

@@ -24,7 +24,7 @@ using Xunit;
 /// <summary>
 /// 🧪 Phase 3.3.c.2 — Execution history panel + inspect-past-run specs~ ✨.
 /// </summary>
-public sealed class ExecutionHistoryTests : TestContext
+public sealed class ExecutionHistoryTests : UiTestContext
 {
     private static readonly Guid WfId = Guid.NewGuid();
 
@@ -56,7 +56,7 @@ public sealed class ExecutionHistoryTests : TestContext
         var handler = FakeHttpMessageHandler.Json(J(page));
         this.Services.AddSingleton(new ExecutionsClient(handler.CreateClient()));
 
-        var cut = this.RenderComponent<ExecutionHistory>(p => p.Add(x => x.WorkflowId, WfId));
+        var cut = this.Render<ExecutionHistory>(p => p.Add(x => x.WorkflowId, WfId));
 
         cut.WaitForAssertion(() => cut.FindAll(".df-history__item").Should().HaveCount(2));
         cut.Markup.Should().Contain("✅").And.Contain("❌");
@@ -69,7 +69,7 @@ public sealed class ExecutionHistoryTests : TestContext
         var handler = FakeHttpMessageHandler.Json(J(page));
         this.Services.AddSingleton(new ExecutionsClient(handler.CreateClient()));
 
-        var cut = this.RenderComponent<ExecutionHistory>(p => p.Add(x => x.WorkflowId, WfId));
+        var cut = this.Render<ExecutionHistory>(p => p.Add(x => x.WorkflowId, WfId));
 
         cut.WaitForAssertion(() => cut.Markup.Should().Contain("No executions yet"));
     }
@@ -85,7 +85,7 @@ public sealed class ExecutionHistoryTests : TestContext
         this.Services.AddSingleton(new ExecutionsClient(handler.CreateClient()));
 
         Guid? selected = null;
-        var cut = this.RenderComponent<ExecutionHistory>(p => p
+        var cut = this.Render<ExecutionHistory>(p => p
             .Add(x => x.WorkflowId, WfId)
             .Add(x => x.OnSelect, id => selected = id));
         cut.WaitForAssertion(() => cut.FindAll($"[data-testid=exec-{execId}]").Should().NotBeEmpty());
@@ -131,7 +131,7 @@ public sealed class ExecutionHistoryTests : TestContext
         this.Services.AddSingleton<Workflow.UI.Client.Services.IFileDownloader>(new NoopFileDownloader());
         this.Services.AddSingleton(new ExecutionsClient(client));
 
-        var cut = this.RenderComponent<Designer>(p => p.Add(x => x.Id, WfId.ToString()));
+        var cut = this.Render<Designer>(p => p.Add(x => x.Id, WfId.ToString()));
         cut.WaitForAssertion(() => cut.FindAll("[data-testid=history]").Should().NotBeEmpty());
 
         cut.Find("[data-testid=history]").Click();
