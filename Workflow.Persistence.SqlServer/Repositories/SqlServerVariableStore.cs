@@ -6,8 +6,6 @@ using LinqToDB.Async;
 
 namespace Workflow.Persistence.SqlServer.Repositories;
 
-using System.Security.Cryptography;
-using System.Text;
 using System.Text.Json;
 using LinqToDB;
 using LinqToDB.Data;
@@ -58,9 +56,9 @@ public sealed class SqlServerVariableStore : IVariableStore
                 var jsonValue = value is not null ? JsonSerializer.Serialize(value, JsonOptions) : null;
                 var valueType = value is null ? "null" : value.GetType().FullName ?? value.GetType().Name;
 
-                // Writers of one variable take turns, or two of them would read the same highest version.
+                // Writers take turns, or two of them would read the same highest version.
                 await using var tx = await db.BeginTransactionAsync(ct).ConfigureAwait(false);
-                await LockAsync(db, scopeKind, scopeId, new[] { name }, ct).ConfigureAwait(false);
+                await LockAsync(db, scopeKind, scopeId, ct).ConfigureAwait(false);
                 await db.Variables
                     .Value(v => v.ScopeKind, scopeKind)
                     .Value(v => v.ScopeId, scopeId)
@@ -109,11 +107,11 @@ public sealed class SqlServerVariableStore : IVariableStore
                 var names = values.Keys.ToArray();
 
                 await using var tx = await db.BeginTransactionAsync(ct).ConfigureAwait(false);
-                await LockAsync(db, scopeKind, scopeId, names, ct).ConfigureAwait(false);
+                await LockAsync(db, scopeKind, scopeId, ct).ConfigureAwait(false);
 
                 var wanted = JsonSerializer.Serialize(names);
                 var versions = await db.Variables
-                    .Where(v => v.ScopeKind == scopeKind && v.ScopeId == scopeId && SqlServerFunctions.IsOneOfTexts(v.Name, wanted))
+                    .Where(v => v.ScopeKind == scopeKind && v.ScopeId == scopeId && SqlServerFunctions.IsOneOf(v.Name, wanted))
                     .GroupBy(v => v.Name)
                     .Select(g => new { Name = g.Key, Version = g.Max(v => v.Version) })
                     .ToDictionaryAsync(v => v.Name, v => v.Version, ct)
@@ -129,7 +127,7 @@ public sealed class SqlServerVariableStore : IVariableStore
                     CreatedAt = now,
                     UpdatedAt = now,
                 }).ToList();
-                await JsonRows.InsertAsync(db, entities, ct).ConfigureAwait(false);
+                await db.Variables.InsertAllAsync(entities, ct).ConfigureAwait(false);
                 await tx.CommitAsync(ct).ConfigureAwait(false);
             },
             ct).ConfigureAwait(false);
@@ -158,7 +156,7 @@ public sealed class SqlServerVariableStore : IVariableStore
 
                 // Takes its turn like the other writers, so that the delete also sees the version of one that was just before it.
                 await using var tx = await db.BeginTransactionAsync(ct).ConfigureAwait(false);
-                await LockAsync(db, scopeKind, scopeId, new[] { name }, ct).ConfigureAwait(false);
+                await LockAsync(db, scopeKind, scopeId, ct).ConfigureAwait(false);
                 await db.Variables
                     .Where(v => v.ScopeKind == scopeKind && v.ScopeId == scopeId && v.Name == name)
                     .DeleteAsync(token: ct)
@@ -273,8 +271,8 @@ public sealed class SqlServerVariableStore : IVariableStore
         => _factory.RunAsync<IReadOnlyDictionary<(string Kind, Guid? Id), List<VariableEntity>>>(
             async db =>
             {
-                // Looked up by the scope: a scan of a small table would meet the locks of all others.
-                var all = db.Variables.AsSqlServer().WithForceSeek();
+                // Looked up by the scope: otherwise SQL Server goes through all variables of all workflows while there are few, and meets the locks of all others.
+                var all = db.Variables.AsSqlServer().WithForceSeek("ux_variables_scope_name_version", v => v.ScopeKind, v => v.ScopeId!);
                 all = wait ? all : all.WithNoWait();
                 var found = new List<VariableEntity>();
                 foreach (var scopesOfKind in scopes.GroupBy(s => s.Kind))
@@ -331,30 +329,11 @@ public sealed class SqlServerVariableStore : IVariableStore
             v => v.Name,
             v => v.Value is null ? null : JsonSerializer.Deserialize<object?>(v.Value, JsonOptions));
 
-    // Locks variables until the end of the transaction, also those that have no row yet. In the order of the locks, so that two calls with
-    // some of the same names can't block each other for good. SQL, because these locks are taken by a procedure, and one round trip is
-    // enough for any number of them. The names are hashed: the procedure would cut them off at 255 characters.
-    private static Task LockAsync(WorkflowDataConnection db, string scopeKind, Guid? scopeId, IEnumerable<string> names, CancellationToken ct)
-    {
-        var locks = names
-            .Select(name => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes($"variable {scopeKind} {scopeId} {name}"))))
-            .Order(StringComparer.Ordinal);
-        return db.ExecuteAsync(
-            """
-            DECLARE @lock NVARCHAR(255), @result INT;
-            DECLARE locks CURSOR LOCAL FAST_FORWARD FOR SELECT [value] FROM OPENJSON(@locks) ORDER BY CAST([key] AS INT);
-            OPEN locks;
-            FETCH NEXT FROM locks INTO @lock;
-            WHILE @@FETCH_STATUS = 0
-            BEGIN
-                EXEC @result = sp_getapplock @Resource = @lock, @LockMode = 'Exclusive', @LockOwner = 'Transaction', @LockTimeout = -1;
-                IF @result < 0 THROW 50000, 'The lock for a variable could not be taken.', 1;
-                FETCH NEXT FROM locks INTO @lock;
-            END
-            """,
-            ct,
-            new DataParameter("locks", JsonSerializer.Serialize(locks), DataType.NVarChar));
-    }
+    // Who writes variables of a scope waits for the others that do, until they have committed. One lock for the whole scope and not one for each
+    // name, as in Postgres: it is one call however many names there are, and two calls can't block each other for good. It costs little, because those
+    // who write to one scope at the same time are mostly runs of one workflow, and those write the same names anyway.
+    private static Task LockAsync(WorkflowDataConnection db, string scopeKind, Guid? scopeId, CancellationToken ct)
+        => db.TakeApplicationLockAsync($"variables {scopeKind} {scopeId}", untilCommit: true, ct);
 
     private static (string scopeKind, Guid? scopeId) GetScopeColumns(VariableScope scope) =>
         scope.Kind switch

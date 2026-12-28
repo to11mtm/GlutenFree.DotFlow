@@ -209,6 +209,26 @@ public abstract class SqlServerSpecificTests<T>(T database) : IClassFixture<T>
         missing.Should().BeEmpty("there were {0} reads", reads);
     }
 
+    /// <summary>The right rows could also be found by reading all variables of all workflows, which gets slower with each of them.</summary>
+    [Fact]
+    public async Task Variables_of_a_scope_are_looked_up_by_the_scope()
+    {
+        for (var i = 0; i < 20; i++)
+        {
+            await this.Provider.Variables.SetVariableAsync(VariableScope.ForWorkflow(Guid.NewGuid()), "v", i);
+        }
+
+        await this.Provider.Variables.GetAllVariablesAsync(VariableScope.ForWorkflow(Guid.NewGuid()));
+
+        var plans = (string)(await database.ScalarAsync("""
+            SELECT STRING_AGG(CAST(p.query_plan AS NVARCHAR(MAX)), ' ') FROM sys.dm_exec_query_stats s
+            CROSS APPLY sys.dm_exec_sql_text(s.sql_handle) t CROSS APPLY sys.dm_exec_text_query_plan(s.plan_handle, 0, -1) p
+            WHERE t.dbid IS NULL AND t.text LIKE '%MAX(%version%variables%OPENJSON%LEFT JOIN%' AND t.text NOT LIKE '%dm_exec%' AND p.dbid = DB_ID()
+            """))!;
+        var lookups = System.Text.RegularExpressions.Regex.Matches(plans, "<SeekKeys>.*?</SeekKeys>").Select(m => m.Value).Where(k => k.Contains("scope_kind")).ToList();
+        lookups.Should().NotBeEmpty().And.OnlyContain(k => k.Contains("scope_id"));
+    }
+
     [Fact]
     public async Task Numbers_and_texts_come_back_exactly_as_they_were()
     {

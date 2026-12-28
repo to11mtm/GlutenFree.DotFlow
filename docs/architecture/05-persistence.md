@@ -503,8 +503,8 @@ SQL Server came later. Its migration 1 has all of this at once; from then on it 
 
 SQL stores use `WorkflowDataConnectionFactory.Create()`, one connection per call (or per batch, for what goes through a `WriteQueue` or `ReadQueue`), with the tables of `WorkflowDataConnection` and the entity classes in
 `Data/Entities`. Raw SQL is only for what linq2db can't express without losing atomicity: today, taking a lock (also the one for writers of a variable in
-Postgres and SQL Server), and in Postgres an upsert whose conflict is on an index on `lower(...)`. Then only that statement is SQL, it runs through the same connection, and a comment says why.
-The SQL Server stores go through `RunAsync` of the factory instead of `Create()`, which repeats a call that the server ended to resolve a deadlock.
+Postgres), and in Postgres an upsert whose conflict is on an index on `lower(...)`. Then only that statement is SQL, it runs through the same connection, and a comment says why.
+The SQL Server stores have no raw SQL, except for the part of `JsonTable` that reads rows from JSON, whose text comes from the mapping. They go through `RunAsync` of the factory instead of `Create()`, which repeats a call that the server ended to resolve a deadlock.
 The pitfalls are listed in [linq2db stores](changes/linq2db-stores.md#for-whoever-writes-the-next-store).
 
 ### Contract tests

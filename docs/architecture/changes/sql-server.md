@@ -64,6 +64,37 @@ three more rules, which are in `SharedReads`. They hold with `READ_COMMITTED_SNA
 
 The numbers are the same with the setting on and off.
 
+## Compared with the other stores
+
+Whole runs of 10 nodes that do nothing, on one laptop with the databases in Docker (Ryzen 9 7945HX, 2026-12-27, commit `19474b1`). The median of three passes. Everything is in
+[benchmarks/results/2026-12-27-stores](../../../benchmarks/results/2026-12-27-stores), and [how it is measured](../../../benchmarks/README.md#compare-the-stores).
+
+| Runs per second | 1 at once | 32 at once | 128 at once |
+| --- | ---: | ---: | ---: |
+| No store | 4,375 | 21,340 | 20,713 |
+| Postgres 15 | 163 | 2,170 | 3,515 |
+| SQL Server 2022 | 120 | 1,202 | 1,517 |
+| SQL Server 2022, `READ_COMMITTED_SNAPSHOT` | 119 | 1,173 | 1,549 |
+| SQL Server 2025, `READ_COMMITTED_SNAPSHOT` | 118 | 1,092 | 1,527 |
+| SQLite | 21 | 26 | |
+
+| Until the end of a run is saved, p50 in ms | 1 at once | 32 at once | 128 at once |
+| --- | ---: | ---: | ---: |
+| Postgres 15 | 10.6 | 24.1 | 70.7 |
+| SQL Server 2022 | 16.6 | 52.7 | 130.2 |
+| SQL Server 2022, `READ_COMMITTED_SNAPSHOT` | 16.5 | 52.0 | 129.1 |
+| SQL Server 2025, `READ_COMMITTED_SNAPSHOT` | 16.7 | 51.7 | 138.8 |
+| SQLite | 687 | 1,100 | |
+
+- **The version and the setting make no difference here.** Nothing in these runs reads what others are writing for long. The setting is for lists and purges beside them.
+- **SQL Server waits for the disk** at each commit. In Docker on a laptop that says little about a real server.
+- In some cells of one pass, SQL Server was a third slower, most likely because of other work on the machine. The median leaves that out.
+- 100 nodes side by side: 370 runs per second against 630 of Postgres, with 32 at once. 400 different workflows instead of one: 1,195 against 1,722.
+- The stores have changed since: variables take one lock for each scope, and the SQL is made by linq2db. That will be measured again together with the other stores.
+
+This comparison also found two mistakes in the first version of the SQL Server stores, which are fixed: each number of node records was another statement to compile, and
+all writers added to the same page of the table. Together they halved the speed with 128 runs at once.
+
 ## Database modules
 
 The provider keys are `sqlserver` (asks for the version), `sqlserver-2019`, `sqlserver-2022` and `sqlserver-2025`. See

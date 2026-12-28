@@ -49,8 +49,9 @@ The migration runners and the health checks (`SELECT 1`) keep their SQL; they ar
 | Text times in SQLite | `string.Compare(column, value, StringComparison.Ordinal) <= 0` also matches rows where a nullable column is `NULL`. Add `column != null` |
 | Case-insensitive ids in Postgres | `ToLower()` and `Sql.Lower` on a value are computed in .NET, which disagrees with Postgres about some letters. Use `PostgresFunctions.EqualIgnoringCase` |
 | SQL Server: any upsert or insert if absent | `.Merge(MergeHint.OneAtATime)` with `.Using(db.SelectQuery(() => …))`. `InsertOrUpdateAsync` has no `HOLDLOCK` there, so two at once can fail with a duplicate key. The key has to be the clustered one, or `HOLDLOCK` locks the whole table |
+| SQL Server: insert many rows | `db.ExecutionNodes.InsertAllAsync(rows)` (`JsonTable`): one parameter and always the same statement. `BulkCopy` with parameters is another statement for each number of rows |
 | SQL Server row lock | `.AsSqlServer().WithRowLock().WithUpdLock()` on the table; with `.WithReadPast()` it skips rows that somebody else has |
-| SQL Server: several ids | `SqlServerFunctions.IsOneOf(column, json)`. `Contains` writes the ids into the statement, which is compiled anew each time |
+| SQL Server: several ids or names | `SqlServerFunctions.IsOneOf(column, json)`, LINQ over `SqlFn.OpenJson`. `Contains` writes the ids into the statement, which is compiled anew each time |
 | `UPDATE … RETURNING` | `UpdateWithOutputAsync((_, row) => row)` on the `.Set(…)`s. The rows come in no particular order. In SQLite, in a transaction |
 | Take rows that nobody else is taking (Postgres) | `.AsPostgreSQL().ForUpdateSkipLockedHint()` with a limit goes into `.AsCte()`: Postgres may run a plain subquery more than once, and take more than the limit |
 | `BulkCopy` with parameters | **Cuts off texts after 255 characters in SQLite, without an error,** if the mapping doesn't say that they are longer. `WorkflowDataConnectionFactory` says it for all texts. A new factory or a connection without it needs `DataType.Text` |

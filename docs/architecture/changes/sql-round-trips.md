@@ -135,7 +135,7 @@ The connection factory now says it for all of them. This was found before it was
 
 ## Measured
 
-On SQL Server only the stores were measured, not whole runs: the benchmarks have no SQL Server yet. The numbers are on [its page](sql-server.md#reading-together).
+These are Postgres and SQLite. SQL Server is on [its page](sql-server.md#compared-with-the-other-stores), side by side with them.
 
 Runs of 10 nodes that do nothing, before and after, in turn on the same laptop on 2026-12-27. The database is local, so there is no network. Other work was going on
 at times, so compare within a row only.

@@ -4,12 +4,16 @@
 
 namespace Workflow.Persistence.SqlServer.Data;
 
+using System.Linq.Expressions;
 using LinqToDB;
-using LinqToDB.SqlQuery;
+using LinqToDB.DataProvider.SqlServer;
 
 /// <summary>What SQL Server can compute and linq2db has no fitting method for. For queries only.</summary>
 internal static class SqlServerFunctions
 {
+    // The collation of our columns. That of OPENJSON is another one that also tells everything apart, but the two can't be compared as they are.
+    private const string Exact = "Latin1_General_100_BIN2";
+
     /// <summary>SQL Server's clock when the statement began, in UTC. <c>CURRENT_TIMESTAMP</c> would be local time without an offset.</summary>
     /// <returns>Nothing outside a query.</returns>
     [Sql.Expression("TODATETIMEOFFSET(SYSUTCDATETIME(), 0)", ServerSideOnly = true, IsNullable = Sql.IsNullableType.NotNullable)]
@@ -23,23 +27,26 @@ internal static class SqlServerFunctions
     public static DateTimeOffset ClockPlus(int seconds, int milliseconds) => throw new InvalidOperationException("For queries only.");
 
     /// <summary>
-    /// Whether an id is one of some. <c>Contains</c> would write the ids into the statement, and SQL Server would have to compile each one anew:
+    /// Whether an id is one of some; a row without an id is none of them. <c>Contains</c> would write the ids into the statement, and SQL Server would have to compile each one anew:
     /// measured, that made reading several together slower than one by one.
     /// </summary>
     /// <param name="column">The column.</param>
     /// <param name="ids">The ids, as a JSON array.</param>
     /// <returns>Nothing outside a query.</returns>
-    [Sql.Expression("{0} IN (SELECT CAST([value] AS UNIQUEIDENTIFIER) FROM OPENJSON({1}))", ServerSideOnly = true, IsPredicate = true, Precedence = Precedence.Comparison)]
+    [ExpressionMethod(nameof(IsOneOfIds))]
     public static bool IsOneOf(Guid? column, string ids) => throw new InvalidOperationException("For queries only.");
 
     /// <summary>Whether a text is one of some, for the same reason.</summary>
     /// <param name="column">The column.</param>
     /// <param name="texts">The texts, as a JSON array.</param>
     /// <returns>Nothing outside a query.</returns>
-    [Sql.Expression("{0} IN (SELECT [value] COLLATE Latin1_General_100_BIN2 FROM OPENJSON({1}))", ServerSideOnly = true, IsPredicate = true, Precedence = Precedence.Comparison)]
-    public static bool IsOneOfTexts(string column, string texts) => throw new InvalidOperationException("For queries only.");
+    [ExpressionMethod(nameof(IsOneOfTexts))]
+    public static bool IsOneOf(string column, string texts) => throw new InvalidOperationException("For queries only.");
 
-    /// <summary>A column that has a value in all rows in question, though it could be NULL.</summary>
+    /// <summary>
+    /// A column that has a value in all rows in question, though it could be NULL. Otherwise linq2db adds "or both are NULL" to a comparison, and then
+    /// SQL Server can't look the value up in an index.
+    /// </summary>
     /// <param name="column">The column.</param>
     /// <returns>Nothing outside a query.</returns>
     [Sql.Expression("{0}", ServerSideOnly = true, IsNullable = Sql.IsNullableType.NotNullable)]
@@ -51,11 +58,17 @@ internal static class SqlServerFunctions
     /// <param name="column">The column. A row without an array has none of them.</param>
     /// <param name="values">The values, as a JSON array.</param>
     /// <returns>Nothing outside a query.</returns>
-    [Sql.Expression(
-        "({0} IS NOT NULL AND NOT EXISTS (SELECT 1 FROM OPENJSON({1}) wanted WHERE NOT EXISTS (SELECT 1 FROM OPENJSON({0}) has "
-        + "WHERE has.[value] = wanted.[value] COLLATE Latin1_General_100_BIN2 AND DATALENGTH(has.[value]) = DATALENGTH(wanted.[value]))))",
-        ServerSideOnly = true,
-        IsPredicate = true,
-        Precedence = Precedence.Primary)]
+    [ExpressionMethod(nameof(HasAll))]
     public static bool ContainsAll(string? column, string values) => throw new InvalidOperationException("For queries only.");
+
+    private static Expression<Func<Guid?, string, bool>> IsOneOfIds()
+        => (column, ids) => SqlFn.OpenJson(ids).Select(id => Sql.Convert<Guid, string?>(id.Value)).Contains(NotNull(column));
+
+    private static Expression<Func<string, string, bool>> IsOneOfTexts()
+        => (column, texts) => SqlFn.OpenJson(texts).Select(text => Sql.Collate(text.Value, Exact)).Contains(column);
+
+    private static Expression<Func<string?, string, bool>> HasAll()
+        => (column, values) => column != null
+            && !SqlFn.OpenJson(values).Any(wanted => !SqlFn.OpenJson(column).Any(has =>
+                has.Value == Sql.Collate(wanted.Value, Exact) && SqlFn.DataLength(has.Value) == SqlFn.DataLength(wanted.Value)));
 }

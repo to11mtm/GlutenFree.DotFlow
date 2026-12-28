@@ -460,7 +460,7 @@ public sealed class SqlServerExecutionHistoryRepository : IExecutionHistoryRepos
 
             try
             {
-                await JsonRows.InsertAsync(db, nodes).ConfigureAwait(false);
+                await db.ExecutionNodes.InsertAllAsync(nodes).ConfigureAwait(false);
             }
             catch (SqlException ex) when (IsAboutValues(ex))
             {

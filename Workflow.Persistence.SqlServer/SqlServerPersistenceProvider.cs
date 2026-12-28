@@ -5,11 +5,14 @@
 namespace Workflow.Persistence.SqlServer;
 
 using System.Diagnostics;
-using Microsoft.Data.SqlClient;
+using LinqToDB;
+using LinqToDB.Async;
+using LinqToDB.DataProvider.SqlServer;
 using Workflow.Modules.Database.Abstractions;
 using Workflow.Persistence.Abstractions;
 using Workflow.Persistence.Models;
 using Workflow.Persistence.SqlServer.Data;
+using Workflow.Persistence.SqlServer.Data.Entities;
 using Workflow.Persistence.SqlServer.Repositories;
 
 /// <summary>
@@ -110,11 +113,12 @@ public sealed class SqlServerPersistenceProvider : IPersistenceProvider, IShared
     public async Task InitializeAsync(CancellationToken ct = default)
     {
         await SqlServerMigrationRunner.RunMigrationsAsync(ConnectionString, Release, ct).ConfigureAwait(false);
-        await using var connection = new SqlConnection(ConnectionString);
-        await connection.OpenAsync(ct).ConfigureAwait(false);
-        await using var ask = connection.CreateCommand();
-        ask.CommandText = "SELECT is_read_committed_snapshot_on FROM sys.databases WHERE database_id = DB_ID()";
-        ReadsWaitForWrites = await ask.ExecuteScalarAsync(ct).ConfigureAwait(false) is false;
+        await using var db = _factory.Create();
+        ReadsWaitForWrites = !await db.GetTable<SystemDatabase>()
+            .Where(d => d.Name == SqlFn.DbName())
+            .Select(d => d.ReadsSnapshots)
+            .FirstAsync(ct)
+            .ConfigureAwait(false);
         _initialized = true;
     }
 
@@ -124,11 +128,8 @@ public sealed class SqlServerPersistenceProvider : IPersistenceProvider, IShared
         var sw = Stopwatch.StartNew();
         try
         {
-            await using var conn = new SqlConnection(ConnectionString);
-            await conn.OpenAsync(ct).ConfigureAwait(false);
-            await using var cmd = conn.CreateCommand();
-            cmd.CommandText = "SELECT 1;";
-            await cmd.ExecuteScalarAsync(ct).ConfigureAwait(false);
+            await using var db = _factory.Create();
+            await db.GetTable<SystemType>().AnyAsync(ct).ConfigureAwait(false); // the server answers, and the database can be used
             sw.Stop();
             return new HealthCheckResult(true, ProviderName, sw.Elapsed);
         }
