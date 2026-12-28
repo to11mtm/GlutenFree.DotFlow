@@ -1,18 +1,19 @@
 # Fewer round trips to the database
 
-Some store methods sent a query for each row. With a database on another machine, each of them costs the way there and back. They now send a fixed number.
+Some store methods of SQLite and Postgres sent a query for each row. With a database on another machine, each of them costs the way there and back. They now send a fixed number. The SQL Server stores came later and never did it otherwise.
 
 | Call | Commands before | Now |
 | --- | --- | --- |
-| Read all variables of a scope, twice at the start of every run | 1, and 1 for each variable | 1, or a part of one (Postgres) |
-| Read a workflow, twice at the start of every run | 1 | 1, or a part of one (Postgres) |
+| Read all variables of a scope, twice at the start of every run | 1, and 1 for each variable | 1, or a part of one (Postgres, SQL Server) |
+| Read a workflow, twice at the start of every run | 1 | 1, or a part of one (Postgres, SQL Server) |
 | Save the variables that a node sets, for each scope | 2 for each variable, and a commit | 3, and a commit |
 | Take the notices that are due | 1, and 2 for each notice | 1 (SQLite: a look first, so that it takes the write lock only if there are some) |
 | Purge a workflow | 12 with one run, 132 with 25 | 12 |
 | End a run | 4, or 5 with a notice | 3, or 4 |
 | Save node records | 1 for each | 1 for each batch |
 
-[PostgresRoundTripTests](../../../Workflow.Tests.Integration/Persistence/PostgresRoundTripTests.cs) counts them.
+[PostgresRoundTripTests](../../../Workflow.Tests.Integration/Persistence/PostgresRoundTripTests.cs) and
+[SqlServerRoundTripTests](../../../Workflow.Tests.Integration/Persistence/SqlServerRoundTripTests.cs) count them.
 
 ## Node records are saved together
 
@@ -30,7 +31,7 @@ flowchart LR
 
 - **A call still returns when its record is saved**, so the end of a run waits for its node records as before.
 - **Nothing waits for company.** A free writer takes what is there. Records gather only while all writers are busy.
-- A batch has at most 100 records and 4 million characters. Postgres has 8 writers, SQLite 1.
+- A batch has at most 100 records and 4 million characters. Postgres has 8 writers, SQL Server 4, SQLite 1. On SQL Server, 8 saved less than 4.
 
 Three things differ from Akka.Persistence.Sql:
 
@@ -42,10 +43,10 @@ Three things differ from Akka.Persistence.Sql:
 
 A batch is only split up if the database refused it **before the commit**. After a commit without an answer the records may be there, and would be doubled.
 
-## Reads at the same time share a query (Postgres)
+## Reads at the same time share a query (Postgres, SQL Server)
 
 Every start of a run reads its workflow twice, the global variables and those of its workflow. With hundreds of runs at once, those are hundreds of
-small queries. [ReadQueue](../../../Workflow.Persistence/ReadQueue.cs) puts up to 25 of them into one. The idea is from
+small queries. [ReadQueue](../../../Workflow.Persistence/ReadQueue.cs) puts up to 25 of them into one, or 10 on SQL Server. The idea is from
 [a draft for Akka.Persistence.Sql](https://github.com/akkadotnet/Akka.Persistence.Sql/pull/434) that does it for snapshots.
 
 ```mermaid
@@ -66,12 +67,31 @@ sequenceDiagram
 ```
 
 - **It isn't a cache.** A call only joins a query that hasn't started yet, so it sees whatever was saved before it. That is why workflow `a` is read again above.
-- **Nothing waits for company.** With few runs, each read is a query of its own, as before. There are 4 readers for workflows and 4 for variables.
+- **Nothing waits for company.** With few runs, each read is a query of its own, as before. On Postgres there are 4 readers for workflows, 4 for variables and
+  4 for runs that are only looked at; on SQL Server 8 for each.
 - Every call gets an answer, also for an id that doesn't exist. A workflow that can't be read fails only those who asked for it.
 - In a cluster, each server has its own queue.
 - SQLite doesn't have it. It is in the same process, so there is no way to save.
 
 It fits reads by id that many do at the same time. It doesn't fit lists, or reads in a transaction: those must see what their own transaction wrote.
+
+### On SQL Server a shared query must not wait
+
+In Postgres a read never waits for a write. In SQL Server it does, unless `READ_COMMITTED_SNAPSHOT` is on. A few rows that are being saved would then stop all readers,
+and with them everybody else. So [SharedReads](../../../Workflow.Persistence.SqlServer/Data/SharedReads.cs) puts a rule around the queue:
+
+```mermaid
+flowchart LR
+    Q[Queue] --> S["One query for up to 10 ids,<br/>which waits for no lock"]
+    S -->|no lock in the way| A[Everybody has an answer]
+    S -->|a row is locked| E["Each id by itself,<br/>outside the queue"]
+    E --> F[Free rows: answered at once]
+    E --> L[Locked row: only its callers wait]
+    S -. "the reader is free again" .-> Q
+```
+
+With the setting on, no lock is ever in the way, so it is the same code. A shared query also looks rows up by their key instead of scanning, and gets the ids as one
+parameter. Why, and what was measured: [SQL Server](sql-server.md#reading-together).
 
 ## Runs without their values
 
@@ -88,7 +108,7 @@ A run's inputs and outputs, and those of each node, can be megabytes. Many who r
 | The details of a run and of its nodes, recovery, continuing a parked run | Everything, as before |
 | The status of a run that is over | The whole run, because the status has its outputs, but only the states of its nodes |
 | Cancelling | The run without values, and no nodes. It read all of them before |
-| Live views, and the check whether a run is still pending | The run without values. On Postgres, those that ask at the same time share a query |
+| Live views, and the check whether a run is still pending | The run without values. On Postgres and SQL Server, those that ask at the same time share a query |
 | Clean-up: spilled data, rows and runs that a stopped process left behind | The runs without values, many with one query |
 
 - **`null` means nothing in a summary.** Whoever wants to know whether a run has outputs needs the whole record.
@@ -114,6 +134,8 @@ linq2db's `BulkCopy` with parameters cut off longer texts without an error, beca
 The connection factory now says it for all of them. This was found before it was released, so no stored data is affected.
 
 ## Measured
+
+On SQL Server only the stores were measured, not whole runs: the benchmarks have no SQL Server yet. The numbers are on [its page](sql-server.md#reading-together).
 
 Runs of 10 nodes that do nothing, before and after, in turn on the same laptop on 2026-12-27. The database is local, so there is no network. Other work was going on
 at times, so compare within a row only.
