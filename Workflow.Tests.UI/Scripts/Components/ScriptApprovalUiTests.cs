@@ -27,7 +27,7 @@ using Xunit;
 /// §9.2 UI — blocked C# code shows each sensitive API with its danger explained and lets the author
 /// request review; reviewers see the exact code and approve or reject it.
 /// </summary>
-public sealed class ScriptApprovalUiTests : TestContext
+public sealed class ScriptApprovalUiTests : UiTestContext
 {
     private const string Hash = "abc123";
 
@@ -52,7 +52,7 @@ public sealed class ScriptApprovalUiTests : TestContext
     {
         this.UseApprovals(_ => NotFound());
 
-        var cut = this.RenderComponent<SecurityReviewPanel>(p => p.Add(x => x.Flags, Flags).Add(x => x.CodeHash, Hash));
+        var cut = this.Render<SecurityReviewPanel>(p => p.Add(x => x.Flags, Flags).Add(x => x.CodeHash, Hash));
 
         cut.FindAll("[data-testid=security-flag]").Should().HaveCount(2, because: "flags are grouped by category");
         cut.FindAll("[data-testid=security-danger]").Select(d => d.TextContent)
@@ -68,7 +68,7 @@ public sealed class ScriptApprovalUiTests : TestContext
             ? Ok(Record("Requested", requestedBy: "alice"))
             : NotFound());
 
-        var cut = this.RenderComponent<SecurityReviewPanel>(p => p.Add(x => x.Flags, Flags).Add(x => x.CodeHash, Hash));
+        var cut = this.Render<SecurityReviewPanel>(p => p.Add(x => x.Flags, Flags).Add(x => x.CodeHash, Hash));
         cut.Find("[data-testid=security-note]").Change("needs a marker file");
         cut.Find("[data-testid=security-request]").Click();
 
@@ -83,7 +83,7 @@ public sealed class ScriptApprovalUiTests : TestContext
     {
         this.UseApprovals(_ => Ok(Record("Rejected", requestedBy: "alice", decidedBy: "bob", decisionNote: "use the HTTP module")));
 
-        var cut = this.RenderComponent<SecurityReviewPanel>(p => p.Add(x => x.Flags, Flags).Add(x => x.CodeHash, Hash));
+        var cut = this.Render<SecurityReviewPanel>(p => p.Add(x => x.Flags, Flags).Add(x => x.CodeHash, Hash));
 
         cut.WaitForAssertion(() => cut.Find("[data-testid=security-status]").TextContent
             .Should().Contain("Rejected by bob").And.Contain("use the HTTP module"));
@@ -99,7 +99,7 @@ public sealed class ScriptApprovalUiTests : TestContext
         this.Services.AddSingleton(new ScriptsClient(FakeHttpMessageHandler.Json(JsonSerializer.Serialize(blocked, ApiHttp.Json)).CreateClient()));
         this.UseApprovals(_ => NotFound());
 
-        var cut = this.RenderComponent<TestRunnerPanel>(p => p
+        var cut = this.Render<TestRunnerPanel>(p => p
             .Add(x => x.Code, "return System.IO.File.Exists(\"x\");")
             .Add(x => x.Language, "csharp")
             .Add(x => x.CanRun, true));
@@ -119,7 +119,7 @@ public sealed class ScriptApprovalUiTests : TestContext
             ? Ok(Record("Approved", requestedBy: "alice", decidedBy: "bob"))
             : OkList(Record("Requested", requestedBy: "alice", requestNote: "checks a marker file")));
 
-        var cut = this.RenderComponent<ScriptApprovals>();
+        var cut = this.Render<ScriptApprovals>();
 
         cut.WaitForAssertion(() => cut.FindAll("[data-testid=approval-item]").Should().ContainSingle());
         cut.Find("[data-testid=approval-code]").TextContent.Should().Contain("System.IO.File.Exists");
@@ -145,7 +145,7 @@ public sealed class ScriptApprovalUiTests : TestContext
             : OkList(Record("Requested", requestedBy: "alice")));
         var toasts = this.Services.GetRequiredService<ToastService>();
 
-        var cut = this.RenderComponent<ScriptApprovals>();
+        var cut = this.Render<ScriptApprovals>();
         cut.WaitForAssertion(() => cut.FindAll("[data-testid=approve]").Should().ContainSingle());
         cut.Find("[data-testid=approve]").Click();
 

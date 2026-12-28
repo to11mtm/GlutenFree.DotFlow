@@ -20,7 +20,7 @@ using Xunit;
 /// 📤📥 Phase 3.6 (E1/E6) — the export dialog: only speaks up when it has something to say, and
 /// never lets a credential leave silently.
 /// </summary>
-public sealed class ExportImportUiTests : TestContext
+public sealed class ExportImportUiTests : UiTestContext
 {
     public ExportImportUiTests() => this.JSInterop.Mode = JSRuntimeMode.Loose;
 
@@ -38,7 +38,7 @@ public sealed class ExportImportUiTests : TestContext
     private (IRenderedComponent<ExportDialog> Cut, List<WorkflowDto> Confirmed) Render(WorkflowDto workflow, bool dirty = false)
     {
         var confirmed = new List<WorkflowDto>();
-        var cut = this.RenderComponent<ExportDialog>(p => p
+        var cut = this.Render<ExportDialog>(p => p
             .Add(c => c.Workflow, workflow)
             .Add(c => c.IsDirty, dirty)
             .Add(c => c.OnConfirm, (WorkflowDto w) => confirmed.Add(w)));
@@ -117,7 +117,7 @@ public sealed class ExportImportUiTests : TestContext
     public void Cancel_RaisesOnCancel()
     {
         var cancelled = false;
-        var cut = this.RenderComponent<ExportDialog>(p => p
+        var cut = this.Render<ExportDialog>(p => p
             .Add(c => c.Workflow, Workflow())
             .Add(c => c.OnCancel, () => cancelled = true));
 

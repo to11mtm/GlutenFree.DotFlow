@@ -17,7 +17,7 @@ using Xunit;
 /// <summary>
 /// 🧪 Connection selection/inspection/deletion in the designer (EdgeLayer + PropertiesPanel)~ ✨.
 /// </summary>
-public sealed class ConnectionSelectionTests : TestContext
+public sealed class ConnectionSelectionTests : UiTestContext
 {
     public ConnectionSelectionTests()
     {
@@ -50,7 +50,7 @@ public sealed class ConnectionSelectionTests : TestContext
     public void Edge_HasHitPath_WhenSelectionProvided()
     {
         var doc = TwoNodeDoc();
-        var cut = this.RenderComponent<CanvasView>(p => p
+        var cut = this.Render<CanvasView>(p => p
             .Add(x => x.Document, doc)
             .Add(x => x.Selection, new SelectionState())
             .Add(x => x.Commands, new CommandStack(doc)));
@@ -63,7 +63,7 @@ public sealed class ConnectionSelectionTests : TestContext
     {
         var selection = new SelectionState();
         var doc = TwoNodeDoc();
-        var cut = this.RenderComponent<CanvasView>(p => p
+        var cut = this.Render<CanvasView>(p => p
             .Add(x => x.Document, doc)
             .Add(x => x.Selection, selection)
             .Add(x => x.Commands, new CommandStack(doc)));
@@ -82,7 +82,7 @@ public sealed class ConnectionSelectionTests : TestContext
         var selection = new SelectionState();
         selection.SelectConnection(doc.Connections[0].Key);
 
-        var cut = this.RenderComponent<PropertiesPanel>(p => p
+        var cut = this.Render<PropertiesPanel>(p => p
             .Add(x => x.Document, doc)
             .Add(x => x.Selection, selection)
             .Add(x => x.Commands, new CommandStack(doc)));
@@ -99,7 +99,7 @@ public sealed class ConnectionSelectionTests : TestContext
         selection.SelectConnection(doc.Connections[0].Key);
         var commands = new CommandStack(doc);
 
-        var cut = this.RenderComponent<PropertiesPanel>(p => p
+        var cut = this.Render<PropertiesPanel>(p => p
             .Add(x => x.Document, doc)
             .Add(x => x.Selection, selection)
             .Add(x => x.Commands, commands));
@@ -118,7 +118,7 @@ public sealed class ConnectionSelectionTests : TestContext
         selection.SelectConnection(doc.Connections[0].Key);
         var commands = new CommandStack(doc);
 
-        var cut = this.RenderComponent<PropertiesPanel>(p => p
+        var cut = this.Render<PropertiesPanel>(p => p
             .Add(x => x.Document, doc)
             .Add(x => x.Selection, selection)
             .Add(x => x.Commands, commands));
@@ -134,7 +134,7 @@ public sealed class ConnectionSelectionTests : TestContext
     {
         var doc = TwoNodeDoc();
         var selection = new SelectionState();
-        var cut = this.RenderComponent<CanvasView>(p => p
+        var cut = this.Render<CanvasView>(p => p
             .Add(x => x.Document, doc)
             .Add(x => x.Selection, selection)
             .Add(x => x.Commands, new CommandStack(doc)));
@@ -153,7 +153,7 @@ public sealed class ConnectionSelectionTests : TestContext
     {
         var doc = TwoNodeDoc();
         var selection = new SelectionState();
-        var cut = this.RenderComponent<CanvasView>(p => p
+        var cut = this.Render<CanvasView>(p => p
             .Add(x => x.Document, doc)
             .Add(x => x.Selection, selection)
             .Add(x => x.Commands, new CommandStack(doc)));
@@ -172,7 +172,7 @@ public sealed class ConnectionSelectionTests : TestContext
     {
         var doc = TwoNodeDoc();
         var drag = this.Services.GetRequiredService<Workflow.UI.Client.Services.PaletteDragState>();
-        var cut = this.RenderComponent<CanvasView>(p => p
+        var cut = this.Render<CanvasView>(p => p
             .Add(x => x.Document, doc)
             .Add(x => x.Selection, new SelectionState())
             .Add(x => x.Commands, new CommandStack(doc)));
@@ -194,7 +194,7 @@ public sealed class ConnectionSelectionTests : TestContext
     {
         var doc = TwoNodeDoc();
         var drag = this.Services.GetRequiredService<Workflow.UI.Client.Services.PaletteDragState>();
-        var cut = this.RenderComponent<CanvasView>(p => p
+        var cut = this.Render<CanvasView>(p => p
             .Add(x => x.Document, doc)
             .Add(x => x.Selection, new SelectionState())
             .Add(x => x.Commands, new CommandStack(doc)));
@@ -213,7 +213,7 @@ public sealed class ConnectionSelectionTests : TestContext
     {
         var doc = TwoNodeDoc();
         var drag = this.Services.GetRequiredService<Workflow.UI.Client.Services.PaletteDragState>();
-        var cut = this.RenderComponent<CanvasView>(p => p
+        var cut = this.Render<CanvasView>(p => p
             .Add(x => x.Document, doc)
             .Add(x => x.Selection, new SelectionState())
             .Add(x => x.Commands, new CommandStack(doc)));
@@ -234,7 +234,7 @@ public sealed class ConnectionSelectionTests : TestContext
     {
         var doc = TwoNodeDoc(); // http-1 at (100,100), right edge = 300.
         var drag = this.Services.GetRequiredService<Workflow.UI.Client.Services.PaletteDragState>();
-        var cut = this.RenderComponent<CanvasView>(p => p
+        var cut = this.Render<CanvasView>(p => p
             .Add(x => x.Document, doc)
             .Add(x => x.Selection, new SelectionState())
             .Add(x => x.Commands, new CommandStack(doc)));

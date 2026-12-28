@@ -25,7 +25,7 @@ using Xunit;
 /// the designer publish handoff. Monaco is faked (loose interop) so the edit surface is the
 /// textarea fallback~ ✨.
 /// </summary>
-public sealed class LinqStudioTests : TestContext
+public sealed class LinqStudioTests : UiTestContext
 {
     private readonly LinqStudioHandoff handoff = new();
 
@@ -116,7 +116,7 @@ public sealed class LinqStudioTests : TestContext
     }
 
     private IRenderedComponent<ClientLinqStudio> RenderStudio()
-        => this.RenderComponent<ClientLinqStudio>();
+        => this.Render<ClientLinqStudio>();
 
     [Fact]
     public void Studio_LoadsConnections_AndListsCatalogOnSelect()
@@ -611,13 +611,13 @@ public sealed class LinqStudioTests : TestContext
     }
 
     [Fact]
-    public void Studio_SandboxHint_ShownWithoutNodeContext_HiddenWithHandoff()
+    public async Task Studio_SandboxHint_ShownWithoutNodeContext_HiddenWithHandoff()
     {
         this.UseDefaultHandler();
         var cut = this.RenderStudio();
         cut.WaitForAssertion(() => cut.Find("[data-testid=lq-sandbox-hint]").TextContent.Should().Contain("Sandbox mode"));
 
-        this.DisposeComponents();
+        await this.DisposeComponentsAsync();
         this.handoff.Request("n1", "def-1", "return db.orders.ToList();", "pg-main", new[] { "orders" }, "/designer/def-1");
         var cut2 = this.RenderStudio();
         cut2.WaitForAssertion(() => cut2.Find("[data-testid=lq-connection]").InnerHtml.Should().Contain("Main PG"));

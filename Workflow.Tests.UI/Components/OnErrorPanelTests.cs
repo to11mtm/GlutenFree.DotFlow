@@ -15,7 +15,7 @@ using Workflow.UI.Client.Designer.State;
 using Xunit;
 
 /// <summary>§12.7 — the "On error" section of the properties panel, and the dashed canvas link.</summary>
-public sealed class OnErrorPanelTests : TestContext
+public sealed class OnErrorPanelTests : UiTestContext
 {
     public OnErrorPanelTests()
     {
@@ -38,7 +38,7 @@ public sealed class OnErrorPanelTests : TestContext
     }
 
     private IRenderedComponent<PropertiesPanel> Render(DesignerDocument doc, CommandStack cmd, SelectionState sel)
-        => this.RenderComponent<PropertiesPanel>(p => p.Add(x => x.Document, doc).Add(x => x.Selection, sel).Add(x => x.Commands, cmd));
+        => this.Render<PropertiesPanel>(p => p.Add(x => x.Document, doc).Add(x => x.Selection, sel).Add(x => x.Commands, cmd));
 
     [Fact]
     public void ChoosingAHandler_StoresTheSettings_Undoably()
@@ -70,7 +70,7 @@ public sealed class OnErrorPanelTests : TestContext
         var (doc, _, _) = Setup();
         doc.FindNode("work")!.ErrorHandling = NodeErrorHandling.Write(new NodeErrorHandling.Settings(NodeErrorHandling.UseErrorHandler, "alert"));
 
-        var cut = this.RenderComponent<EdgeLayer>(p => p.Add(x => x.Document, doc));
+        var cut = this.Render<EdgeLayer>(p => p.Add(x => x.Document, doc));
 
         var link = cut.Find("[data-testid=error-link]");
         link.GetAttribute("data-error-link").Should().Be("work→alert");

@@ -14,7 +14,7 @@ using Workflow.UI.Client.Designer.State;
 using Xunit;
 
 /// <summary>Stage 7.2 — conditional edges in the designer: labels, checks, and the panel's Priority field.</summary>
-public sealed class EdgeConditionsTests : TestContext
+public sealed class EdgeConditionsTests : UiTestContext
 {
     public EdgeConditionsTests()
     {
@@ -115,7 +115,7 @@ public sealed class EdgeConditionsTests : TestContext
         var sel = new SelectionState();
         sel.SelectConnection(edge.Key);
         var cmd = new CommandStack(doc);
-        var cut = this.RenderComponent<PropertiesPanel>(p => p.Add(x => x.Document, doc).Add(x => x.Selection, sel).Add(x => x.Commands, cmd));
+        var cut = this.Render<PropertiesPanel>(p => p.Add(x => x.Document, doc).Add(x => x.Selection, sel).Add(x => x.Commands, cmd));
 
         cut.Find("[data-testid=conn-condition-help]").TextContent.Should().Contain("value");
         cut.Find("[data-testid=conn-priority]").Change("2");

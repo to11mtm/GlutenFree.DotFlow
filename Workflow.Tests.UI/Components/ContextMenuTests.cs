@@ -16,7 +16,7 @@ using Xunit;
 /// <summary>
 /// 🧪 Phase 3.3.b.1 — Context menu + duplicate/rename command specs~ ✨.
 /// </summary>
-public sealed class ContextMenuTests : TestContext
+public sealed class ContextMenuTests : UiTestContext
 {
     [Fact]
     public void ContextMenu_RendersItems_AndInvokesAction()
@@ -27,7 +27,7 @@ public sealed class ContextMenuTests : TestContext
             new("delete", "Delete", () => { invoked = true; return Task.CompletedTask; }, Danger: true),
         };
 
-        var cut = this.RenderComponent<ContextMenu>(p => p
+        var cut = this.Render<ContextMenu>(p => p
             .Add(x => x.Visible, true)
             .Add(x => x.X, 10)
             .Add(x => x.Y, 20)
@@ -41,7 +41,7 @@ public sealed class ContextMenuTests : TestContext
     [Fact]
     public void ContextMenu_Hidden_WhenNotVisible()
     {
-        var cut = this.RenderComponent<ContextMenu>(p => p.Add(x => x.Visible, false));
+        var cut = this.Render<ContextMenu>(p => p.Add(x => x.Visible, false));
 
         cut.FindAll(".df-ctxmenu").Should().BeEmpty();
     }

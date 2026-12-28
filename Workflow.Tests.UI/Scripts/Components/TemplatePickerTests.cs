@@ -13,7 +13,7 @@ using Xunit;
 /// <summary>
 /// 📄 Phase 3.4.2 — bUnit tests for the template picker (insert vs replace + language filtering)~ ✨.
 /// </summary>
-public sealed class TemplatePickerTests : TestContext
+public sealed class TemplatePickerTests : UiTestContext
 {
     public TemplatePickerTests() => this.JSInterop.Mode = JSRuntimeMode.Loose;
 
@@ -22,7 +22,7 @@ public sealed class TemplatePickerTests : TestContext
     {
         string? replaced = null;
         string? inserted = null;
-        var cut = this.RenderComponent<TemplatePicker>(p => p
+        var cut = this.Render<TemplatePicker>(p => p
             .Add(x => x.Language, "javascript")
             .Add(x => x.CurrentCode, string.Empty)
             .Add(x => x.OnReplace, c => replaced = c)
@@ -40,7 +40,7 @@ public sealed class TemplatePickerTests : TestContext
     {
         string? replaced = null;
         string? inserted = null;
-        var cut = this.RenderComponent<TemplatePicker>(p => p
+        var cut = this.Render<TemplatePicker>(p => p
             .Add(x => x.Language, "javascript")
             .Add(x => x.CurrentCode, "const existing = 1;")
             .Add(x => x.OnReplace, c => replaced = c)
@@ -62,7 +62,7 @@ public sealed class TemplatePickerTests : TestContext
     public void Picker_ConfirmReplace_ReplacesAll()
     {
         string? replaced = null;
-        var cut = this.RenderComponent<TemplatePicker>(p => p
+        var cut = this.Render<TemplatePicker>(p => p
             .Add(x => x.Language, "javascript")
             .Add(x => x.CurrentCode, "x")
             .Add(x => x.OnReplace, c => replaced = c));
@@ -77,7 +77,7 @@ public sealed class TemplatePickerTests : TestContext
     [Fact]
     public void Picker_FiltersToCurrentLanguage()
     {
-        var cut = this.RenderComponent<TemplatePicker>(p => p.Add(x => x.Language, "lua"));
+        var cut = this.Render<TemplatePicker>(p => p.Add(x => x.Language, "lua"));
 
         cut.Find("[data-testid=templates-btn]").Click();
 

@@ -23,7 +23,7 @@ using Xunit;
 /// <summary>
 /// 🧪 Phase 3.3.c.0 — Execute-from-designer + run-mode specs~ ✨.
 /// </summary>
-public sealed class RunFlowTests : TestContext
+public sealed class RunFlowTests : UiTestContext
 {
     private static readonly Guid WfId = Guid.NewGuid();
 
@@ -82,7 +82,7 @@ public sealed class RunFlowTests : TestContext
 
     private IRenderedComponent<Designer> RenderLoaded()
     {
-        var cut = this.RenderComponent<Designer>(p => p.Add(x => x.Id, WfId.ToString()));
+        var cut = this.Render<Designer>(p => p.Add(x => x.Id, WfId.ToString()));
         cut.WaitForAssertion(() => cut.FindAll("[data-testid=run]").Should().NotBeEmpty());
         return cut;
     }
