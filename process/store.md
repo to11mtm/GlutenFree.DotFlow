@@ -65,6 +65,10 @@ a while; if they die, it is handed out again.
 SQLite needs both, write-ahead logging **and** one writer: colliding writers wait far longer than writing takes ([measured in DotFlow](../docs/architecture/performance-analysis.md)).
 Write-ahead logging keeps two more files beside the database. Copy the database while the server is stopped, and don't put it on a network drive.
 
+**Write-ahead logging needs a file on a local disk.** A SQLite database in memory has none and quietly keeps its own mode, and on a network drive it doesn't work. So a test of it, or
+of speed or crashes, has to use a file. Such a test makes a folder of its own for the file and deletes the whole folder at the end, also when a server was killed: next to the
+database there can be `-wal` and `-shm` files. A backup needs these too, or the server has to be stopped before.
+
 ## How fast
 
 `dotnet run -c Release --project process/Processes.Measure -- sqlite` (or `postgres`), 2026-12-27, one laptop, 200,000 tasks of which 4,000 are open. Postgres runs in a
