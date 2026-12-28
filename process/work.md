@@ -66,13 +66,13 @@ The link leads to `{PublicUrl}/tasks/{id}`. That page comes with step S7.
 
 ### Whom the server knows
 
-Names, addresses and groups. Signing in will fill this in (step S6). Until then, and for people who never signed in:
+Names, addresses and groups, from [signing in](sign-in.md) or from an administrator. On the command line:
 
 ```powershell
 dotnet run --project process/Processes.Api -- person set local:anna --name "Anna Berg" --email anna@example.com --groups local:data-owners
 ```
 
-`person list` shows them, and `person erase local:anna` removes name, address and groups. What Anna decided stays in the history, with the id only.
+Whoever [stands in](sign-in.md#being-away) for somebody gets a mail as well. `person list` shows the people, and `person erase local:anna` removes name, address and groups. What Anna decided stays in the history, with the id only.
 
 ## Reminders and who decides
 

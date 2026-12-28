@@ -29,11 +29,11 @@ internal sealed class MailSplitter(ProcessesDatabase database, Settings settings
     /// <param name="message">What happened.</param>
     /// <param name="known">The people who may be asked.</param>
     /// <returns>Those of them who are told.</returns>
-    public static IReadOnlyList<KnownPerson> Whom(IReadOnlyList<TaskEvent> events, MailMessage message, IReadOnlyList<KnownPerson> known)
+    public static IReadOnlyList<KnownPerson> Whom(IReadOnlyList<TaskEvent> events, MailMessage message, IReadOnlyList<(KnownPerson Person, IReadOnlyList<Seat> StandsInFor)> known)
     {
         var now = TaskState.From(events);
         var before = message.Version > 1 && message.Why != "reminded" ? TaskState.From(events.Take(message.Version - 1)) : null;
-        return [.. known.Where(p => p.Email is not null && CanDecide(now, p.Seat) && (before is null || !CanDecide(before, p.Seat)))];
+        return [.. known.Select(k => (k.Person, Actor: new Actor(k.Person.Seat, k.StandsInFor))).Where(k => k.Person.Email is not null && CanDecide(now, k.Actor) && (before is null || !CanDecide(before, k.Actor))).Select(k => k.Person)];
     }
 
     /// <inheritdoc/>
@@ -63,9 +63,9 @@ internal sealed class MailSplitter(ProcessesDatabase database, Settings settings
         return messages.Count;
     }
 
-    private static bool CanDecide(TaskState task, Seat seat)
+    private static bool CanDecide(TaskState task, Actor actor)
         => task.Status == Core.TaskStatus.Open
-            && task.Rules.Outcomes.Any(o => TaskDecisions.Answer(task, new Actor(seat, []), o.Key, "-", DateTimeOffset.UnixEpoch) is { Refused: null, Events.Count: > 0 });
+            && task.Rules.Outcomes.Any(o => TaskDecisions.Answer(task, actor, o.Key, "-", DateTimeOffset.UnixEpoch) is { Refused: null, Events.Count: > 0 });
 
     private async Task<IReadOnlyList<KnownPerson>> WhomAsync(OutgoingMessage message, MailMessage about, CancellationToken ct)
     {
@@ -74,13 +74,19 @@ internal sealed class MailSplitter(ProcessesDatabase database, Settings settings
             return [];
         }
 
-        var known = await new PeopleStore(database, message.Tenant).OfAsync(task.Task.Who, MostPeople, ct);
+        var people = new PeopleStore(database, message.Tenant);
+        var known = await people.OfAsync(task.Task.Who, MostPeople, ct: ct);
         if (known.Count >= MostPeople)
         {
             logger.LogWarning("More than {Most} people are asked about task {Task}. Only the first ones get a mail", MostPeople, message.Task);
         }
 
-        return Whom(task.Events, about, known);
+        // Whoever stands in for one of them gets one too, once.
+        var seats = known.ToDictionary(k => k.Seat.Person, k => k.Seat);
+        var deputies = (await people.DeputiesAsync(seats.Keys, time.GetUtcNow(), ct)).ToLookup(d => d.Deputy.Seat.Person);
+        var all = known.Concat(deputies.Select(d => d.First().Deputy)).DistinctBy(p => p.Seat.Person)
+            .Select(p => (p, (IReadOnlyList<Seat>)[.. deputies[p.Seat.Person].Select(d => seats[d.For])])).ToList();
+        return Whom(task.Events, about, all);
     }
 }
 
@@ -170,7 +176,7 @@ internal sealed class MailWorker(ProcessesDatabase database, Settings settings, 
         var to = TaskMessages.Read<MailToMessage>(message.Json);
         var person = new PersonRef(to.Provider, to.Id);
         if (await new TaskStore(database, message.Tenant).ReadAsync(message.Task, ct) is not { Task.HasEnded: false } task
-            || await new PeopleStore(database, message.Tenant).OfAsync(Audience.Of(person), 1, ct) is not [{ Email: not null } known]
+            || await new PeopleStore(database, message.Tenant).OfAsync(Audience.Of(person), 1, ct: ct) is not [{ Email: not null } known]
             || await catalog.GetAsync(message.Tenant, task.Task.Type, task.Task.TypeVersion, ct) is not { } type)
         {
             return null;

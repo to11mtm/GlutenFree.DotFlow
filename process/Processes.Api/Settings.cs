@@ -18,6 +18,9 @@ internal sealed class Settings(IConfiguration configuration)
     /// <summary>Gets whose tasks these are. One for now; the tables are ready for more.</summary>
     public string Tenant => configuration["Tenant"] is { Length: > 0 } tenant ? tenant : "default";
 
+    /// <summary>Gets where people find this service.</summary>
+    public Uri? PublicUrl => Uri.TryCreate(configuration["PublicUrl"], UriKind.Absolute, out var url) ? url : null;
+
     /// <summary>Gets the folder with task types that are published at the start.</summary>
     public string? TypesFolder => configuration["Types:Folder"] is { Length: > 0 } folder ? Path.GetFullPath(folder, AppContext.BaseDirectory) : null;
 

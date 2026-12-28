@@ -40,10 +40,10 @@ public sealed class ApiTests : IAsyncDisposable
     [Fact]
     public async Task EveryRoute_HasARule_AndRefusesStrangers()
     {
-        string[] open = ["/health/live", "/health/ready"];
+        string[] open = ["/health/live", "/health/ready", "/api/v1/sign-in", "/api/v1/sign-in/password", "/api/v1/sign-in/invitation", "/api/v1/sign-in/invitation/accept"];
         var client = this.server.CreateClient();
         var routes = this.server.Services.GetRequiredService<EndpointDataSource>().Endpoints.OfType<RouteEndpoint>().ToList();
-        routes.Should().HaveCountGreaterThan(18);
+        routes.Should().HaveCountGreaterThan(40);
         foreach (var route in routes)
         {
             var path = "/" + route.RoutePattern.RawText!.Trim('/');
@@ -56,7 +56,7 @@ public sealed class ApiTests : IAsyncDisposable
 
             route.Metadata.GetOrderedMetadata<IAuthorizeData>().Should().Contain(a => a.Policy != null, $"{path} needs a rule");
             var method = route.Metadata.GetMetadata<HttpMethodMetadata>()!.HttpMethods[0];
-            var (status, _) = await client.SendAsync(new HttpMethod(method), path.Replace("{id:guid}", Guid.NewGuid().ToString(), StringComparison.Ordinal).Replace("{name}", "x", StringComparison.Ordinal), method == "GET" ? null : new { });
+            var (status, _) = await client.SendAsync(new HttpMethod(method), path.Replace("{id:guid}", Guid.NewGuid().ToString(), StringComparison.Ordinal).Replace("{name}", "x", StringComparison.Ordinal).Replace("{person}", "local:x", StringComparison.Ordinal), method == "GET" ? null : new { });
             status.Should().Be(401, $"{method} {path}");
         }
     }
