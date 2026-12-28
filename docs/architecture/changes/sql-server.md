@@ -44,6 +44,26 @@ Signing in with Microsoft Entra isn't built in: the driver needs the package `Mi
 | Deadlocks | The server can end any statement to resolve one, and undoes it. `WorkflowDataConnectionFactory.RunAsync` runs the call again, up to 3 times |
 | Very long texts | Reading several megabytes of text is slow: 0.3 s for 6 MB. Setting the driver's switches `Switch.Microsoft.Data.SqlClient.UseCompatibilityProcessSni` and `…UseCompatibilityAsyncBehaviour` to `false` in `runtimeconfig.json` makes it 0.03 s. They apply to the whole process, so DotFlow leaves them |
 
+## Reading together
+
+Runs that start at the same time read their workflows and variables with shared queries, as in Postgres (`ReadQueue`). In SQL Server that needs
+three more rules, which are in `SharedReads`. They hold with `READ_COMMITTED_SNAPSHOT` on and off, so the stores don't ask which it is.
+
+| Rule | Why |
+| --- | --- |
+| A shared query never waits for a lock (`NOWAIT`). If it meets one, its keys are read one by one, outside the queue | With the setting off, each locked row would stop one of the few readers. With 12 of 2,000 workflows locked, a plain queue completed no read at all |
+| Rows are looked up, never searched for (`FORCESEEK`) | SQL Server 2019 scans a small table even for one id, and then waits for rows nobody asked for |
+| The ids are one parameter, a JSON array | Written into the statement, as `Contains` does, each combination is compiled anew. The queue was slower than none that way |
+
+8 readers with up to 10 keys each were the best or close to it in all cases. Measured with the stores, on a laptop with 2022:
+
+| Workflows read per second | One by one | Shared |
+| --- | ---: | ---: |
+| 128 callers | 18,000 | 44,000 |
+| 1 caller | 1,300 | 1,200 |
+
+The numbers are the same with the setting on and off.
+
 ## Database modules
 
 The provider keys are `sqlserver` (asks for the version), `sqlserver-2019`, `sqlserver-2022` and `sqlserver-2025`. See

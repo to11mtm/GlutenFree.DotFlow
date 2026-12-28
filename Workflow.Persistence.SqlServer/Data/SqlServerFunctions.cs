@@ -23,6 +23,22 @@ internal static class SqlServerFunctions
     public static DateTimeOffset ClockPlus(int seconds, int milliseconds) => throw new InvalidOperationException("For queries only.");
 
     /// <summary>
+    /// Whether an id is one of some. <c>Contains</c> would write the ids into the statement, and SQL Server would have to compile each one anew:
+    /// measured, that made reading several together slower than one by one.
+    /// </summary>
+    /// <param name="column">The column.</param>
+    /// <param name="ids">The ids, as a JSON array.</param>
+    /// <returns>Nothing outside a query.</returns>
+    [Sql.Expression("{0} IN (SELECT CAST([value] AS UNIQUEIDENTIFIER) FROM OPENJSON({1}))", ServerSideOnly = true, IsPredicate = true, Precedence = Precedence.Comparison)]
+    public static bool IsOneOf(Guid? column, string ids) => throw new InvalidOperationException("For queries only.");
+
+    /// <summary>A column that has a value in all rows in question, though it could be NULL.</summary>
+    /// <param name="column">The column.</param>
+    /// <returns>Nothing outside a query.</returns>
+    [Sql.Expression("{0}", ServerSideOnly = true, IsNullable = Sql.IsNullableType.NotNullable)]
+    public static Guid NotNull(Guid? column) => throw new InvalidOperationException("For queries only.");
+
+    /// <summary>
     /// Whether a JSON array of texts has all of some values. The lengths are compared too, because <c>=</c> ignores spaces at the end.
     /// </summary>
     /// <param name="column">The column. A row without an array has none of them.</param>

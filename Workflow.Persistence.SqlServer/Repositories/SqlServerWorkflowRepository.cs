@@ -27,6 +27,7 @@ public sealed class SqlServerWorkflowRepository : IWorkflowRepository
     private static readonly JsonSerializerOptions JsonOptions = WorkflowJsonOptions.Create();
 
     private readonly WorkflowDataConnectionFactory _factory;
+    private readonly SharedReads<Guid, WorkflowEntity, WorkflowDefinition?> _reads;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="SqlServerWorkflowRepository"/> class~ 🔌.
@@ -35,6 +36,7 @@ public sealed class SqlServerWorkflowRepository : IWorkflowRepository
     public SqlServerWorkflowRepository(WorkflowDataConnectionFactory factory)
     {
         _factory = factory ?? throw new ArgumentNullException(nameof(factory));
+        _reads = new SharedReads<Guid, WorkflowEntity, WorkflowDefinition?>(ReadActiveAsync, entity => entity is null ? null : DeserializeEntity(entity));
     }
 
     /// <inheritdoc/>
@@ -244,25 +246,21 @@ public sealed class SqlServerWorkflowRepository : IWorkflowRepository
         => SetActiveAsync(id, active: true, change, AuditActions.WorkflowRestore, ct);
 
     /// <inheritdoc/>
-    public async Task<WorkflowDefinition?> GetByIdAsync(Guid id, CancellationToken ct = default)
-        => await GetByIdAsync(id, includeDeleted: false, ct).ConfigureAwait(false);
+    /// <remarks>Every start of a run reads its workflow, twice, so those of runs that start at the same time are read together.</remarks>
+    public Task<WorkflowDefinition?> GetByIdAsync(Guid id, CancellationToken ct = default) => _reads.ReadAsync(id, ct);
 
     /// <inheritdoc/>
     public async Task<WorkflowDefinition?> GetByIdAsync(Guid id, bool includeDeleted, CancellationToken ct = default)
     {
-        return await _factory.RunAsync(
-            async db =>
-            {
-                var query = db.Workflows.Where(w => w.Id == id);
-                if (!includeDeleted)
-                {
-                    query = query.Where(w => w.IsActive);
-                }
+        if (!includeDeleted)
+        {
+            return await GetByIdAsync(id, ct).ConfigureAwait(false);
+        }
 
-                var entity = await query.FirstOrDefaultAsync(token: ct).ConfigureAwait(false);
-                return entity is null ? null : DeserializeEntity(entity);
-            },
+        var entity = await _factory.RunAsync(
+            db => db.Workflows.FirstOrDefaultAsync(w => w.Id == id, token: ct),
             ct).ConfigureAwait(false);
+        return entity is null ? null : DeserializeEntity(entity);
     }
 
     /// <inheritdoc/>
@@ -349,6 +347,23 @@ public sealed class SqlServerWorkflowRepository : IWorkflowRepository
     }
 
     // ── Helpers ──────────────────────────────────────────────────────────────
+
+    private Task<IReadOnlyDictionary<Guid, WorkflowEntity>> ReadActiveAsync(IReadOnlyList<Guid> ids, bool wait)
+    {
+        var wanted = JsonSerializer.Serialize(ids);
+        return _factory.RunAsync<IReadOnlyDictionary<Guid, WorkflowEntity>>(
+            async db =>
+            {
+                // Looked up by the key: a scan of a small table would meet the locks of all others.
+                var workflows = db.Workflows.AsSqlServer().WithForceSeek();
+                workflows = wait ? workflows : workflows.WithNoWait();
+                return await workflows
+                    .Where(w => SqlServerFunctions.IsOneOf(w.Id, wanted) && w.IsActive)
+                    .ToDictionaryAsync(w => w.Id)
+                    .ConfigureAwait(false);
+            },
+            CancellationToken.None);
+    }
 
     private async Task<bool> SetActiveAsync(Guid id, bool active, ChangeContext? change, string action, CancellationToken ct)
     {

@@ -30,9 +30,10 @@ public sealed class SqlServerRoundTripTests : IClassFixture<SqlServerWithText>
     // Once, because the driver's listener keeps every observer it was given.
     static SqlServerRoundTripTests() => DiagnosticListener.AllListeners.Subscribe(new Commands());
 
+    private readonly SqlServerWithText server;
     private readonly IPersistenceProvider provider;
 
-    public SqlServerRoundTripTests(SqlServerWithText server) => this.provider = server.Provider;
+    public SqlServerRoundTripTests(SqlServerWithText server) => (this.server, this.provider) = (server, server.Provider);
 
     [Fact]
     public async Task Reading_and_writing_variables()
@@ -53,6 +54,86 @@ public sealed class SqlServerRoundTripTests : IClassFixture<SqlServerWithText>
 
         await save.Should().ThrowAsync<SqlException>();
         (await this.provider.Variables.GetAllVariablesAsync(scope)).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Runs_that_start_at_the_same_time_share_what_they_read()
+    {
+        var ids = new List<Guid>();
+        for (var i = 0; i < 100; i++)
+        {
+            ids.Add(await this.WorkflowAsync($"w{i}"));
+            await this.provider.Variables.SetVariableAsync(VariableScope.ForWorkflow(ids[i]), "v", i);
+        }
+
+        await this.provider.Variables.SetVariableAsync(VariableScope.Global, "shared", "g");
+
+        WorkflowDefinition?[] workflows = Array.Empty<WorkflowDefinition?>();
+        (await CommandsAsync(async () => workflows = await Task.WhenAll(ids.Concat(ids).Select(id => this.provider.Workflows.GetByIdAsync(id)))))
+            .Should().BeLessThan(40, "200 calls");
+        workflows.Select(w => w!.Name).Should().Equal(Enumerable.Range(0, 200).Select(i => $"w{i % 100}"));
+
+        IReadOnlyDictionary<string, object?>[] variables = Array.Empty<IReadOnlyDictionary<string, object?>>();
+        (await CommandsAsync(async () => variables = await Task.WhenAll(
+            ids.SelectMany(id => new[] { VariableScope.Global, VariableScope.ForWorkflow(id) }).Select(s => this.provider.Variables.GetAllVariablesAsync(s)))))
+            .Should().BeLessThan(40, "200 calls");
+        for (var i = 0; i < 100; i++)
+        {
+            variables[2 * i]["shared"]!.ToString().Should().Be("g");
+            variables[(2 * i) + 1].Should().ContainSingle().Which.Value!.ToString().Should().Be(i.ToString());
+        }
+    }
+
+    [Fact]
+    public async Task A_workflow_that_cannot_be_read_fails_nobody_else()
+    {
+        var ids = new List<Guid>();
+        for (var i = 0; i < 40; i++)
+        {
+            ids.Add(await this.WorkflowAsync($"w{i}"));
+        }
+
+        await this.server.ExecuteAsync($"UPDATE workflows SET definition = '\"no workflow\"' WHERE id = '{ids[30]}'");
+
+        var calls = ids.Select(id => this.provider.Workflows.GetByIdAsync(id)).ToArray();
+
+        await calls[30].Invoking(c => c).Should().ThrowAsync<System.Text.Json.JsonException>();
+        (await Task.WhenAll(calls.Where((_, i) => i != 30))).Should().OnlyContain(w => w != null);
+    }
+
+    /// <summary>
+    /// Where reading waits for writing: many locked rows hold up only those who want them. More rows than the queue has readers, or this proves nothing.
+    /// </summary>
+    [Fact]
+    public async Task Rows_that_somebody_is_changing_hold_up_nobody_else()
+    {
+        var ids = new List<Guid>();
+        for (var i = 0; i < 60; i++)
+        {
+            ids.Add(await this.WorkflowAsync($"w{i}"));
+            await this.provider.Variables.SetVariableAsync(VariableScope.ForWorkflow(ids[i]), "v", i);
+        }
+
+        await using var other = new SqlConnection(this.server.ConnectionString);
+        await other.OpenAsync();
+        await using var change = (SqlTransaction)await other.BeginTransactionAsync();
+        await using (var command = other.CreateCommand())
+        {
+            command.Transaction = change;
+            command.CommandText = string.Join(' ', ids.Take(20).Select(id => $"UPDATE workflows SET name = 'new' WHERE id = '{id}'; UPDATE variables SET value = '\"new\"' WHERE scope_id = '{id}';"));
+            await command.ExecuteNonQueryAsync();
+        }
+
+        var workflows = ids.Select(id => this.provider.Workflows.GetByIdAsync(id)).ToArray();
+        var variables = ids.Select(id => this.provider.Variables.GetAllVariablesAsync(VariableScope.ForWorkflow(id))).ToArray();
+
+        (await Task.WhenAll(workflows.Skip(20)).WaitAsync(TimeSpan.FromSeconds(10))).Should().OnlyContain(w => w != null);
+        (await Task.WhenAll(variables.Skip(20)).WaitAsync(TimeSpan.FromSeconds(10))).Should().OnlyContain(v => v.Count == 1);
+        workflows.Take(20).Concat<Task>(variables.Take(20)).Should().OnlyContain(t => !t.IsCompleted, "they wait for what is being saved");
+
+        await change.CommitAsync();
+        (await Task.WhenAll(variables.Take(20)).WaitAsync(TimeSpan.FromSeconds(10))).Select(v => v["v"]!.ToString()).Should().OnlyContain(v => v == "new");
+        (await Task.WhenAll(workflows).WaitAsync(TimeSpan.FromSeconds(10))).Should().OnlyContain(w => w != null);
     }
 
     [Fact]
@@ -124,6 +205,9 @@ public sealed class SqlServerRoundTripTests : IClassFixture<SqlServerWithText>
         Current.Value = null;
         return counter.Count;
     }
+
+    private Task<Guid> WorkflowAsync(string name) => this.provider.Workflows.CreateAsync(new WorkflowDefinition(
+        Guid.Empty, name, null, new Version(1, 0), Arr<NodeDefinition>.Empty, Arr<ConnectionDefinition>.Empty, HashMap<string, VariableDefinition>.Empty));
 
     private Task<Guid> RunAsync(Guid workflow, string? callback) => this.provider.ExecutionHistory.CreateExecutionAsync(new ExecutionRecord(
         Guid.NewGuid(), workflow, ExecutionState.Running, DateTimeOffset.UtcNow, Request: new RunRequest(Callback: callback)));

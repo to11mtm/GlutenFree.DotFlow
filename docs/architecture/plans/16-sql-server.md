@@ -40,6 +40,7 @@ other connection, not even an idle one: *probed*, it otherwise waits without end
 | The database's clock | `clock_timestamp()` | `SYSUTCDATETIME()`. It is read when a statement starts, so a statement that had to wait sees an older time: a lease can look valid for longer, never expired too early |
 | Times | `timestamptz` | `datetimeoffset(7)`, always UTC. It keeps all digits of .NET |
 | Node record queue | `PostgresException`, not transient | `SqlException` of class 11 to 16 that isn't a timeout, deadlock or lock timeout. `BulkCopyType.MultipleRows`; *probed*, `SqlBulkCopy` is slower for 100 rows (30 ms against 18). 4 writers: with 128 runs at once 6,000 records per second, with 8 it was 4,300 |
+| Shared reads (`ReadQueue`) | `ReadQueue` alone | With `NOWAIT`, `FORCESEEK` and the ids as one parameter: [why](../changes/sql-server.md#reading-together) |
 | Deadlock victim (1205) | rare | The same lock order. The server has undone everything then, so the store runs the whole transaction again, at most 3 times |
 
 ### Text columns

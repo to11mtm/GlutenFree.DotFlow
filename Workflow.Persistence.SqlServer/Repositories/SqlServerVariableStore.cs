@@ -11,6 +11,7 @@ using System.Text;
 using System.Text.Json;
 using LinqToDB;
 using LinqToDB.Data;
+using LinqToDB.DataProvider.SqlServer;
 using Workflow.Persistence.Abstractions;
 using Workflow.Persistence.Models;
 using Workflow.Persistence.SqlServer.Data;
@@ -29,6 +30,7 @@ public sealed class SqlServerVariableStore : IVariableStore
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
     private readonly WorkflowDataConnectionFactory _factory;
+    private readonly SharedReads<(string Kind, Guid? Id), List<VariableEntity>, IReadOnlyDictionary<string, object?>> _reads;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="SqlServerVariableStore"/> class~ 🔌.
@@ -37,6 +39,7 @@ public sealed class SqlServerVariableStore : IVariableStore
     public SqlServerVariableStore(WorkflowDataConnectionFactory factory)
     {
         _factory = factory ?? throw new ArgumentNullException(nameof(factory));
+        _reads = new SharedReads<(string Kind, Guid? Id), List<VariableEntity>, IReadOnlyDictionary<string, object?>>(ReadScopesAsync, ToValues);
     }
 
     /// <inheritdoc/>
@@ -233,38 +236,58 @@ public sealed class SqlServerVariableStore : IVariableStore
     }
 
     /// <inheritdoc/>
-    public async Task<IReadOnlyDictionary<string, object?>> GetAllVariablesAsync(
-        VariableScope scope,
-        CancellationToken ct = default)
-    {
-        return await _factory.RunAsync(
-            async db =>
-            {
-                var (scopeKind, scopeId) = GetScopeColumns(scope);
-
-                // One statement, also so that all values are from the same moment. An index has the versions.
-                var latest = db.Variables
-                    .Where(v => v.ScopeKind == scopeKind && v.ScopeId == scopeId)
-                    .GroupBy(v => v.Name)
-                    .Select(g => new { Name = g.Key, Version = g.Max(v => v.Version) });
-                var entities = await db.Variables
-                    .Where(v => v.ScopeKind == scopeKind && v.ScopeId == scopeId)
-                    .Join(latest, v => new { v.Name, v.Version }, l => new { l.Name, l.Version }, (v, _) => v)
-                    .ToListAsync(token: ct)
-                    .ConfigureAwait(false);
-
-                var result = new Dictionary<string, object?>();
-                foreach (var entity in entities)
-                {
-                    result[entity.Name] = entity.Value is null ? null : JsonSerializer.Deserialize<object?>(entity.Value, JsonOptions);
-                }
-
-                return result;
-            },
-            ct).ConfigureAwait(false);
-    }
+    /// <remarks>Every run reads the global variables and those of its workflow, so those of runs that start at the same time are read together.</remarks>
+    public Task<IReadOnlyDictionary<string, object?>> GetAllVariablesAsync(VariableScope scope, CancellationToken ct = default)
+        => _reads.ReadAsync(GetScopeColumns(scope), ct);
 
     // ── Helpers ──────────────────────────────────────────────────────────────
+
+    // A query for each kind of scope. One for all of them couldn't use the index well, because global variables have no scope id.
+    private Task<IReadOnlyDictionary<(string Kind, Guid? Id), List<VariableEntity>>> ReadScopesAsync(IReadOnlyList<(string Kind, Guid? Id)> scopes, bool wait)
+        => _factory.RunAsync<IReadOnlyDictionary<(string Kind, Guid? Id), List<VariableEntity>>>(
+            async db =>
+            {
+                // Looked up by the scope: a scan of a small table would meet the locks of all others.
+                var all = db.Variables.AsSqlServer().WithForceSeek();
+                all = wait ? all : all.WithNoWait();
+                var found = new List<VariableEntity>();
+                foreach (var scopesOfKind in scopes.GroupBy(s => s.Kind))
+                {
+                    var kind = scopesOfKind.Key;
+                    var ids = scopesOfKind.Where(s => s.Id is not null).Select(s => s.Id!.Value).ToArray();
+                    var wanted = JsonSerializer.Serialize(ids);
+                    var variables = ids.Length == 0
+                        ? all.Where(v => v.ScopeKind == kind && v.ScopeId == null)
+                        : all.Where(v => v.ScopeKind == kind && SqlServerFunctions.IsOneOf(v.ScopeId, wanted));
+                    found.AddRange(await LatestOf(variables, ids.Length == 0).ToListAsync().ConfigureAwait(false));
+                }
+
+                return found.GroupBy(v => (v.ScopeKind, v.ScopeId)).ToDictionary(g => g.Key, g => g.ToList());
+            },
+            CancellationToken.None);
+
+    // The latest version of each. It looks at the table twice, and without READ_COMMITTED_SNAPSHOT something can be saved in between. That does no harm:
+    // versions are only added, so the one found first is still there, unless the variable was deleted.
+    private static IQueryable<VariableEntity> LatestOf(IQueryable<VariableEntity> variables, bool withoutId)
+    {
+        if (withoutId)
+        {
+            // Only the name tells them apart: comparing the ids would find nothing, as they are NULL.
+            var latest = variables.GroupBy(v => v.Name).Select(g => new { Name = g.Key, Version = g.Max(v => v.Version) });
+            return variables.Join(latest, v => new { v.Name, v.Version }, l => new { l.Name, l.Version }, (v, _) => v);
+        }
+
+        // They all have one here. Unless told so, linq2db also compares for NULL, which gets in the way of the index.
+        var latestById = variables
+            .GroupBy(v => new { Id = SqlServerFunctions.NotNull(v.ScopeId), v.Name })
+            .Select(g => new { g.Key.Id, g.Key.Name, Version = g.Max(v => v.Version) });
+        return variables.Join(latestById, v => new { Id = SqlServerFunctions.NotNull(v.ScopeId), v.Name, v.Version }, l => new { l.Id, l.Name, l.Version }, (v, _) => v);
+    }
+
+    private static IReadOnlyDictionary<string, object?> ToValues(List<VariableEntity>? variables)
+        => (variables ?? new List<VariableEntity>()).ToDictionary(
+            v => v.Name,
+            v => v.Value is null ? null : JsonSerializer.Deserialize<object?>(v.Value, JsonOptions));
 
     // Locks variables until the end of the transaction, also those that have no row yet. In the order of the locks, so that two calls with
     // some of the same names can't block each other for good. SQL, because these locks are taken by a procedure, and one round trip is
