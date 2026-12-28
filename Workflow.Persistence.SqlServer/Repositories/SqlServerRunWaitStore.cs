@@ -72,6 +72,7 @@ public sealed class SqlServerRunWaitStore : IRunWaitStore
                     .Set(o => o.Owner, IRunWaitStore.ParkedOwner)
                     .Set(o => o.Checkpoint, run.Checkpoint)
                     .Set(o => o.Sequence, run.Sequence)
+                    .Set(o => o.JustTaken, false)
                     .Set(o => o.UpdatedAt, () => SqlServerFunctions.Clock())
                     .UpdateAsync(token: ct)
                     .ConfigureAwait(false) == 0)
@@ -167,6 +168,16 @@ public sealed class SqlServerRunWaitStore : IRunWaitStore
                 }
 
                 var outcome = await ReadAsync(db, id, nodeId, ct).ConfigureAwait(false);
+                if (outcome.State != WaitState.Open)
+                {
+                    // From here on the caller can start steps, so the run can't be put back any more.
+                    await db.ExecutionOwners
+                        .Where(o => o.ExecutionId == id && o.JustTaken)
+                        .Set(o => o.JustTaken, false)
+                        .UpdateAsync(token: ct)
+                        .ConfigureAwait(false);
+                }
+
                 await tx.CommitAsync(ct).ConfigureAwait(false);
                 return outcome;
             },
@@ -185,6 +196,7 @@ public sealed class SqlServerRunWaitStore : IRunWaitStore
                     || await db.ExecutionOwners
                         .Where(o => o.ExecutionId == id && o.Owner == IRunWaitStore.ParkedOwner)
                         .Set(o => o.Owner, owner)
+                        .Set(o => o.JustTaken, true)
                         .Set(o => o.UpdatedAt, () => SqlServerFunctions.Clock())
                         .UpdateAsync(token: ct)
                         .ConfigureAwait(false) == 0)
@@ -209,8 +221,9 @@ public sealed class SqlServerRunWaitStore : IRunWaitStore
                 await using var tx = await db.BeginTransactionAsync(ct).ConfigureAwait(false);
                 if (await LockRunAsync(db, id, ct).ConfigureAwait(false) != Running
                     || await db.ExecutionOwners
-                        .Where(o => o.ExecutionId == id && o.Owner == owner && o.Checkpoint != null)
+                        .Where(o => o.ExecutionId == id && o.Owner == owner && o.JustTaken)
                         .Set(o => o.Owner, IRunWaitStore.ParkedOwner)
+                        .Set(o => o.JustTaken, false)
                         .Set(o => o.UpdatedAt, () => SqlServerFunctions.Clock())
                         .UpdateAsync(token: ct)
                         .ConfigureAwait(false) == 0)

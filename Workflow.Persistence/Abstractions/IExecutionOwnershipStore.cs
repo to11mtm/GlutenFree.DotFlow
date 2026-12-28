@@ -45,10 +45,12 @@ public interface IExecutionOwnershipStore
 /// <param name="Resumable">Whether the workflow opted in to resume after a node failure.</param>
 /// <param name="Sequence">Sequence of the stored checkpoint; 0 when there is none.</param>
 /// <param name="Checkpoint">The encrypted checkpoint, when loaded and present.</param>
+/// <param name="JustTaken">Whether the owner took it after a wait and hasn't learned yet how the wait ended. So it has begun nothing.</param>
 public sealed record ExecutionOwnership(
     Guid ExecutionId,
     Guid WorkflowId,
     string Owner,
     bool Resumable,
     long Sequence,
-    byte[]? Checkpoint);
+    byte[]? Checkpoint,
+    bool JustTaken = false);
