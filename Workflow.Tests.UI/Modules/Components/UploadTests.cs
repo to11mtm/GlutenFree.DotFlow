@@ -20,7 +20,7 @@ using Xunit;
 /// <summary>
 /// ⬆️ Phase 3.6.2 — bUnit tests for the module upload dialog (file select + validation feedback)~ ✨.
 /// </summary>
-public sealed class UploadTests : TestContext
+public sealed class UploadTests : UiTestContext
 {
     public UploadTests() => this.JSInterop.Mode = JSRuntimeMode.Loose;
 
@@ -33,7 +33,7 @@ public sealed class UploadTests : TestContext
     }
 
     private IRenderedComponent<UploadDialog> Render(FakeHttpMessageHandler handler, System.Action? onUploaded = null)
-        => this.RenderComponent<UploadDialog>(p => p
+        => this.Render<UploadDialog>(p => p
             .Add(x => x.Modules, new ModulesClient(handler.CreateClient()))
             .Add(x => x.OnUploaded, () => onUploaded?.Invoke()));
 

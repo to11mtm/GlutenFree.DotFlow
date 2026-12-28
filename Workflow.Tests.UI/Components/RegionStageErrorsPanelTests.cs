@@ -23,7 +23,7 @@ using Xunit;
 /// on continue / an error handler, and see what retry does for this kind of stage. The execution
 /// detail's node inspector shows why a stage was skipped.
 /// </summary>
-public sealed class RegionStageErrorsPanelTests : TestContext
+public sealed class RegionStageErrorsPanelTests : UiTestContext
 {
     public RegionStageErrorsPanelTests()
     {
@@ -57,7 +57,7 @@ public sealed class RegionStageErrorsPanelTests : TestContext
     }
 
     private IRenderedComponent<PropertiesPanel> Render(DesignerDocument doc, CommandStack cmd, SelectionState sel)
-        => this.RenderComponent<PropertiesPanel>(p => p.Add(x => x.Document, doc).Add(x => x.Selection, sel).Add(x => x.Commands, cmd));
+        => this.Render<PropertiesPanel>(p => p.Add(x => x.Document, doc).Add(x => x.Selection, sel).Add(x => x.Commands, cmd));
 
     [Theory]
     [InlineData("mix", true)]
@@ -125,7 +125,7 @@ public sealed class RegionStageErrorsPanelTests : TestContext
             new("sink", "Skipped", DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, 0, null, null, null, null, null) { SkipReason = "skipped: upstream stage 'mix' failed" },
         };
 
-        var cut = this.RenderComponent<NodeInspector>(p => p.Add(x => x.Nodes, records));
+        var cut = this.Render<NodeInspector>(p => p.Add(x => x.Nodes, records));
         cut.Find("[data-testid=node-sink]").Click();
 
         cut.Find("[data-testid=node-skip-reason]").TextContent.Should().Contain("upstream stage 'mix' failed");

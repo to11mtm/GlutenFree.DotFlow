@@ -16,7 +16,7 @@ using Xunit;
 /// <summary>
 /// 📖 Phase 3.6.1 — bUnit tests for the generated documentation drawer~ ✨.
 /// </summary>
-public sealed class DocsDrawerTests : TestContext
+public sealed class DocsDrawerTests : UiTestContext
 {
     private static JsonElement El(string j) => JsonDocument.Parse(j).RootElement.Clone();
 
@@ -35,7 +35,7 @@ public sealed class DocsDrawerTests : TestContext
     [Fact]
     public void Drawer_RendersSchema_FromDetails()
     {
-        var cut = this.RenderComponent<ModuleDocsDrawer>(p => p.Add(x => x.Doc, Doc()));
+        var cut = this.Render<ModuleDocsDrawer>(p => p.Add(x => x.Doc, Doc()));
 
         cut.Find("[data-testid=drawer-name]").TextContent.Should().Be("Script");
         cut.Find("[data-testid=drawer-state]").TextContent.Should().Contain("enabled");
@@ -48,7 +48,7 @@ public sealed class DocsDrawerTests : TestContext
     [Fact]
     public void Drawer_ShowsVersionsAndDeps()
     {
-        var cut = this.RenderComponent<ModuleDocsDrawer>(p => p.Add(x => x.Doc, Doc()));
+        var cut = this.Render<ModuleDocsDrawer>(p => p.Add(x => x.Doc, Doc()));
 
         cut.Find("[data-testid='dep-builtin.log']").Should().NotBeNull();
         cut.Find("[data-testid='ver-1.0.0']").TextContent.Should().Contain("active");
@@ -59,7 +59,7 @@ public sealed class DocsDrawerTests : TestContext
     public void Drawer_Close_RaisesCallback()
     {
         var closed = false;
-        var cut = this.RenderComponent<ModuleDocsDrawer>(p => p
+        var cut = this.Render<ModuleDocsDrawer>(p => p
             .Add(x => x.Doc, Doc())
             .Add(x => x.OnClose, () => closed = true));
 

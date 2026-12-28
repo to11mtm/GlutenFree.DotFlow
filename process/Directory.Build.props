@@ -4,8 +4,9 @@
     <PropertyGroup>
         <Product>DotFlow process solution</Product>
         <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
-        <!-- Internal types and tests explain themselves where they need to; small records that belong together share a file. -->
-        <NoWarn>$(NoWarn);SA1600;SA1633;SA1649;SA1202;CA1032;CA1064;CA1308</NoWarn>
+        <!-- Internal types and tests explain themselves where they need to; small records that belong together share a file.
+             CA2007: nothing here runs where the thread matters. -->
+        <NoWarn>$(NoWarn);SA1133;SA1600;SA1633;SA1649;SA1202;CA1032;CA2007;CA1064;CA1308</NoWarn>
         <Description>Approvals and business processes on top of DotFlow.</Description>
     </PropertyGroup>
     <ItemGroup>

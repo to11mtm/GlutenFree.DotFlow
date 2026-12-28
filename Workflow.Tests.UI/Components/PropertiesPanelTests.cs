@@ -18,7 +18,7 @@ using Xunit;
 /// <summary>
 /// 🧪 Phase 3.3.b.3 — Properties panel + editor matrix + JSON-value + Monaco-fallback specs~ ✨.
 /// </summary>
-public sealed class PropertiesPanelTests : TestContext
+public sealed class PropertiesPanelTests : UiTestContext
 {
     public PropertiesPanelTests()
     {
@@ -48,7 +48,7 @@ public sealed class PropertiesPanelTests : TestContext
     }
 
     private IRenderedComponent<PropertiesPanel> Render(DesignerDocument doc, SelectionState sel, CommandStack cmd)
-        => this.RenderComponent<PropertiesPanel>(p => p
+        => this.Render<PropertiesPanel>(p => p
             .Add(x => x.Document, doc)
             .Add(x => x.Selection, sel)
             .Add(x => x.Commands, cmd));
@@ -58,7 +58,7 @@ public sealed class PropertiesPanelTests : TestContext
         SelectionState sel,
         CommandStack cmd,
         IReadOnlyCollection<string>? globals)
-        => this.RenderComponent<PropertiesPanel>(p => p
+        => this.Render<PropertiesPanel>(p => p
             .Add(x => x.Document, doc)
             .Add(x => x.Selection, sel)
             .Add(x => x.Commands, cmd)
@@ -604,7 +604,7 @@ public sealed class PropertiesPanelTests : TestContext
     public void CodeEditor_MonacoLoadFails_UsesTextareaFallback()
     {
         // Loose JS interop returns default(false) for the Monaco create call → textarea stays.
-        var cut = this.RenderComponent<CodeEditor>(p => p
+        var cut = this.Render<CodeEditor>(p => p
             .Add(x => x.Value, "return 1;")
             .Add(x => x.Language, "javascript"));
 
@@ -656,7 +656,7 @@ public sealed class PropertiesPanelTests : TestContext
             ["connectionId"] = El("\"pg-main\""),
             ["compiledAssemblyKey"] = El("\"compiled-modules/abc.dll\""),
         });
-        cut.SetParametersAndRender(p => p.Add(x => x.Document, doc));
+        cut.Render(p => p.Add(x => x.Document, doc));
 
         doc.FindNode("n1")!.Properties["userCode"].GetString().Should().Be("return db.orders.ToList();");
         doc.FindNode("n1")!.Properties["compiledAssemblyKey"].GetString().Should().Be("compiled-modules/abc.dll");

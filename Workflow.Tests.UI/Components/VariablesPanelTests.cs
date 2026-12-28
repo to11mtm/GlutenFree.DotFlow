@@ -18,7 +18,7 @@ using Workflow.UI.Client.Designer.State.Commands;
 /// 💾 Phase 3.5 (V1.3–V1.7) — the workflow variables panel: declaring, editing, renaming with
 /// reference rewrites, and undo/redo.
 /// </summary>
-public class VariablesPanelTests : TestContext
+public class VariablesPanelTests : UiTestContext
 {
     private static JsonElement Json(string raw) => JsonDocument.Parse(raw).RootElement.Clone();
 
@@ -29,7 +29,7 @@ public class VariablesPanelTests : TestContext
     }
 
     private IRenderedComponent<VariablesPanel> Render(DesignerDocument doc, CommandStack commands)
-        => this.RenderComponent<VariablesPanel>(p => p
+        => this.Render<VariablesPanel>(p => p
             .Add(c => c.Document, doc)
             .Add(c => c.Commands, commands));
 

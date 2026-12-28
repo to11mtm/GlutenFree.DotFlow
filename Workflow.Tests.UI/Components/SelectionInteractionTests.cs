@@ -16,7 +16,7 @@ using Xunit;
 /// <summary>
 /// 🧪 Phase 3.3.b.1 — Selection + node-move interaction specs via CanvasView~ ✨.
 /// </summary>
-public sealed class SelectionInteractionTests : TestContext
+public sealed class SelectionInteractionTests : UiTestContext
 {
     public SelectionInteractionTests()
     {
@@ -33,7 +33,7 @@ public sealed class SelectionInteractionTests : TestContext
     }
 
     private IRenderedComponent<CanvasView> Render(DesignerDocument doc, SelectionState sel, CommandStack cmd)
-        => this.RenderComponent<CanvasView>(p => p
+        => this.Render<CanvasView>(p => p
             .Add(x => x.Document, doc)
             .Add(x => x.Selection, sel)
             .Add(x => x.Commands, cmd));

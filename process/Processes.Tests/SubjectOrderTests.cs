@@ -78,10 +78,10 @@ public sealed class SubjectOrderTests
         var next = Task(order: 2, open: false);
         var first = Guid.NewGuid();
 
-        SubjectOrder.Next(rule, [new(first, story.Task), next]).Should().BeNull();
+        SubjectOrder.Next(rule, [SubjectTask.Of(first, story.Task), next]).Should().BeNull();
         story.Do(t => TaskDecisions.FinishWork(t, Start));
         story.Do(t => TaskDecisions.FinishWork(t, Start)).Should().Be(Result.Nothing);
-        SubjectOrder.Next(rule, [new(first, story.Task), next]).Should().Be(next.Id);
+        SubjectOrder.Next(rule, [SubjectTask.Of(first, story.Task), next]).Should().Be(next.Id);
     }
 
     [Fact]
@@ -90,9 +90,9 @@ public sealed class SubjectOrderTests
         var rejected = Task(order: 1, decide: "reject");
         var next = Task(order: 2, open: false);
         SubjectOrder.Next(InOrder with { WaitForTheWork = true }, [rejected, next]).Should().Be(next.Id);
-        SubjectOrder.StoppedBy(InOrder, rejected.Task, [rejected, next]).Should().BeEmpty();
-        SubjectOrder.StoppedBy(InOrder with { StopAfterRejection = true }, rejected.Task, [rejected, next]).Should().Equal(next.Id);
-        SubjectOrder.StoppedBy(InOrder with { StopAfterRejection = true }, Task(decide: "approve").Task, [next]).Should().BeEmpty();
+        SubjectOrder.StoppedBy(InOrder, rejected, [rejected, next]).Should().BeEmpty();
+        SubjectOrder.StoppedBy(InOrder with { StopAfterRejection = true }, rejected, [rejected, next]).Should().Equal(next.Id);
+        SubjectOrder.StoppedBy(InOrder with { StopAfterRejection = true }, Task(decide: "approve"), [next]).Should().BeEmpty();
     }
 
     [Fact]
@@ -127,7 +127,7 @@ public sealed class SubjectOrderTests
             var rule = new SameSubject(kind);
             var stories = new Dictionary<Guid, Story>();
             var opened = new List<long>();
-            List<SubjectTask> All() => [.. stories.Select(s => new SubjectTask(s.Key, s.Value.Task))];
+            List<SubjectTask> All() => [.. stories.Select(s => SubjectTask.Of(s.Key, s.Value.Task))];
             foreach (var order in Enumerable.Range(1, 8).OrderBy(_ => random.Next()))
             {
                 var plan = SubjectOrder.Arrive(rule, true, order, All());
@@ -145,7 +145,7 @@ public sealed class SubjectOrderTests
                     }
                 }
 
-                All().Count(t => t.Task.Status == TaskStatus.Open).Should().BeLessThanOrEqualTo(1);
+                All().Count(t => t.Status == TaskStatus.Open).Should().BeLessThanOrEqualTo(1);
                 if (random.Next(2) == 0 && stories.Values.FirstOrDefault(s => s.Task.Status == TaskStatus.Open) is { } current)
                 {
                     current.Answer(As(Anna), "approve");
@@ -169,6 +169,6 @@ public sealed class SubjectOrderTests
             story.Answer(As(Anna), decide);
         }
 
-        return new SubjectTask(Guid.NewGuid(), story.Task);
+        return SubjectTask.Of(Guid.NewGuid(), story.Task);
     }
 }

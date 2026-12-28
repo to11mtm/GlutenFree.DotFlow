@@ -21,7 +21,7 @@ using Xunit;
 /// <summary>
 /// 🌍 Phase 3.5 (V9.2/V9.3) — the admin-gated global variables panel in Settings.
 /// </summary>
-public sealed class GlobalVariablesPanelTests : TestContext
+public sealed class GlobalVariablesPanelTests : UiTestContext
 {
     public GlobalVariablesPanelTests()
     {
@@ -33,7 +33,7 @@ public sealed class GlobalVariablesPanelTests : TestContext
     {
         var handler = new FakeHttpMessageHandler(respond);
         this.Services.AddSingleton(new VariablesClient(handler.CreateClient()));
-        return this.RenderComponent<GlobalVariablesPanel>();
+        return this.Render<GlobalVariablesPanel>();
     }
 
     private static HttpResponseMessage Ok(string json)

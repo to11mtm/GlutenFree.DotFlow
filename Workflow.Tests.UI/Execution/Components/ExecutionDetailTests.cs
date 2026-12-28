@@ -24,7 +24,7 @@ using Xunit;
 /// <summary>
 /// 🔎 Phase 3.5.3 — bUnit tests for the execution detail page + node inspector~ ✨.
 /// </summary>
-public sealed class ExecutionDetailTests : TestContext
+public sealed class ExecutionDetailTests : UiTestContext
 {
     public ExecutionDetailTests()
     {
@@ -73,7 +73,7 @@ public sealed class ExecutionDetailTests : TestContext
         var wf = Guid.NewGuid();
         this.UseHandler(id, wf, "Failed");
 
-        var cut = this.RenderComponent<ExecutionDetail>(p => p.Add(x => x.ExecutionId, id.ToString()));
+        var cut = this.Render<ExecutionDetail>(p => p.Add(x => x.ExecutionId, id.ToString()));
 
         cut.WaitForAssertion(() =>
         {
@@ -96,7 +96,7 @@ public sealed class ExecutionDetailTests : TestContext
             Content = new StringContent(req.RequestUri!.AbsolutePath.EndsWith("/nodes") ? NodesJson : detail),
         }).CreateClient()));
 
-        var cut = this.RenderComponent<ExecutionDetail>(p => p.Add(x => x.ExecutionId, id.ToString()));
+        var cut = this.Render<ExecutionDetail>(p => p.Add(x => x.ExecutionId, id.ToString()));
 
         cut.WaitForAssertion(() =>
         {
@@ -113,7 +113,7 @@ public sealed class ExecutionDetailTests : TestContext
         var id = Guid.NewGuid();
         this.UseHandler(id, Guid.NewGuid(), "Failed");
 
-        var cut = this.RenderComponent<ExecutionDetail>(p => p.Add(x => x.ExecutionId, id.ToString()));
+        var cut = this.Render<ExecutionDetail>(p => p.Add(x => x.ExecutionId, id.ToString()));
         cut.WaitForAssertion(() => cut.Find("[data-testid=node-enrich]"));
 
         // First node auto-selected → validate's I/O.
@@ -138,7 +138,7 @@ public sealed class ExecutionDetailTests : TestContext
         var id = Guid.NewGuid();
         this.UseHandler(id, Guid.NewGuid(), "Running");
 
-        var cut = this.RenderComponent<ExecutionDetail>(p => p.Add(x => x.ExecutionId, id.ToString()));
+        var cut = this.Render<ExecutionDetail>(p => p.Add(x => x.ExecutionId, id.ToString()));
 
         cut.WaitForAssertion(() => cut.Find("[data-testid=detail-cancel]").Should().NotBeNull());
     }
@@ -152,7 +152,7 @@ public sealed class ExecutionDetailTests : TestContext
         });
         this.Services.AddSingleton(new ExecutionsClient(handler.CreateClient()));
 
-        var cut = this.RenderComponent<ExecutionDetail>(p => p.Add(x => x.ExecutionId, Guid.NewGuid().ToString()));
+        var cut = this.Render<ExecutionDetail>(p => p.Add(x => x.ExecutionId, Guid.NewGuid().ToString()));
 
         cut.WaitForAssertion(() => cut.Find("[data-testid=detail-error]").TextContent.Should().Contain("not found"));
     }
@@ -164,7 +164,7 @@ public sealed class ExecutionDetailTests : TestContext
         var wf = Guid.NewGuid();
         this.UseHandler(id, wf, "Completed");
 
-        var cut = this.RenderComponent<ExecutionDetail>(p => p.Add(x => x.ExecutionId, id.ToString()));
+        var cut = this.Render<ExecutionDetail>(p => p.Add(x => x.ExecutionId, id.ToString()));
         cut.WaitForAssertion(() => cut.Find("[data-testid=open-in-designer]"));
         cut.Find("[data-testid=open-in-designer]").Click();
 
@@ -177,7 +177,7 @@ public sealed class ExecutionDetailTests : TestContext
     {
         var id = Guid.NewGuid();
         this.UseHandler(id, Guid.NewGuid(), "Running");
-        var cut = this.RenderComponent<ExecutionDetail>(p => p.Add(x => x.ExecutionId, id.ToString()));
+        var cut = this.Render<ExecutionDetail>(p => p.Add(x => x.ExecutionId, id.ToString()));
         cut.WaitForAssertion(() => cut.Find("[data-testid=detail-state]"));
         cut.FindAll("[data-testid=stream-progress]").Should().BeEmpty();
         var realTime = this.Services.GetRequiredService<RealTimeClient>();

@@ -19,7 +19,7 @@ using Xunit;
 /// <summary>
 /// 💡 Phase 3.4.1 — bUnit tests for the API reference panel + Monaco provider registration~ ✨.
 /// </summary>
-public sealed class ApiReferencePanelTests : TestContext
+public sealed class ApiReferencePanelTests : UiTestContext
 {
     public ApiReferencePanelTests()
     {
@@ -34,7 +34,7 @@ public sealed class ApiReferencePanelTests : TestContext
     [Fact]
     public void ApiPanel_RendersGroups_FromDescriptor()
     {
-        var cut = this.RenderComponent<ApiReferencePanel>();
+        var cut = this.Render<ApiReferencePanel>();
 
         var groups = cut.FindAll("[data-testid=api-group]");
         groups.Should().HaveCountGreaterThanOrEqualTo(4);
@@ -47,7 +47,7 @@ public sealed class ApiReferencePanelTests : TestContext
     [Fact]
     public void ApiPanel_Search_Filters()
     {
-        var cut = this.RenderComponent<ApiReferencePanel>();
+        var cut = this.Render<ApiReferencePanel>();
 
         cut.Find("[data-testid=api-search]").Input("http");
 
@@ -61,7 +61,7 @@ public sealed class ApiReferencePanelTests : TestContext
     public void ApiPanel_ClickMethod_InsertsCallAtCursor()
     {
         ApiMethodInfo? inserted = null;
-        var cut = this.RenderComponent<ApiReferencePanel>(p => p
+        var cut = this.Render<ApiReferencePanel>(p => p
             .Add(x => x.OnInsert, m => inserted = m));
 
         cut.FindAll("[data-testid=api-method]").First(e => e.TextContent.Contains("getVariable")).Click();
@@ -73,7 +73,7 @@ public sealed class ApiReferencePanelTests : TestContext
     [Fact]
     public void ApiPanel_ShowsSignatureAndDoc()
     {
-        var cut = this.RenderComponent<ApiReferencePanel>();
+        var cut = this.Render<ApiReferencePanel>();
 
         cut.FindAll("[data-testid=api-method]").First(e => e.TextContent.Contains("getVariable")).Click();
 
@@ -90,7 +90,7 @@ public sealed class ApiReferencePanelTests : TestContext
         this.Services.AddSingleton(new ScriptsClient(
             FakeHttpMessageHandler.Json("[{\"languageId\":\"javascript\",\"displayName\":\"JavaScript\"}]").CreateClient()));
 
-        var cut = this.RenderComponent<ClientScriptStudio>();
+        var cut = this.Render<ClientScriptStudio>();
 
         cut.WaitForAssertion(() =>
         {

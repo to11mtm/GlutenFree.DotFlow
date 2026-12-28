@@ -7,10 +7,28 @@ namespace Processes.Core;
 using System.Collections.Generic;
 using System.Linq;
 
-/// <summary>A task about a subject, as far as the others about it care.</summary>
+/// <summary>What others about the same subject need to know of a task. Not more, so that a subject can have thousands.</summary>
 /// <param name="Id">The task.</param>
-/// <param name="Task">Its state.</param>
-public sealed record SubjectTask(Guid Id, TaskState Task);
+/// <param name="Status">Where it is.</param>
+/// <param name="Order">Its place, if the caller said it.</param>
+/// <param name="CreatedAt">When it came.</param>
+/// <param name="Agreed">Whether it was decided that things go on.</param>
+/// <param name="WorkFinished">Whether the caller finished the work after that.</param>
+public sealed record SubjectTask(Guid Id, TaskStatus Status, long? Order, DateTimeOffset CreatedAt, bool Agreed = false, bool WorkFinished = false)
+{
+    /// <summary>Gets a value indicating whether it can't change any more.</summary>
+    public bool HasEnded => this.Status is TaskStatus.Decided or TaskStatus.Withdrawn or TaskStatus.Replaced;
+
+    /// <summary>Takes the facts from a task.</summary>
+    /// <param name="id">The task's id.</param>
+    /// <param name="task">The task.</param>
+    /// <returns>The facts.</returns>
+    public static SubjectTask Of(Guid id, TaskState task)
+    {
+        ArgumentNullException.ThrowIfNull(task);
+        return new SubjectTask(id, task.Status, task.Order, task.CreatedAt, task.Agreed, task.WorkFinished);
+    }
+}
 
 /// <summary>What happens to a new task, and to others because of it.</summary>
 /// <param name="Start">What becomes of the new one.</param>
@@ -50,7 +68,10 @@ public static class SubjectOrder
     /// <param name="rule">The rule of the type.</param>
     /// <param name="hasSubject">Whether the new task has a subject.</param>
     /// <param name="order">Its place, if the caller says it.</param>
-    /// <param name="others">All tasks of this type about the subject, also ended ones that still matter.</param>
+    /// <param name="others">
+    /// The other tasks of this type about the subject: those that haven't ended, those whose work isn't finished if that matters, and
+    /// the one with the highest order that is open or decided.
+    /// </param>
     /// <returns>The plan.</returns>
     public static SubjectPlan Arrive(SameSubject rule, bool hasSubject, long? order, IReadOnlyList<SubjectTask> others)
     {
@@ -61,23 +82,23 @@ public static class SubjectOrder
             return new SubjectPlan(SubjectStart.Opens, []);
         }
 
-        var open = others.Where(o => !o.Task.HasEnded).ToList();
+        var open = others.Where(o => !o.HasEnded).ToList();
         switch (rule.Rule)
         {
             case SubjectRule.NewestOnly:
                 // Messages can overtake each other: an old one that arrives late must not replace a newer one, decided or not.
-                var newer = order is null ? null : others.Where(o => o.Task.Order > order && o.Task.Status is not (TaskStatus.Withdrawn or TaskStatus.Replaced)).MaxBy(o => o.Task.Order);
+                var newer = order is null ? null : others.Where(o => o.Order > order && o.Status is not (TaskStatus.Withdrawn or TaskStatus.Replaced)).MaxBy(o => o.Order);
                 return newer is not null
                     ? new SubjectPlan(SubjectStart.IsReplaced, [], newer.Id)
                     : new SubjectPlan(SubjectStart.Opens, [.. open.Select(o => o.Id)]);
             case SubjectRule.InOrder:
-                var later = order is null ? null : others.FirstOrDefault(o => o.Task.Order > order && (o.Task.Status is TaskStatus.Open or TaskStatus.Decided));
+                var later = order is null ? null : others.FirstOrDefault(o => o.Order > order && (o.Status is TaskStatus.Open or TaskStatus.Decided));
                 if (later is not null)
                 {
                     return new SubjectPlan(SubjectStart.TooLate, [], later.Id);
                 }
 
-                var before = others.FirstOrDefault(o => HoldsUp(rule, o.Task));
+                var before = others.FirstOrDefault(o => HoldsUp(rule, o));
                 return before is null ? new SubjectPlan(SubjectStart.Opens, []) : new SubjectPlan(SubjectStart.Waits, [], before.Id);
             case SubjectRule.OneAtATime:
                 return open.Count == 0 ? new SubjectPlan(SubjectStart.Opens, []) : new SubjectPlan(SubjectStart.Refused, [], open[0].Id);
@@ -94,7 +115,7 @@ public static class SubjectOrder
     {
         ArgumentNullException.ThrowIfNull(rule);
         ArgumentNullException.ThrowIfNull(all);
-        return rule.Rule != SubjectRule.InOrder || all.Any(o => o.Task.Status != TaskStatus.Queued && HoldsUp(rule, o.Task))
+        return rule.Rule != SubjectRule.InOrder || all.Any(o => o.Status != TaskStatus.Queued && HoldsUp(rule, o))
             ? null
             : Waiting(all).FirstOrDefault()?.Id;
     }
@@ -104,7 +125,7 @@ public static class SubjectOrder
     /// <param name="ended">The task that ended.</param>
     /// <param name="all">All tasks of this type about the subject.</param>
     /// <returns>Those that wait behind it.</returns>
-    public static IReadOnlyList<Guid> StoppedBy(SameSubject rule, TaskState ended, IReadOnlyList<SubjectTask> all)
+    public static IReadOnlyList<Guid> StoppedBy(SameSubject rule, SubjectTask ended, IReadOnlyList<SubjectTask> all)
     {
         ArgumentNullException.ThrowIfNull(rule);
         ArgumentNullException.ThrowIfNull(ended);
@@ -115,8 +136,8 @@ public static class SubjectOrder
 
     // An order the caller gave comes first; those without one follow in the order they came.
     private static IEnumerable<SubjectTask> Waiting(IReadOnlyList<SubjectTask> all)
-        => all.Where(o => o.Task.Status == TaskStatus.Queued).OrderBy(o => o.Task.Order ?? long.MaxValue).ThenBy(o => o.Task.CreatedAt).ThenBy(o => o.Id);
+        => all.Where(o => o.Status == TaskStatus.Queued).OrderBy(o => o.Order ?? long.MaxValue).ThenBy(o => o.CreatedAt).ThenBy(o => o.Id);
 
-    private static bool HoldsUp(SameSubject rule, TaskState task)
+    private static bool HoldsUp(SameSubject rule, SubjectTask task)
         => !task.HasEnded || (rule.WaitForTheWork && task is { Status: TaskStatus.Decided, Agreed: true, WorkFinished: false });
 }

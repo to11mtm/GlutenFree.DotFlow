@@ -134,6 +134,10 @@ public sealed record TaskState
     public IReadOnlyList<PersonRef> StillAsked
         => [.. this.Who.People.Where(p => !(this.Rules.NotTheAsker && p == this.Asker) && !this.HasAnswered(p))];
 
+    /// <summary>Gets those who can't answer any more: they did, somebody did for them, or they gave their place away.</summary>
+    public IReadOnlyList<PersonRef> NotAnyMore
+        => [.. this.Answers.Where(a => a.Counts).SelectMany(a => new[] { a.By, a.For }).Concat(this.HandedOver.Select(h => h.From).Where(this.HandedOverBy)).Distinct()];
+
     /// <summary>Gets how many have to agree.</summary>
     public int Need => this.Now.Need ?? Math.Max(1, this.Now.Who.People.Distinct().Count(p => !(this.Rules.NotTheAsker && p == this.Asker)));
 
