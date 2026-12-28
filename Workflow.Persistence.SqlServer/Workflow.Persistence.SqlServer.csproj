@@ -17,8 +17,8 @@
     <PackageReference Include="linq2db" />
     <PackageReference Include="Microsoft.Data.SqlClient" />
     <!-- FluentMigrator for schema migrations -->
+    <!-- Not FluentMigrator.Runner: it brings every database. -->
     <PackageReference Include="FluentMigrator" />
-    <PackageReference Include="FluentMigrator.Runner" />
     <PackageReference Include="FluentMigrator.Runner.SqlServer" />
     <!-- DI + logging -->
     <PackageReference Include="Microsoft.Extensions.DependencyInjection" />

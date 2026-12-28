@@ -12,6 +12,8 @@
     <ItemGroup>
         <PackageReference Include="Microsoft.AspNetCore.OpenApi" />
         <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" />
+        <!-- Not used directly: raises what JwtBearer brings, because of a vulnerable Microsoft.Bcl.Cryptography. -->
+        <PackageReference Include="Microsoft.IdentityModel.Protocols.OpenIdConnect" />
         <PackageReference Include="Swashbuckle.AspNetCore" />
         <PackageReference Include="Akka.Cluster.Tools" />
         <PackageReference Include="Serilog" />

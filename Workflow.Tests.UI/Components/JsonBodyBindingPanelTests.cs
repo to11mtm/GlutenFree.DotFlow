@@ -17,7 +17,7 @@ using Workflow.UI.Client.Designer.State;
 using Xunit;
 
 /// <summary>References inside the JSON body of an HTTP request: checks, fixes, the picker and the "as written" switch.</summary>
-public sealed class JsonBodyBindingPanelTests : TestContext
+public sealed class JsonBodyBindingPanelTests : UiTestContext
 {
     private readonly DesignerDocument doc = new();
     private readonly CommandStack commands;
@@ -57,7 +57,7 @@ public sealed class JsonBodyBindingPanelTests : TestContext
         this.Http.Properties["body"] = Json(body);
         var selection = new SelectionState();
         selection.SelectNode("http");
-        return this.RenderComponent<PropertiesPanel>(p => p
+        return this.Render<PropertiesPanel>(p => p
             .Add(x => x.Document, this.doc)
             .Add(x => x.Selection, selection)
             .Add(x => x.Commands, this.commands));

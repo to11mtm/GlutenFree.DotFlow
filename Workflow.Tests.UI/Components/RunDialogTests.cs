@@ -18,7 +18,7 @@ using Xunit;
 /// ▶️ Phase 3.5 (V5) — the run dialog. It replaced a bare JSON textarea that required you to
 /// already know every variable name and its shape.
 /// </summary>
-public sealed class RunDialogTests : TestContext
+public sealed class RunDialogTests : UiTestContext
 {
     private readonly ToastService toasts = new();
 
@@ -44,7 +44,7 @@ public sealed class RunDialogTests : TestContext
     private (IRenderedComponent<RunDialog> Cut, List<RunRequest> Started) Render(DesignerDocument doc)
     {
         var started = new List<RunRequest>();
-        var cut = this.RenderComponent<RunDialog>(p => p
+        var cut = this.Render<RunDialog>(p => p
             .Add(c => c.Document, doc)
             .Add(c => c.OnStart, (RunRequest r) => started.Add(r)));
         return (cut, started);
@@ -167,7 +167,7 @@ public sealed class RunDialogTests : TestContext
     public void Cancel_RaisesOnCancel()
     {
         var cancelled = false;
-        var cut = this.RenderComponent<RunDialog>(p => p
+        var cut = this.Render<RunDialog>(p => p
             .Add(c => c.Document, DocWith())
             .Add(c => c.OnCancel, () => cancelled = true));
 

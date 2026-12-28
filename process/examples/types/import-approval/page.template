@@ -1,0 +1,24 @@
+input rows number
+input added number
+input changed number
+input removed number
+input last number
+input file text
+input sample list
+
+title Load {{rows | number}} changed rows
+summary {{rows | number}} rows would change. The last import changed {{last | number}}.
+
+figures
+  added = {{added | number}}
+  changed = {{changed | number}}
+  removed = {{removed | number}}
+  changed last time = {{last | number}}
+when rows > 1000 and rows > last
+  note This is more than last time. Please look at the examples.
+section Some of the changes
+  table sample first 5
+    Article = {{name}}
+    Now = {{old | money}}
+    New = {{new | money}}
+text File {{file}}

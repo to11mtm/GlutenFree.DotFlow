@@ -1,0 +1,23 @@
+{
+  // Who may load an import that changes a lot. DotFlow asks, waits, and goes on with the answer.
+  "name": "import-approval",
+  "title": "Import approval",
+  "who": { "groups": ["local:data-owners"] },
+  "need": 1,
+  "within": "2d",
+  "answers": [
+    { "key": "approve", "text": "Load {{rows | number}} rows", "agrees": true },
+    { "key": "reject", "text": "Refuse the file", "agrees": false, "needsReason": true }
+  ],
+  "whenLate": { "alsoAsk": { "groups": ["local:data-owner-deputies"] }, "remindEvery": "1d" },
+
+  // A newer file about the same thing makes an older approval worthless.
+  "sameSubject": { "rule": "newest-only" },
+  "examples": [
+    {
+      "name": "Many rows",
+      "values": { "rows": 4212, "added": 180, "changed": 3995, "removed": 37, "last": 212, "file": "prices.csv", "sample": [{ "name": "Garden chair", "old": 49, "new": 54 }] }
+    },
+    { "name": "Nothing changes", "values": { "rows": 0, "added": 0, "changed": 0, "removed": 0, "last": 0, "file": "empty.csv", "sample": [] } }
+  ]
+}

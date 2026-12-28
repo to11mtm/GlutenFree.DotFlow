@@ -24,7 +24,7 @@ using Xunit;
 /// <summary>
 /// 🧪 Phase 3.3.a.3 — bUnit tests for the Designer page load path~ ✨.
 /// </summary>
-public sealed class DesignerPageTests : TestContext
+public sealed class DesignerPageTests : UiTestContext
 {
     public DesignerPageTests()
     {
@@ -84,7 +84,7 @@ public sealed class DesignerPageTests : TestContext
         });
         this.UseHandler(handler);
 
-        var cut = this.RenderComponent<Designer>(p => p.Add(x => x.Id, id.ToString()));
+        var cut = this.Render<Designer>(p => p.Add(x => x.Id, id.ToString()));
 
         cut.WaitForAssertion(() => cut.Markup.Should().Contain("HTTP"));
         cut.WaitForAssertion(() => cut.FindAll(".df-node").Should().ContainSingle());
@@ -109,7 +109,7 @@ public sealed class DesignerPageTests : TestContext
         });
         this.UseHandler(handler);
 
-        var cut = this.RenderComponent<Designer>(p => p.Add(x => x.Id, Guid.NewGuid().ToString()));
+        var cut = this.Render<Designer>(p => p.Add(x => x.Id, Guid.NewGuid().ToString()));
 
         cut.WaitForAssertion(() => cut.Markup.Should().Contain("Retry"));
     }
@@ -121,7 +121,7 @@ public sealed class DesignerPageTests : TestContext
             new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("[]") });
         this.UseHandler(handler);
 
-        var cut = this.RenderComponent<Designer>(p => p.Add(x => x.Id, "new"));
+        var cut = this.Render<Designer>(p => p.Add(x => x.Id, "new"));
 
         cut.WaitForAssertion(() => cut.FindAll(".df-canvas-viewport").Should().NotBeEmpty());
         cut.FindAll(".df-node").Should().BeEmpty();
@@ -162,7 +162,7 @@ public sealed class DesignerPageTests : TestContext
         });
         this.UseHandler(handler);
 
-        var cut = this.RenderComponent<Designer>(p => p.Add(x => x.Id, id.ToString()));
+        var cut = this.Render<Designer>(p => p.Add(x => x.Id, id.ToString()));
         cut.WaitForAssertion(() => cut.FindAll(".df-node").Should().HaveCount(2));
 
         // Select both nodes, then open the node context menu.
@@ -229,7 +229,7 @@ public sealed class DesignerPageTests : TestContext
         });
         this.UseHandler(handler);
 
-        var cut = this.RenderComponent<Designer>(p => p.Add(x => x.Id, id.ToString()));
+        var cut = this.Render<Designer>(p => p.Add(x => x.Id, id.ToString()));
         cut.WaitForAssertion(() => cut.FindAll(".df-node").Should().ContainSingle());
 
         // Simulate a palette drag of the fan-in dropped just right of http-1 (right edge = 100+200).
@@ -261,7 +261,7 @@ public sealed class DesignerPageTests : TestContext
             new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(req.RequestUri!.AbsolutePath == "/api/v1/modules" ? "[]" : "{}") });
         this.UseHandler(handler);
 
-        var cut = this.RenderComponent<Designer>(p => p.Add(x => x.Id, "new"));
+        var cut = this.Render<Designer>(p => p.Add(x => x.Id, "new"));
         cut.WaitForAssertion(() => cut.FindAll(".df-canvas-viewport").Should().NotBeEmpty());
 
         cut.Find(".df-canvas-viewport").ContextMenu(new MouseEventArgs { OffsetX = 200, OffsetY = 200 });
@@ -288,7 +288,7 @@ public sealed class DesignerPageTests : TestContext
             new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(req.RequestUri!.AbsolutePath == "/api/v1/modules" ? "[]" : "{}") });
         this.UseHandler(handler);
 
-        var cut = this.RenderComponent<Designer>(p => p.Add(x => x.Id, "new"));
+        var cut = this.Render<Designer>(p => p.Add(x => x.Id, "new"));
         cut.WaitForAssertion(() => cut.FindAll(".df-canvas-viewport").Should().NotBeEmpty());
 
         var drag = this.Services.GetRequiredService<PaletteDragState>();
@@ -329,7 +329,7 @@ public sealed class DesignerPageTests : TestContext
         });
         this.UseHandler(handler);
 
-        var cut = this.RenderComponent<Designer>(p => p.Add(x => x.Id, id.ToString()));
+        var cut = this.Render<Designer>(p => p.Add(x => x.Id, id.ToString()));
         cut.WaitForAssertion(() => cut.FindAll(".df-node").Should().ContainSingle());
 
         // Drop trycatch just right of http-1 (right edge = 100+200), through the live transform.
@@ -376,7 +376,7 @@ public sealed class DesignerPageTests : TestContext
         });
         this.UseHandler(handler);
 
-        var cut = this.RenderComponent<Designer>(p => p.Add(x => x.Id, id.ToString()));
+        var cut = this.Render<Designer>(p => p.Add(x => x.Id, id.ToString()));
         cut.WaitForAssertion(() => cut.FindAll(".df-node").Should().ContainSingle());
 
         var transform = cut.FindComponent<Workflow.UI.Client.Designer.Components.CanvasView>().Instance.Transform;
@@ -402,7 +402,7 @@ public sealed class DesignerPageTests : TestContext
             new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(req.RequestUri!.AbsolutePath == "/api/v1/modules" ? "[]" : "{}") });
         this.UseHandler(handler);
 
-        var cut = this.RenderComponent<Designer>(p => p.Add(x => x.Id, "new"));
+        var cut = this.Render<Designer>(p => p.Add(x => x.Id, "new"));
         cut.WaitForAssertion(() => cut.FindAll(".df-canvas-viewport").Should().NotBeEmpty());
 
         cut.Find(".df-canvas-viewport").ContextMenu(new MouseEventArgs { OffsetX = 200, OffsetY = 200 });
@@ -427,7 +427,7 @@ public sealed class DesignerPageTests : TestContext
             new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(req.RequestUri!.AbsolutePath == "/api/v1/modules" ? "[]" : "{}") });
         this.UseHandler(handler);
 
-        var cut = this.RenderComponent<Designer>(p => p.Add(x => x.Id, "new"));
+        var cut = this.Render<Designer>(p => p.Add(x => x.Id, "new"));
         cut.WaitForAssertion(() => cut.FindAll(".df-canvas-viewport").Should().NotBeEmpty());
 
         cut.Find(".df-canvas-viewport").ContextMenu(new MouseEventArgs { OffsetX = 200, OffsetY = 200 });
@@ -451,7 +451,7 @@ public sealed class DesignerPageTests : TestContext
             new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(req.RequestUri!.AbsolutePath == "/api/v1/modules" ? "[]" : "{}") });
         this.UseHandler(handler);
 
-        var cut = this.RenderComponent<Designer>(p => p.Add(x => x.Id, "new"));
+        var cut = this.Render<Designer>(p => p.Add(x => x.Id, "new"));
         cut.WaitForAssertion(() => cut.FindAll(".df-canvas-viewport").Should().NotBeEmpty());
 
         cut.Find(".df-canvas-viewport").ContextMenu(new MouseEventArgs { OffsetX = 200, OffsetY = 200 });
@@ -494,7 +494,7 @@ public sealed class DesignerPageTests : TestContext
         });
         this.UseHandler(handler);
 
-        var cut = this.RenderComponent<Designer>(p => p.Add(x => x.Id, id.ToString()));
+        var cut = this.Render<Designer>(p => p.Add(x => x.Id, id.ToString()));
         cut.WaitForAssertion(() => cut.FindAll(".df-node").Should().ContainSingle());
 
         var transform = cut.FindComponent<Workflow.UI.Client.Designer.Components.CanvasView>().Instance.Transform;

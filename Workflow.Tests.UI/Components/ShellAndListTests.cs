@@ -24,7 +24,7 @@ using Xunit;
 /// <summary>
 /// 🧪 Phase 3.3.a.1 — bUnit tests for the app shell, auth pane, and workflow list~ ✨.
 /// </summary>
-public sealed class ShellAndListTests : TestContext
+public sealed class ShellAndListTests : UiTestContext
 {
     private readonly AuthState auth = new();
     private readonly ToastService toasts = new();
@@ -62,7 +62,7 @@ public sealed class ShellAndListTests : TestContext
             1, 1, 20, 1);
         this.UseHandler(FakeHttpMessageHandler.Json(JsonSerializer.Serialize(page, ApiHttp.Json)));
 
-        var cut = this.RenderComponent<WorkflowList>();
+        var cut = this.Render<WorkflowList>();
 
         cut.WaitForAssertion(() => cut.Markup.Should().Contain("order-pipeline"));
         cut.Markup.Should().Contain("DotFlow Designer"); // top bar
@@ -71,7 +71,7 @@ public sealed class ShellAndListTests : TestContext
     [Fact]
     public void TopBar_HasWorkflowsNavigation_BrandAndButton()
     {
-        var cut = this.RenderComponent<Workflow.UI.Client.Shared.TopBar>();
+        var cut = this.Render<Workflow.UI.Client.Shared.TopBar>();
         var nav = this.Services.GetRequiredService<Microsoft.AspNetCore.Components.NavigationManager>();
 
         // Brand is a link home; a dedicated Workflows button navigates to the list (G2).
@@ -84,7 +84,7 @@ public sealed class ShellAndListTests : TestContext
     public void TopBar_LinqButton_NavigatesToLinqStudioSandbox()
     {
         // L5b: Linq Studio is reachable standalone, like Script Studio~
-        var cut = this.RenderComponent<Workflow.UI.Client.Shared.TopBar>();
+        var cut = this.Render<Workflow.UI.Client.Shared.TopBar>();
         var nav = this.Services.GetRequiredService<Microsoft.AspNetCore.Components.NavigationManager>();
 
         cut.Find("[data-testid=nav-linq]").Click();
@@ -97,7 +97,7 @@ public sealed class ShellAndListTests : TestContext
         var page = new PageDto<WorkflowSummaryDto>(new List<WorkflowSummaryDto>(), 0, 1, 20, 0);
         this.UseHandler(FakeHttpMessageHandler.Json(JsonSerializer.Serialize(page, ApiHttp.Json)));
 
-        var cut = this.RenderComponent<WorkflowList>();
+        var cut = this.Render<WorkflowList>();
 
         cut.WaitForAssertion(() => cut.Markup.Should().Contain("No workflows yet"));
     }
@@ -115,7 +115,7 @@ public sealed class ShellAndListTests : TestContext
                 : new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(JsonSerializer.Serialize(page, ApiHttp.Json)) });
         this.UseHandler(handler);
 
-        var cut = this.RenderComponent<WorkflowList>();
+        var cut = this.Render<WorkflowList>();
         cut.WaitForAssertion(() => cut.Markup.Should().Contain("wf"));
 
         // First click → asks to confirm (no DELETE yet).
@@ -141,7 +141,7 @@ public sealed class ShellAndListTests : TestContext
                 : new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(JsonSerializer.Serialize(page, ApiHttp.Json)) });
         this.UseHandler(handler);
 
-        var cut = this.RenderComponent<WorkflowList>();
+        var cut = this.Render<WorkflowList>();
         cut.WaitForAssertion(() => cut.Markup.Should().Contain("wf"));
 
         cut.Find("[data-testid=run]").Click();
@@ -154,7 +154,7 @@ public sealed class ShellAndListTests : TestContext
     {
         this.UseHandler(FakeHttpMessageHandler.Json("{\"version\":\"1.2.3\"}"));
 
-        var cut = this.RenderComponent<Settings>();
+        var cut = this.Render<Settings>();
         cut.FindAll("button").First(b => b.TextContent.Contains("Test connection"))!.Click();
 
         cut.WaitForAssertion(() => cut.Markup.Should().Contain("API v1.2.3"));
@@ -165,7 +165,7 @@ public sealed class ShellAndListTests : TestContext
     {
         this.UseHandler(FakeHttpMessageHandler.Json("{}"));
 
-        var cut = this.RenderComponent<Settings>();
+        var cut = this.Render<Settings>();
         cut.Find("#token").Change("my-jwt-token");
         cut.FindAll("button").First(b => b.TextContent.Contains("Save credential"))!.Click();
 
