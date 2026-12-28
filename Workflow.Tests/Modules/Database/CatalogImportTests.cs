@@ -15,6 +15,7 @@ using Workflow.Modules.Database.Catalog;
 using Workflow.Modules.Database.Configuration;
 using Workflow.Modules.Database.Connections;
 using Workflow.Modules.Database.Providers;
+using Workflow.Tests.Persistence;
 using Xunit;
 
 /// <summary>
@@ -24,9 +25,9 @@ public sealed class CatalogImportTests : IAsyncLifetime, IDisposable
 {
     private const string ConnId = "ImportDb";
 
-    private readonly string dbPath = Path.Combine(Path.GetTempPath(), $"dotflow-catalog-{Guid.NewGuid():N}.db");
+    private readonly TestDatabaseFile database = new();
 
-    private string ConnString => $"Data Source={this.dbPath}";
+    private string ConnString => this.database.ConnectionString;
 
     public async Task InitializeAsync()
     {
@@ -37,20 +38,7 @@ public sealed class CatalogImportTests : IAsyncLifetime, IDisposable
 
     public Task DisposeAsync() => Task.CompletedTask;
 
-    public void Dispose()
-    {
-        try
-        {
-            if (File.Exists(this.dbPath))
-            {
-                File.Delete(this.dbPath);
-            }
-        }
-        catch (IOException)
-        {
-            // best-effort cleanup~ 🧹
-        }
-    }
+    public void Dispose() => this.database.Dispose();
 
     [Fact]
     public async Task CatalogImport_Sqlite_PragmaTableInfo_PopulatesCatalog()

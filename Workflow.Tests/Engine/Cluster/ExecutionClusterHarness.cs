@@ -23,6 +23,7 @@ using Workflow.Persistence.Abstractions;
 using Workflow.Persistence.Models;
 using Workflow.Persistence.Sqlite;
 using Workflow.Tests.Modules;
+using Workflow.Tests.Persistence;
 
 /// <summary>A start (or resume) of an executor on a node.</summary>
 /// <param name="Node">The node name.</param>
@@ -48,12 +49,12 @@ public sealed class ClusterHarness : IAsyncDisposable
         akka.cluster.sharding.handoff-timeout = 8s
         """;
 
-    private readonly string path = Path.Combine(Path.GetTempPath(), $"cluster-{Guid.NewGuid():N}.db");
+    private readonly TestDatabaseFile database = new();
     private readonly SqlitePersistenceProvider provider;
 
     private ClusterHarness()
     {
-        this.provider = new SqlitePersistenceProvider($"Data Source={this.path}");
+        this.provider = new SqlitePersistenceProvider(this.database.ConnectionString);
     }
 
     public List<TestNode> Nodes { get; } = new();
@@ -166,14 +167,7 @@ public sealed class ClusterHarness : IAsyncDisposable
     {
         await Task.WhenAll(this.Nodes.Where(n => !n.Killed).Select(n => n.System.Terminate()));
         await this.provider.DisposeAsync();
-        SqliteConnection.ClearAllPools();
-        try
-        {
-            File.Delete(this.path);
-        }
-        catch (IOException)
-        {
-        }
+        this.database.Dispose();
     }
 
     public static async Task Eventually(Func<bool> condition, int seconds = 60, string? because = null)

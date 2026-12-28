@@ -27,32 +27,26 @@ using Workflow.Modules.Abstractions;
 using Workflow.Persistence.Abstractions;
 using Workflow.Persistence.Sqlite;
 using Workflow.Tests.Modules;
+using Workflow.Tests.Persistence;
 using Xunit;
 
 /// <summary>Phase 4.4 — the host wiring: DI, startup checks, and a real <c>WorkflowExecutor</c> behind the entity.</summary>
 [Collection(ClusterCollection.Name)]
 public sealed class ClusterWiringTests : IAsyncLifetime
 {
-    private readonly string path = Path.Combine(Path.GetTempPath(), $"wiring-{Guid.NewGuid():N}.db");
+    private readonly TestDatabaseFile database = new();
     private SqlitePersistenceProvider provider = null!;
 
     public async Task InitializeAsync()
     {
-        this.provider = new SqlitePersistenceProvider($"Data Source={this.path}");
+        this.provider = new SqlitePersistenceProvider(this.database.ConnectionString);
         await this.provider.InitializeAsync();
     }
 
     public async Task DisposeAsync()
     {
         await this.provider.DisposeAsync();
-        Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
-        try
-        {
-            File.Delete(this.path);
-        }
-        catch (IOException)
-        {
-        }
+        this.database.Dispose();
     }
 
     [Fact]
