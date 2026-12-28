@@ -71,20 +71,20 @@ what the engine logs. The first line of each file names the machine, the runtime
 | `api` | The whole API host on an in-memory transport: start, `execute/sync`, response sizes, and what an idle host does | sqlite, postgres, sqlserver | `--calls`, `--idle` |
 | `micro` | BenchmarkDotNet: read a definition, validate, find ancestors, write a checkpoint, bind, evaluate, redact, one store call | sqlite, postgres | those of BenchmarkDotNet, such as `--filter *Ancestry*` |
 
-Options for all whole-run scenarios: `--store none,sqlite,sqlite-wal,postgres,sqlserver`, `--log INFO`, `--grace 0` (seconds that a finished executor stays),
+Options for all whole-run scenarios: `--store none,sqlite,sqlite-no-wal,postgres,sqlserver`, `--log INFO`, `--grace 0` (seconds that a finished executor stays),
 `--no-snapshots`, `--smoke`, `--out`.
 
 `sqlserver` is SQL Server 2022 as it comes. The version can be in the name (`sqlserver-2019`, `sqlserver-2025`), and `-snapshot` at the end turns on
 `READ_COMMITTED_SNAPSHOT`, which [we recommend](../docs/architecture/changes/sql-server.md#setting-it-up).
 
-Some stores are experiments. They show what a change could bring, and the product doesn't do any of it:
+Some stores are for comparison:
 
 | Store | What is different |
 | --- | --- |
-| `sqlite-wal` | Write-ahead logging |
-| `sqlite-serial`, `sqlite-wal-serial` | The writes of the history go one at a time (in `TimedStores.cs`) |
-| `sqlite-wal-serial-batch`, `postgres-batch` | Node records of all runs are saved together (in `NodeBatches.cs`) |
-| `postgres-async` | Commits don't wait for the disk |
+| `sqlite-no-wal` | `Persistence:WriteAheadLog` is `false`, as on a network drive |
+| `postgres-async` | Commits don't wait for the disk. The product doesn't do that |
+
+Older results also have `sqlite-wal`, `-serial` and `-batch`. They were experiments, and the product now does what they did.
 
 ## What the numbers mean
 

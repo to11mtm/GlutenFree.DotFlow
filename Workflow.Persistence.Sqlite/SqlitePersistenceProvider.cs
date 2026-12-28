@@ -30,18 +30,23 @@ public sealed class SqlitePersistenceProvider : IPersistenceProvider
     // alive for the full provider lifetime so the database doesn't vanish between calls~
     private SqliteConnection? _keepAliveConnection;
 
+    private readonly bool _writeAheadLog;
     private bool _initialized;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="SqlitePersistenceProvider"/> class~ .
     /// </summary>
     /// <param name="connectionString">The SQLite connection string.</param>
-    public SqlitePersistenceProvider(string connectionString)
+    /// <param name="writeAheadLog">
+    /// Whether a database file gets a write-ahead log (see <see cref="Data.WriteAheadLog"/>). Without it, SQLite is many times slower.
+    /// </param>
+    public SqlitePersistenceProvider(string connectionString, bool writeAheadLog = true)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(connectionString);
         WorkflowDataConnectionFactory.EnsureProviderRegistered();
         _factory = new WorkflowDataConnectionFactory(connectionString);
         ConnectionString = connectionString;
+        _writeAheadLog = writeAheadLog;
 
         Workflows = new SqliteWorkflowRepository(_factory);
         Audit = new SqliteAuditLog(_factory);
@@ -92,6 +97,9 @@ public sealed class SqlitePersistenceProvider : IPersistenceProvider
     /// <inheritdoc />
     public IExecutionOwnershipStore? ExecutionOwnership { get; }
 
+    /// <summary>Gets why the write-ahead log isn't as asked for; <c>null</c> if it is. Known after <see cref="InitializeAsync"/>.</summary>
+    public string? WriteAheadLogProblem { get; private set; }
+
     /// <summary>Gets the connection string used by this provider~ .</summary>
     public string ConnectionString { get; }
 
@@ -125,6 +133,10 @@ public sealed class SqlitePersistenceProvider : IPersistenceProvider
         }
 
         await SqliteMigrationRunner.RunMigrationsAsync(ConnectionString, ct).ConfigureAwait(false);
+
+        // Connections that the migrations left open would stand in the way.
+        ClearPool();
+        WriteAheadLogProblem = await WriteAheadLog.SetAsync(_factory, _writeAheadLog, ct).ConfigureAwait(false);
         _initialized = true;
     }
 
@@ -148,12 +160,23 @@ public sealed class SqlitePersistenceProvider : IPersistenceProvider
     }
 
     /// <inheritdoc/>
+    /// <remarks>
+    /// Closes the idle connections. When the last one of all processes is closed, SQLite moves the write-ahead log into the database file and
+    /// removes it. Then the file is all there is to copy.
+    /// </remarks>
     public async ValueTask DisposeAsync()
     {
+        ClearPool();
         if (_keepAliveConnection is not null)
         {
             await _keepAliveConnection.DisposeAsync().ConfigureAwait(false);
         }
+    }
+
+    private void ClearPool()
+    {
+        using var connection = new SqliteConnection(ConnectionString);
+        SqliteConnection.ClearPool(connection);
     }
 }
 

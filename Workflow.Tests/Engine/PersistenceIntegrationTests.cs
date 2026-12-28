@@ -154,6 +154,10 @@ public sealed class PersistenceIntegrationTests : TestKit, IAsyncLifetime
         var status = await WaitForTerminalState(supervisor, created.ExecutionId, TimeSpan.FromSeconds(10));
         status.State.Should().Be(ExecutionState.Failed);
 
+        // The end is saved a moment after the run has ended.
+        await Workflow.Tests.Engine.Cluster.Wait.UntilAsync(
+            () => _provider.ExecutionHistory.GetExecutionAsync(created.ExecutionId).GetAwaiter().GetResult() is { State: not ExecutionState.Running },
+            "the end is saved");
         var record = await _provider.ExecutionHistory.GetExecutionAsync(created.ExecutionId);
         record.Should().NotBeNull();
         record!.State.Should().Be(ExecutionState.Failed);

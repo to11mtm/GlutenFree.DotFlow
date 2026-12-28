@@ -44,6 +44,11 @@ public sealed class SqliteDistributedLockTests : DistributedLockContract, IAsync
     [Fact]
     public async Task Acquire_waits_for_a_reader_instead_of_failing_with_database_is_locked()
     {
+        // Only without the write-ahead log, as on a network drive. With it, a reader is in nobody's way.
+        await _provider.DisposeAsync();
+        _provider = new SqlitePersistenceProvider($"Data Source={_path}", writeAheadLog: false);
+        await _provider.InitializeAsync();
+
         await using var conn = new SqliteConnection($"Data Source={_path}");
         await conn.OpenAsync();
         await using var tx = conn.BeginTransaction(deferred: true);
