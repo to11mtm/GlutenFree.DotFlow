@@ -1,6 +1,6 @@
 # Plan 12, milestone 1: the task service
 
-**Status:** accepted with changes by the owner, 2026-12-27 (see [Decisions](#decisions)). S1 (templates), S2 (rules), S3 (store), S4 (API), S5 (workers), S6 (sign-in) and S7 (pages) are built. It proves [cases 1 and 2](12a-cases-and-products.md#the-cases), import and
+**Status:** accepted with changes by the owner, 2026-12-27 (see [Decisions](#decisions)). S1 (templates), S2 (rules), S3 (store), S4 (API), S5 (workers), S6 (sign-in), S7 (pages) and S8 (start with one command) are built. It proves [cases 1 and 2](12a-cases-and-products.md#the-cases), import and
 release approval, with DotFlow unchanged. Decisions D1 to D10 of [plan 12](12-process-engine-solution.md#architecture) apply.
 
 ## Goal
@@ -282,7 +282,7 @@ phone. The e-mail has the summary and a link; deciding needs signing in.
 | **S5** ✅ | Workers: answers, mails, reminders ([how they work](../../../process/work.md)) | DotFlow in a test gets each answer, also when either side is killed |
 | **S6** ✅ | [Sign-in](../../../process/sign-in.md), and who stands in for whom: none, built-in accounts, OpenID Connect; then Active Directory | No route without a rule, checked by a test as in DotFlow |
 | **S7** ✅ | [Pages](../../../process/pages.md) | The mock-up's tasks 1, 2 and 6 can be done, by keyboard too |
-| S8 | One command without Docker (SQLite) and one with it (Postgres), with cases 1 and 2 as examples; user docs | Somebody new approves an import within ten minutes |
+| **S8** ✅ | [One command](../../../process/start.md) without Docker (SQLite) and one with it (Postgres), with cases 1 and 2 as examples; user docs | Somebody new approves an import within ten minutes |
 
 Each step is a pull request of its own.
 

@@ -1,0 +1,153 @@
+{
+  "name": "Price import",
+  "description": "Loads a price list. One that changes a lot needs a decision first: DotFlow asks, waits, and goes on with the answer.",
+  "version": "1.0.0",
+  "nodes": [
+    {
+      "id": "read",
+      "moduleId": "builtin.script",
+      "name": "Read the price list",
+      "properties": {
+        "language": "javascript",
+        "code": "// Instead of a real file. Change rows to 12 and run it again: nobody is asked.\nconst rows = 4212;\nconst now = Date.now();\nreturn {\n  id: 'import-' + now, order: now, rows,\n  values: {\n    rows, added: 180, changed: rows - 217, removed: 37, last: 212, file: 'prices.csv',\n    sample: [{ name: 'Garden chair', old: 49, new: 54 }, { name: 'Parasol', old: 120, new: 99.5 }, { name: 'Flower pot', old: 8, new: 80 }]\n  }\n};"
+      },
+      "position": {
+        "x": 100,
+        "y": 300
+      }
+    },
+    {
+      "id": "address",
+      "moduleId": "builtin.signal-address",
+      "name": "Where the answer goes",
+      "properties": {
+        "for": "wait"
+      },
+      "position": {
+        "x": 460,
+        "y": 180
+      }
+    },
+    {
+      "id": "ask",
+      "moduleId": "builtin.http.request",
+      "name": "Ask for a decision",
+      "properties": {
+        "url": "{{Variable.approvalsUrl}}/api/v1/tasks",
+        "method": "POST",
+        "headers": {
+          "Authorization": "Bearer {{Variable.approvalsKey}}"
+        },
+        "body": {
+          "type": "import-approval",
+          "key": "{{read.result.id}}",
+          "subject": "prices",
+          "order": "{{read.result.order}}",
+          "askedBy": "local:sam",
+          "correlationId": "{{read.result.id}}",
+          "answerTo": "{{address.address}}",
+          "values": "{{read.result.values}}"
+        }
+      },
+      "position": {
+        "x": 820,
+        "y": 300
+      }
+    },
+    {
+      "id": "wait",
+      "moduleId": "builtin.wait",
+      "name": "Wait for the answer",
+      "properties": {
+        "deadline": "3d"
+      },
+      "position": {
+        "x": 1180,
+        "y": 300
+      }
+    },
+    {
+      "id": "load",
+      "moduleId": "builtin.log",
+      "name": "Load the prices",
+      "properties": {
+        "message": "The price list is loaded.",
+        "level": "Information"
+      },
+      "position": {
+        "x": 1540,
+        "y": 200
+      }
+    },
+    {
+      "id": "stop",
+      "moduleId": "builtin.log",
+      "name": "Leave it",
+      "properties": {
+        "message": "The price list isn't loaded.",
+        "level": "Warning"
+      },
+      "position": {
+        "x": 1540,
+        "y": 440
+      }
+    }
+  ],
+  "connections": [
+    {
+      "sourceNodeId": "read",
+      "sourcePortName": "result",
+      "targetNodeId": "address",
+      "targetPortName": "",
+      "condition": "value.rows > 1000",
+      "kind": "RunAfter"
+    },
+    {
+      "sourceNodeId": "read",
+      "sourcePortName": "result",
+      "targetNodeId": "ask",
+      "targetPortName": "input",
+      "condition": "value.rows > 1000"
+    },
+    {
+      "sourceNodeId": "read",
+      "sourcePortName": "result",
+      "targetNodeId": "load",
+      "targetPortName": "input",
+      "condition": "value.rows <= 1000"
+    },
+    {
+      "sourceNodeId": "address",
+      "sourcePortName": "address",
+      "targetNodeId": "ask",
+      "targetPortName": "input"
+    },
+    {
+      "sourceNodeId": "ask",
+      "sourcePortName": "statusCode",
+      "targetNodeId": "wait",
+      "targetPortName": "input"
+    },
+    {
+      "sourceNodeId": "wait",
+      "sourcePortName": "received",
+      "targetNodeId": "load",
+      "targetPortName": "input",
+      "condition": "value.agreed"
+    },
+    {
+      "sourceNodeId": "wait",
+      "sourcePortName": "received",
+      "targetNodeId": "stop",
+      "targetPortName": "input",
+      "condition": "!value.agreed"
+    },
+    {
+      "sourceNodeId": "wait",
+      "sourcePortName": "timedOut",
+      "targetNodeId": "stop",
+      "targetPortName": "input"
+    }
+  ],
+  "variables": {}
+}

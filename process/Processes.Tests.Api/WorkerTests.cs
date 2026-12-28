@@ -321,6 +321,18 @@ public sealed class WorkerTests : IAsyncLifetime
         await working.Person("local:anna", Owners).AnswerAsync(id, "approve");
         await Until(() => !this.caller.Got.IsEmpty);
 
+        // The same on a page, which answers by sending the browser on.
+        this.caller.Got.Clear();
+        var next = await (await working.SystemAsync()).AskAsync(Import("k2", answerTo: this.caller.Url + "signal/def"));
+        var browser = working.Person("local:anna", Owners);
+        browser.BaseAddress = new Uri("https://localhost"); // PublicUrl is one, so cookies are only sent encrypted
+        var html = await (await browser.GetAsync($"/tasks/{next}")).Content.ReadAsStringAsync();
+        string Field(string name) => System.Text.RegularExpressions.Regex.Match(html, $"name=\"{name}\" value=\"([^\"]+)\"").Groups[1].Value;
+        using var form = new FormUrlEncodedContent([new("_handler", "answer"), new("__RequestVerificationToken", Field("__RequestVerificationToken")), new("Content", Field("Content")), new("Outcome", "approve")]);
+        using var sent = await browser.PostAsync($"/tasks/{next}", form);
+        sent.IsSuccessStatusCode.Should().BeTrue(string.Join('\n', working.Errors) + await sent.Content.ReadAsStringAsync());
+        await Until(() => !this.caller.Got.IsEmpty);
+
         static async Task Until(Func<bool> done)
         {
             for (var i = 0; i < 200 && !done(); i++)

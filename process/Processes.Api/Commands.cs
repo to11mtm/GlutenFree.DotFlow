@@ -19,6 +19,7 @@ internal static class Commands
     private const string Help = """
         Without a command, the server starts.
 
+          demo [--again] [--port 5080]                      Starts with sample people and tasks, to try it out
           system add <name> [--types a,b] [--may-publish]   Lets a system ask, and shows its key once. An old key stops working
           system remove <name>                              Switches a system off
           system list                                       Lists the systems

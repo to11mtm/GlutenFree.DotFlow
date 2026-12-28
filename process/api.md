@@ -21,6 +21,8 @@ sequenceDiagram
 
 ## Try it
 
+The quickest way is `demo`: [Start here](start.md). By hand:
+
 ```powershell
 $env:Types__Folder = "$PWD/process/examples/types"
 ```
@@ -157,6 +159,7 @@ types/
 | `Database:Kind` | `sqlite` (default) or `postgres` |
 | `Database:File`, `Database:ConnectionString` | Where. A relative file belongs to the program's folder, for the server and the command line alike |
 | `Types:Folder` | Task types to publish at the start |
+| `Systems:<name>:Key` | Makes sure that a system can ask with this key, for containers. At least 40 characters, with `prk_` in front |
 | `Answers:Allowed:0`, `:1`, … | Where answers may go, such as `https://dotflow.example/api/v1/signals/`. Without it: nowhere |
 | `PublicUrl`, `Mail:…`, `Work:…` | See [work.md](work.md#settings) |
 | `SignIn:…`, `Groups:…`, `Access:…`, `Proxy:Trusted` | See [sign-in.md](sign-in.md) |
