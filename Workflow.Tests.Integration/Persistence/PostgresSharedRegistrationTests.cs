@@ -41,37 +41,42 @@ public sealed class PostgresSharedRegistrationTests : SharedRegistrationContract
     }
 
     [Fact]
-    public async Task Upserts_beside_those_of_an_older_server_leave_one_row_and_no_error()
+    public async Task A_row_that_an_older_server_adds_at_the_same_time_is_changed_and_not_an_error()
     {
-        // During a rolling update both write to the same table. This is the statement of the version before linq2db.
-        const string Older =
+        // During a rolling update both write to the same tables. The older one has added the row but not committed, so the newer one finds none to
+        // change, wants to add it, and has to wait for the older one.
+        var id = $"Mixed-{Guid.NewGuid():N}";
+        await using var older = new NpgsqlConnection(ConnectionString);
+        await older.OpenAsync();
+        await using var transaction = await older.BeginTransactionAsync();
+        await using (var insert = new NpgsqlCommand(
             """
-            INSERT INTO table_catalog (connection_id, table_name) VALUES (@connection, @table)
-            ON CONFLICT (lower(connection_id), lower(table_name)) DO UPDATE SET connection_id = excluded.connection_id, table_name = excluded.table_name
-            """;
-        var catalog = new PostgresPersistenceProvider(ConnectionString).CreateTableCatalog();
-        for (var round = 0; round < 20; round++)
+            INSERT INTO table_catalog (connection_id, table_name) VALUES (@id, 'T')
+            ON CONFLICT (lower(connection_id), lower(table_name)) DO UPDATE SET connection_id = excluded.connection_id
+            """,
+            older))
         {
-            var connection = $"Mixed-{Guid.NewGuid():N}";
-
-            await Task.WhenAll(Enumerable.Range(0, 12).Select(i => Task.Run(async () =>
-            {
-                if (i % 2 == 0)
-                {
-                    await catalog.UpsertAsync(new WorkflowTableMetadata(connection, "T", null, null, null, null));
-                    return;
-                }
-
-                await using var conn = new NpgsqlConnection(ConnectionString);
-                await conn.OpenAsync();
-                await using var cmd = new NpgsqlCommand(Older, conn);
-                cmd.Parameters.AddWithValue("connection", connection.ToUpperInvariant());
-                cmd.Parameters.AddWithValue("table", "t");
-                await cmd.ExecuteNonQueryAsync();
-            })));
-
-            (await catalog.ListAsync(connection)).Should().ContainSingle();
+            insert.Parameters.AddWithValue("id", id.ToUpperInvariant());
+            await insert.ExecuteNonQueryAsync();
         }
+
+        var catalog = new PostgresPersistenceProvider(ConnectionString).CreateTableCatalog();
+        var newer = catalog.UpsertAsync(new WorkflowTableMetadata(id, "t", Schema: "new"));
+        await using (var waiting = new NpgsqlCommand(
+            "SELECT count(*) FROM pg_locks WHERE NOT granted AND transactionid = pg_current_xact_id()::xid", older))
+        {
+            for (var i = 0; i < 200 && (long)(await waiting.ExecuteScalarAsync())! == 0; i++)
+            {
+                await Task.Delay(25);
+            }
+        }
+
+        newer.IsCompleted.Should().BeFalse("it waits for the older one");
+        await transaction.CommitAsync();
+        await newer.WaitAsync(TimeSpan.FromSeconds(30));
+
+        var only = (await catalog.ListAsync(id)).Should().ContainSingle().Subject;
+        (only.ConnectionId, only.TableName, only.Schema).Should().Be((id, "t", "new"));
     }
 
     /// <summary>One Postgres container for the class, migrated.</summary>
