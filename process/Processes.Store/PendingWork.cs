@@ -10,6 +10,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using LinqToDB;
 using LinqToDB.Async;
+using LinqToDB.Data;
 using LinqToDB.DataProvider.PostgreSQL;
 
 /// <summary>A task for which it is time to do something.</summary>
@@ -98,6 +99,48 @@ public sealed class PendingWork(ProcessesDatabase database)
     {
         var texts = ids.Select(TaskStore.Text).ToList();
         return texts.Count == 0 ? Task.CompletedTask : database.WriteAsync(db => db.Outbox.Where(m => texts.Contains(m.Id)).DeleteAsync(ct), ct);
+    }
+
+    /// <summary>Puts several messages in the place of one, all or none of it.</summary>
+    /// <param name="message">The one that was taken.</param>
+    /// <param name="kind">The kind of the new ones.</param>
+    /// <param name="contents">Their contents.</param>
+    /// <param name="now">The time.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns><c>false</c> when somebody else did it already.</returns>
+    public Task<bool> SplitAsync(OutgoingMessage message, string kind, IReadOnlyList<string> contents, DateTimeOffset now, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(message);
+        var (id, task, at) = (TaskStore.Text(message.Id), TaskStore.Text(message.Task), now.ToUnixTimeMilliseconds());
+        var rows = contents.Select(c => new OutboxRow { Id = TaskStore.Text(Guid.CreateVersion7(now)), Tenant = message.Tenant, Task = task, Kind = kind, Json = c, CreatedAt = at, NextAt = at }).ToList();
+        return database.WriteAsync(
+            async db =>
+            {
+                if (await db.Outbox.Where(m => m.Id == id).DeleteAsync(ct).ConfigureAwait(false) == 0)
+                {
+                    return db.GiveUp(false);
+                }
+
+                if (rows.Count > 0)
+                {
+                    await db.Outbox.BulkCopyAsync(new BulkCopyOptions { BulkCopyType = BulkCopyType.MultipleRows }, rows, ct).ConfigureAwait(false);
+                }
+
+                return true;
+            },
+            ct);
+    }
+
+    /// <summary>Looks at a task later, because it can't be dealt with now.</summary>
+    /// <param name="task">The task.</param>
+    /// <param name="at">When.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns>A task.</returns>
+    public Task PostponeAsync(DueTask task, DateTimeOffset at, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(task);
+        var (id, next) = (TaskStore.Text(task.Id), at.ToUnixTimeMilliseconds());
+        return database.WriteAsync(db => db.Tasks.Where(t => t.Id == id && t.NextAt != null).Set(t => t.NextAt, next).UpdateAsync(ct), ct);
     }
 
     /// <summary>Notes that a message couldn't be sent.</summary>

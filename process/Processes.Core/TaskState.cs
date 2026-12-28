@@ -100,6 +100,9 @@ public sealed record TaskState
     /// <summary>Gets a value indicating whether the caller said that its work is finished.</summary>
     public bool WorkFinished { get; private init; }
 
+    /// <summary>Gets what came of telling the caller; <c>null</c>: nothing yet.</summary>
+    public TellResult? Told { get; private init; }
+
     /// <summary>Gets how many events made it. The next one has this number plus one.</summary>
     public int Version { get; private init; }
 
@@ -214,6 +217,7 @@ public sealed record TaskState
             TaskWorkFinished => this with { WorkFinished = true },
             TaskWithdrawn => this with { Status = TaskStatus.Withdrawn },
             TaskReplaced => this with { Status = TaskStatus.Replaced },
+            TaskCallerTold t => this with { Told = t.Result },
             TaskCommented => this,
             _ => throw new ArgumentException($"A {e.GetType().Name} can't follow.", nameof(e)),
         };

@@ -57,6 +57,7 @@
     <PackageVersion Include="linq2db.PostgreSQL" Version="6.3.0" />
     <!-- 🅾️ Oracle — database MODULES only (Workflow.Persistence deliberately has no Oracle provider)~ -->
     <PackageVersion Include="linq2db.Oracle" Version="6.3.0" />
+    <PackageVersion Include="MailKit" Version="5.2.0" />
     <PackageVersion Include="Microsoft.Data.Sqlite" Version="10.0.16" />
     <PackageVersion Include="Npgsql" Version="8.0.5" />
     <PackageVersion Include="FluentMigrator" Version="8.0.1" />

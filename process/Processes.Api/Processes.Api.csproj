@@ -12,6 +12,10 @@
     </ItemGroup>
 
     <ItemGroup>
+        <PackageReference Include="MailKit" />
+    </ItemGroup>
+
+    <ItemGroup>
         <ProjectReference Include="..\Processes.Store\Processes.Store.csproj" />
         <ProjectReference Include="..\Processes.Types\Processes.Types.csproj" />
     </ItemGroup>

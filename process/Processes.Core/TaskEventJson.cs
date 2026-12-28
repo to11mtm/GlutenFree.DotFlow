@@ -31,6 +31,7 @@ public static class TaskEventJson
         ["work-finished"] = typeof(TaskWorkFinished),
         ["withdrawn"] = typeof(TaskWithdrawn),
         ["replaced"] = typeof(TaskReplaced),
+        ["caller-told"] = typeof(TaskCallerTold),
     };
 
     private static readonly Dictionary<Type, string> Names = Types.ToDictionary(t => t.Value, t => t.Key);

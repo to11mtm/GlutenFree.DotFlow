@@ -31,10 +31,18 @@ public sealed record AnswerMessage(Guid TaskId, string Outcome, bool Agreed, str
 /// <param name="Verified">Whether they had signed in.</param>
 public sealed record AnsweredBy(PersonRef Person, PersonRef? For, DateTimeOffset At, bool Verified);
 
-/// <summary>Why people get a mail. Who gets it is looked up when it is sent: groups change.</summary>
+/// <summary>That something happened which people are told about. Who, is looked up when it is sent: groups change.</summary>
 /// <param name="TaskId">The task.</param>
 /// <param name="Why">The event that caused it.</param>
-public sealed record MailMessage(Guid TaskId, string Why);
+/// <param name="Version">How many events the task had with it.</param>
+public sealed record MailMessage(Guid TaskId, string Why, int Version);
+
+/// <summary>A mail to one person. Each has their own, so that one bad address holds nobody up.</summary>
+/// <param name="TaskId">The task.</param>
+/// <param name="Why">The event that caused it.</param>
+/// <param name="Provider">Where the person's id comes from.</param>
+/// <param name="Id">The person's id.</param>
+public sealed record MailToMessage(Guid TaskId, string Why, string Provider, string Id);
 
 /// <summary>Says what has to be sent. It is stored with the events, so nothing that happened is forgotten and nothing is sent for what didn't.</summary>
 public static class TaskMessages
@@ -44,6 +52,9 @@ public static class TaskMessages
 
     /// <summary>People are told that they are asked.</summary>
     public const string Mail = "mail";
+
+    /// <summary>One of them is told.</summary>
+    public const string MailTo = "mail-to";
 
     private static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web) { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull };
 
@@ -59,11 +70,12 @@ public static class TaskMessages
         ArgumentNullException.ThrowIfNull(after);
         ArgumentNullException.ThrowIfNull(all);
         var messages = new List<TaskMessage>();
-        foreach (var e in all.Skip(all.Count - fresh))
+        for (var i = all.Count - fresh; i < all.Count; i++)
         {
+            var e = all[i];
             if (!after.HasEnded && e is TaskOpened or TaskEscalated or TaskHandedOver or TaskAlsoAsked or TaskReminded or TaskPeopleRefreshed { Reason: not RefreshReason.Schedule })
             {
-                messages.Add(new TaskMessage(Mail, JsonSerializer.Serialize(new MailMessage(id, TaskEventJson.Write(e).Name), Options)));
+                messages.Add(new TaskMessage(Mail, JsonSerializer.Serialize(new MailMessage(id, TaskEventJson.Write(e).Name, i + 1), Options)));
             }
             else if (hasCaller && e is TaskDecided or TaskWithdrawn or TaskReplaced)
             {
@@ -71,9 +83,17 @@ public static class TaskMessages
             }
         }
 
-        // Asking others and reminding happen together: one mail.
-        return messages.Count(m => m.Kind == Mail) < 2 ? messages : [messages.First(m => m.Kind == Mail), .. messages.Where(m => m.Kind != Mail)];
+        // Asking others and reminding happen together. The last one goes to all of them.
+        return messages.Count(m => m.Kind == Mail) < 2 ? messages : [messages.Last(m => m.Kind == Mail), .. messages.Where(m => m.Kind != Mail)];
     }
+
+    /// <summary>Writes the content of a message.</summary>
+    /// <typeparam name="T">Its type.</typeparam>
+    /// <param name="message">The message.</param>
+    /// <returns>The content.</returns>
+    public static string Write<T>(T message)
+        where T : class
+        => JsonSerializer.Serialize(message, Options);
 
     /// <summary>Reads the content of a message.</summary>
     /// <typeparam name="T">Its type.</typeparam>

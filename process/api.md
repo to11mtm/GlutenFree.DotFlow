@@ -3,8 +3,7 @@
 Systems ask for decisions, people decide. The rules are in [Processes.Core](README.md), how it is stored in [store.md](store.md).
 
 **People can't sign in yet.** The routes for people are here and tested, but the ways to sign in come with step S6 of the
-[task service](../docs/architecture/plans/12c-task-service.md). Answers are stored to be sent to the caller; sending them is step S5. Until then a caller can look
-with `GET /api/v1/tasks/{id}`.
+[task service](../docs/architecture/plans/12c-task-service.md). How answers, mails and reminders are sent is in [work.md](work.md).
 
 ```mermaid
 sequenceDiagram
@@ -18,8 +17,7 @@ sequenceDiagram
     A-->>P: page, buttons, fingerprint
     P->>A: POST …/answer (outcome, fingerprint)
     A-->>P: the task as it is now
-    S->>A: GET /api/v1/tasks/{id}
-    A-->>S: outcome, who, why
+    A->>S: POST answerTo: outcome, who, why
 ```
 
 ## Try it
@@ -152,6 +150,7 @@ types/
 | `Database:File`, `Database:ConnectionString` | Where. A relative file belongs to the program's folder, for the server and the command line alike |
 | `Types:Folder` | Task types to publish at the start |
 | `Answers:Allowed:0`, `:1`, … | Where answers may go, such as `https://dotflow.example/api/v1/signals/`. Without it: nowhere |
+| `PublicUrl`, `Mail:…`, `Work:…` | See [work.md](work.md#settings) |
 
 The keys that encrypt addresses are in the same database, so whoever can read the whole database can read the addresses. The encryption keeps them out of lists, logs and copies of single
 tables.

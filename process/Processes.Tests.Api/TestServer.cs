@@ -36,6 +36,9 @@ public sealed class TestServer : WebApplicationFactory<Program>
         {
             ["Types:Folder"] = Path.Combine(AppContext.BaseDirectory, "types"),
             ["Answers:Allowed:0"] = "https://dotflow.example/api/v1/signals/",
+
+            // A test says when work is done. Otherwise it would wait, and sometimes not long enough.
+            ["Work:Enabled"] = "false",
         };
         foreach (var (name, value) in settings)
         {
@@ -45,6 +48,9 @@ public sealed class TestServer : WebApplicationFactory<Program>
 
     /// <summary>Gets what the server logged as an error.</summary>
     internal ConcurrentQueue<string> Errors { get; } = new();
+
+    /// <summary>Gets the clock of the server.</summary>
+    internal TestTime Time { get; } = new();
 
     internal ProcessesDatabase Database => this.Services.GetRequiredService<ProcessesDatabase>();
 
@@ -84,6 +90,7 @@ public sealed class TestServer : WebApplicationFactory<Program>
         builder.ConfigureTestServices(services =>
         {
             services.AddSingleton<ILoggerProvider>(new ErrorLog(this.Errors));
+            services.AddSingleton<TimeProvider>(this.Time);
             services.AddAuthentication("Either")
                 .AddPolicyScheme("Either", null, o => o.ForwardDefaultSelector = http => http.Request.Headers.ContainsKey("X-Test-Person") ? "TestPerson" : Access.SystemScheme)
                 .AddScheme<AuthenticationSchemeOptions, TestPersonHandler>("TestPerson", null);
@@ -123,6 +130,14 @@ public sealed class TestServer : WebApplicationFactory<Program>
             return Task.FromResult(AuthenticateResult.Success(new AuthenticationTicket(new ClaimsPrincipal(new ClaimsIdentity(claims, this.Scheme.Name)), this.Scheme.Name)));
         }
     }
+}
+
+/// <summary>A clock that a test sets.</summary>
+internal sealed class TestTime : TimeProvider
+{
+    public DateTimeOffset Now { get; set; } = new(2027, 1, 14, 9, 0, 0, TimeSpan.Zero);
+
+    public override DateTimeOffset GetUtcNow() => this.Now;
 }
 
 /// <summary>Short ways to talk to the server.</summary>
