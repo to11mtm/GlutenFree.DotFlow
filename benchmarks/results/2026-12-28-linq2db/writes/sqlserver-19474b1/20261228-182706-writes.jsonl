@@ -1,0 +1,13 @@
+{"kind":"machine","command":"writes --store sqlserver --passes 1 --seconds 1 --out C:/Users/laing/AppData/Local/Temp/claude/s/834513674312/scratchpad/writes/ms-before","smoke":false,"at":"2026-12-28T18:27:06.4617650\u002B00:00","commit":"19474b1","cpu":"AMD64 Family 25 Model 97 Stepping 2, AuthenticAMD","logicalProcessors":32,"memoryGb":63.2,"os":"Microsoft Windows 10.0.22631","runtime":".NET 10.0.16","serverGc":true,"build":"Release"}
+{"kind":"result","scenario":"writes","name":"set 1, own scope, 1 at once, sqlserver, pass 1","calls":117,"atOnce":1,"callsPerSecond":115.988,"p50Ms":8.456,"p95Ms":9.747,"maxMs":10.715}
+{"kind":"result","scenario":"writes","name":"set 10, own scope, 1 at once, sqlserver, pass 1","calls":135,"atOnce":1,"callsPerSecond":134.906,"p50Ms":6.885,"p95Ms":10.256,"maxMs":17.582}
+{"kind":"result","scenario":"writes","name":"replace, 1 at once, sqlserver, pass 1","calls":195,"atOnce":1,"callsPerSecond":194.795,"p50Ms":5.099,"p95Ms":6.189,"maxMs":7.211}
+{"kind":"result","scenario":"writes","name":"take and release a lock, 1 at once, sqlserver, pass 1","calls":300,"atOnce":1,"callsPerSecond":299.418,"p50Ms":3.248,"p95Ms":4.115,"maxMs":5.829}
+{"kind":"result","scenario":"writes","name":"ask for a held lock, 1 at once, sqlserver, pass 1","calls":1332,"atOnce":1,"callsPerSecond":1331.218,"p50Ms":0.721,"p95Ms":0.942,"maxMs":1.967}
+{"kind":"result","scenario":"writes","name":"set 1, own scope, 32 at once, sqlserver, pass 1","calls":1599,"atOnce":32,"callsPerSecond":1561.09,"p50Ms":19.821,"p95Ms":25.605,"maxMs":47.254}
+{"kind":"result","scenario":"writes","name":"set 1, same scope, 32 at once, sqlserver, pass 1","calls":141,"atOnce":32,"callsPerSecond":110.374,"p50Ms":287.194,"p95Ms":294.865,"maxMs":299.933}
+{"kind":"result","scenario":"writes","name":"set 10, own scope, 32 at once, sqlserver, pass 1","calls":622,"atOnce":32,"callsPerSecond":601.589,"p50Ms":52.478,"p95Ms":66.415,"maxMs":84.544}
+{"kind":"result","scenario":"writes","name":"set 10, same scope, 32 at once, sqlserver, pass 1","calls":234,"atOnce":32,"callsPerSecond":199.803,"p50Ms":152.722,"p95Ms":175.807,"maxMs":177.995}
+{"kind":"result","scenario":"writes","name":"replace, 32 at once, sqlserver, pass 1","calls":3197,"atOnce":32,"callsPerSecond":3148.554,"p50Ms":9.762,"p95Ms":13.052,"maxMs":22.067}
+{"kind":"result","scenario":"writes","name":"take and release a lock, 32 at once, sqlserver, pass 1","calls":2801,"atOnce":32,"callsPerSecond":2781.662,"p50Ms":10.539,"p95Ms":17.703,"maxMs":21.627}
+{"kind":"result","scenario":"writes","name":"ask for a held lock, 32 at once, sqlserver, pass 1","calls":7746,"atOnce":32,"callsPerSecond":7725.044,"p50Ms":4.056,"p95Ms":5.629,"maxMs":8.494}

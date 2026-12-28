@@ -1,0 +1,13 @@
+{"kind":"machine","command":"writes --store postgres --passes 1 --seconds 1 --out C:/Users/laing/AppData/Local/Temp/claude/s/834513674312/scratchpad/writes/pg-after","smoke":false,"at":"2026-12-28T18:26:44.3517356\u002B00:00","commit":"24e51e8","cpu":"AMD64 Family 25 Model 97 Stepping 2, AuthenticAMD","logicalProcessors":32,"memoryGb":63.2,"os":"Microsoft Windows 10.0.22631","runtime":".NET 10.0.16","serverGc":true,"build":"Release"}
+{"kind":"result","scenario":"writes","name":"set 1, own scope, 1 at once, postgres, pass 1","calls":629,"atOnce":1,"callsPerSecond":626.732,"p50Ms":1.501,"p95Ms":2.007,"maxMs":12.122}
+{"kind":"result","scenario":"writes","name":"set 10, own scope, 1 at once, postgres, pass 1","calls":467,"atOnce":1,"callsPerSecond":465.9,"p50Ms":2.071,"p95Ms":2.722,"maxMs":3.834}
+{"kind":"result","scenario":"writes","name":"replace, 1 at once, postgres, pass 1","calls":401,"atOnce":1,"callsPerSecond":400.968,"p50Ms":2.462,"p95Ms":2.979,"maxMs":7.6}
+{"kind":"result","scenario":"writes","name":"take and release a lock, 1 at once, postgres, pass 1","calls":726,"atOnce":1,"callsPerSecond":725.235,"p50Ms":1.343,"p95Ms":1.695,"maxMs":2.402}
+{"kind":"result","scenario":"writes","name":"ask for a held lock, 1 at once, postgres, pass 1","calls":812,"atOnce":1,"callsPerSecond":811.651,"p50Ms":1.199,"p95Ms":1.54,"maxMs":2.221}
+{"kind":"result","scenario":"writes","name":"set 1, own scope, 32 at once, postgres, pass 1","calls":15985,"atOnce":32,"callsPerSecond":15949.53,"p50Ms":1.78,"p95Ms":3.268,"maxMs":11.576}
+{"kind":"result","scenario":"writes","name":"set 1, same scope, 32 at once, postgres, pass 1","calls":2812,"atOnce":32,"callsPerSecond":2785.357,"p50Ms":11.504,"p95Ms":12.626,"maxMs":13.963}
+{"kind":"result","scenario":"writes","name":"set 10, own scope, 32 at once, postgres, pass 1","calls":9394,"atOnce":32,"callsPerSecond":9377.073,"p50Ms":2.959,"p95Ms":6.295,"maxMs":39.72}
+{"kind":"result","scenario":"writes","name":"set 10, same scope, 32 at once, postgres, pass 1","calls":1812,"atOnce":32,"callsPerSecond":1780.582,"p50Ms":17.864,"p95Ms":19.817,"maxMs":20.879}
+{"kind":"result","scenario":"writes","name":"replace, 32 at once, postgres, pass 1","calls":7631,"atOnce":32,"callsPerSecond":7602.59,"p50Ms":4.068,"p95Ms":5.511,"maxMs":11.048}
+{"kind":"result","scenario":"writes","name":"take and release a lock, 32 at once, postgres, pass 1","calls":12249,"atOnce":32,"callsPerSecond":12225.992,"p50Ms":2.458,"p95Ms":3.705,"maxMs":19.433}
+{"kind":"result","scenario":"writes","name":"ask for a held lock, 32 at once, postgres, pass 1","calls":13724,"atOnce":32,"callsPerSecond":13699.259,"p50Ms":2.236,"p95Ms":3.185,"maxMs":9.377}

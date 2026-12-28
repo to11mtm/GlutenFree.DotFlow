@@ -1,0 +1,13 @@
+{"kind":"machine","command":"writes --store sqlite --passes 1 --seconds 1 --out C:/Users/laing/AppData/Local/Temp/claude/s/834513674312/scratchpad/writes/lite-before","smoke":false,"at":"2026-12-28T18:23:21.4505766\u002B00:00","commit":"da3a458","cpu":"AMD64 Family 25 Model 97 Stepping 2, AuthenticAMD","logicalProcessors":32,"memoryGb":63.2,"os":"Microsoft Windows 10.0.22631","runtime":".NET 10.0.16","serverGc":true,"build":"Release"}
+{"kind":"result","scenario":"writes","name":"set 1, own scope, 1 at once, sqlite, pass 1","calls":433,"atOnce":1,"callsPerSecond":431.579,"p50Ms":2.219,"p95Ms":2.888,"maxMs":7.027}
+{"kind":"result","scenario":"writes","name":"set 10, own scope, 1 at once, sqlite, pass 1","calls":303,"atOnce":1,"callsPerSecond":302.685,"p50Ms":3.264,"p95Ms":3.828,"maxMs":4.462}
+{"kind":"result","scenario":"writes","name":"replace, 1 at once, sqlite, pass 1","calls":396,"atOnce":1,"callsPerSecond":395.464,"p50Ms":2.018,"p95Ms":3.007,"maxMs":15.96}
+{"kind":"result","scenario":"writes","name":"take and release a lock, 1 at once, sqlite, pass 1","calls":296,"atOnce":1,"callsPerSecond":294.843,"p50Ms":3.352,"p95Ms":3.932,"maxMs":4.978}
+{"kind":"result","scenario":"writes","name":"ask for a held lock, 1 at once, sqlite, pass 1","calls":11664,"atOnce":1,"callsPerSecond":11662.316,"p50Ms":0.079,"p95Ms":0.095,"maxMs":5.375}
+{"kind":"result","scenario":"writes","name":"set 1, own scope, 4 at once, sqlite, pass 1","calls":302,"atOnce":4,"callsPerSecond":236.612,"p50Ms":2.284,"p95Ms":3.364,"maxMs":1276.224}
+{"kind":"result","scenario":"writes","name":"set 1, same scope, 4 at once, sqlite, pass 1","calls":366,"atOnce":4,"callsPerSecond":326.814,"p50Ms":2.201,"p95Ms":2.981,"maxMs":1119.733}
+{"kind":"result","scenario":"writes","name":"set 10, own scope, 4 at once, sqlite, pass 1","calls":273,"atOnce":4,"callsPerSecond":231.07,"p50Ms":3.668,"p95Ms":4.322,"maxMs":1181.286}
+{"kind":"result","scenario":"writes","name":"set 10, same scope, 4 at once, sqlite, pass 1","calls":145,"atOnce":4,"callsPerSecond":119.109,"p50Ms":3.352,"p95Ms":5.229,"maxMs":1217.276}
+{"kind":"result","scenario":"writes","name":"replace, 4 at once, sqlite, pass 1","calls":437,"atOnce":4,"callsPerSecond":365.557,"p50Ms":2.204,"p95Ms":2.775,"maxMs":1195.341}
+{"kind":"result","scenario":"writes","name":"take and release a lock, 4 at once, sqlite, pass 1","calls":222,"atOnce":4,"callsPerSecond":174.114,"p50Ms":4.123,"p95Ms":5.488,"maxMs":1274.884}
+{"kind":"result","scenario":"writes","name":"ask for a held lock, 4 at once, sqlite, pass 1","calls":1140,"atOnce":4,"callsPerSecond":1014.785,"p50Ms":0.106,"p95Ms":0.141,"maxMs":1123.207}
