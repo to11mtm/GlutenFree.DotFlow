@@ -36,9 +36,7 @@ internal static class PersonRoutes
         me.MapPost("/tasks/{id:guid}/comments", (Guid id, TextRequest request, HttpContext http, TypeCatalog catalog, ProcessesDatabase database, TimeProvider time, CancellationToken ct)
             => ChangeAsync(id, http, catalog, database, time, (t, a, now) => TaskDecisions.Comment(t, a.Person, request.Text, now), ct));
         me.MapPost("/tasks/{id:guid}/hand-over", (Guid id, HandOverRequest request, HttpContext http, TypeCatalog catalog, ProcessesDatabase database, TimeProvider time, CancellationToken ct)
-            => Types.Names.TryPerson(request.To, out var to)
-                ? ChangeAsync(id, http, catalog, database, time, (t, a, now) => TaskDecisions.HandOver(t, a, new Seat(to, []), now), ct)
-                : Task.FromResult(Problems.Unusable("invalid", "to has to be a person, such as local:tom.")));
+            => HandOverAsync(id, request, http, catalog, database, time, ct));
         me.MapPost("/tasks/{id:guid}/refresh", RefreshAsync);
     }
 
@@ -56,12 +54,17 @@ internal static class PersonRoutes
         }
     }
 
-    // Those who are asked, who asked, and who had a part in it. Others aren't told that there is such a task.
+    // Those who are asked, who asked, and who had a part in it; administrators and auditors. Others aren't told that there is such a task.
     private static async Task<StoredTask?> VisibleAsync(Guid id, HttpContext http, ProcessesDatabase database, CancellationToken ct)
     {
         if (await Store(http, database).ReadAsync(id, ct) is not { } task)
         {
             return null;
+        }
+
+        if (http.User.HasClaim(c => c.Type == Access.RoleClaim))
+        {
+            return task;
         }
 
         var actor = http.User.Actor();
@@ -122,6 +125,20 @@ internal static class PersonRoutes
             ct);
     }
 
+    private static async Task<IResult> HandOverAsync(Guid id, HandOverRequest request, HttpContext http, TypeCatalog catalog, ProcessesDatabase database, TimeProvider time, CancellationToken ct)
+    {
+        if (!Types.Names.TryPerson(request.To, out var to))
+        {
+            return Problems.Unusable("invalid", "to has to be a person, such as local:tom.");
+        }
+
+        // With their groups: the rules refuse somebody who is asked already. Somebody who isn't known yet can still sign in later.
+        var known = await new PeopleStore(database, http.User.FindFirstValue(Access.TenantClaim)!).FindAsync(to, ct);
+        return known is { SwitchedOff: true }
+            ? Problems.Unusable("invalid", "This person can't sign in any more.")
+            : await ChangeAsync(id, http, catalog, database, time, (t, a, now) => TaskDecisions.HandOver(t, a, known?.Seat ?? new Seat(to, []), now), ct);
+    }
+
     private static async Task<IResult> ChangeAsync(Guid id, HttpContext http, TypeCatalog catalog, ProcessesDatabase database, TimeProvider time, Func<TaskState, Actor, DateTimeOffset, Result> change, CancellationToken ct)
     {
         if (await VisibleAsync(id, http, database, ct) is null)
@@ -143,9 +160,9 @@ internal static class PersonRoutes
             return Problems.NotFound();
         }
 
-        if (task.Task.Asker != person)
+        if (task.Task.Asker != person && !http.User.IsAdministrator())
         {
-            return Problems.Of(new Refusal(RefusalKind.NotAsked, "Only whoever asked can look up again who decides."));
+            return Problems.Of(new Refusal(RefusalKind.NotAsked, "Only whoever asked, or an administrator, can look up again who decides."));
         }
 
         try

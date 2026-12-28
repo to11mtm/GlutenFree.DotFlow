@@ -196,6 +196,21 @@ public sealed class WorkerTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task ADeputy_GetsTheMailToo_WhileSomebodyIsAway()
+    {
+        await this.KnowAsync("anna", Owners);
+        await this.KnowAsync("tom");
+        await this.KnowAsync("priya");
+        var people = new PeopleStore(this.server.Database, "default");
+        var now = this.server.Time.Now;
+        await people.SetAbsenceAsync(new PersonRef("local", "anna"), new Absence(new PersonRef("local", "tom"), now, now.AddDays(1)), now, "test");
+        await (await this.server.SystemAsync()).AskAsync(Import("k"));
+        await (await this.server.SystemAsync()).AskAsync(Import("k2", askedBy: "local:tom"));
+        await this.Mail();
+        this.box.To.Should().BeEquivalentTo("anna@example.com", "tom@example.com", "anna@example.com");
+    }
+
+    [Fact]
     public async Task ADecidedTask_SendsNoOldMails()
     {
         await this.KnowAsync("anna", Owners);

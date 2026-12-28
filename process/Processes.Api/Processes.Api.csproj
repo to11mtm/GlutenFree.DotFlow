@@ -13,6 +13,10 @@
 
     <ItemGroup>
         <PackageReference Include="MailKit" />
+        <PackageReference Include="Microsoft.AspNetCore.Authentication.Negotiate" />
+        <PackageReference Include="Microsoft.AspNetCore.Authentication.OpenIdConnect" />
+        <!-- Newer than what the one above asks for, which brings a vulnerable library. -->
+        <PackageReference Include="Microsoft.IdentityModel.Protocols.OpenIdConnect" />
     </ItemGroup>
 
     <ItemGroup>

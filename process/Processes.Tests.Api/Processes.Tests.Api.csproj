@@ -3,7 +3,7 @@
     <PropertyGroup>
         <IsPackable>false</IsPackable>
         <IsTestProject>true</IsTestProject>
-        <NoWarn>$(NoWarn);CA1001;CA1812;CA1826;CA2234</NoWarn>
+        <NoWarn>$(NoWarn);CA1001;CA1812;CA1826;CA2000;CA2234;CA5399</NoWarn>
     </PropertyGroup>
 
     <ItemGroup>
@@ -12,6 +12,7 @@
         <PackageReference Include="xunit.runner.visualstudio" />
         <PackageReference Include="FluentAssertions" />
         <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" />
+        <PackageReference Include="Testcontainers.Keycloak" />
         <PackageReference Include="Testcontainers.PostgreSql" />
         <Using Include="Xunit" />
     </ItemGroup>
