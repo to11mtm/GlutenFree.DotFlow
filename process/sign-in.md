@@ -99,7 +99,7 @@ Neither may decide a task unless they are asked. An administrator can put themse
 | | What happens |
 | --- | --- |
 | **Switched off** | Sessions end. For open tasks that name them, it is looked up again who decides. The answer lists the tasks that still name them, because their type does |
-| **Erased** | Name, address, groups and account are gone. What they decided stays, with their id. **The id is never used again:** whoever got it would get the history too |
+| **Erased** | The same as switched off, and then name, address, groups and account are gone. What they decided stays, with their id. **The id is never used again:** whoever got it would get the history too |
 
 ## Routes
 

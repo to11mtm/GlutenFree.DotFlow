@@ -138,10 +138,10 @@
                 refused = await People.SwitchOnAsync(user, id, ct);
                 break;
             case "erase":
-                refused = await People.EraseAsync(user, id, ct);
+                (stillNamed, refused) = await People.EraseAsync(user, id, ct);
                 if (refused is null)
                 {
-                    Nav.NavigateTo("/admin/people");
+                    Nav.NavigateTo("/admin/people" + (stillNamed.Count > 0 ? "?named=" + string.Join(',', stillNamed.Take(20)) : string.Empty));
                     return;
                 }
 
