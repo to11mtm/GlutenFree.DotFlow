@@ -222,6 +222,21 @@ public sealed class WorkerTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task WhoeverAnsweredWhileMailsCouldntBeSent_GetsNoneAnyMore()
+    {
+        await this.KnowAsync("priya", Approvers);
+        await this.KnowAsync("tom", Approvers);
+        this.box.Down = true;
+        var id = await (await this.server.SystemAsync()).AskAsync(Release("k"));
+        await this.Mail();
+        (await this.server.Person("local:priya", Approvers).AnswerAsync(id, "approve")).Status.Should().Be(200);
+        this.box.Down = false;
+        this.server.Time.Now += TimeSpan.FromMinutes(1);
+        await this.Mail();
+        this.box.To.Should().Equal(["tom@example.com"], "it takes two, and she has done her part");
+    }
+
+    [Fact]
     public async Task OneBadAddress_HoldsNobodyUp_AndAMailServerThatIsDownIsTriedAgain()
     {
         await this.KnowAsync("anna", Owners);

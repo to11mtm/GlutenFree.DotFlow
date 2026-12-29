@@ -130,6 +130,11 @@ internal static class Commands
             case "erase":
                 var there = await people.EraseAsync(person!, TimeProvider.System.GetUtcNow());
                 await output.WriteLineAsync(there ? "Erased." : "There is nobody with this id.");
+                if (there && await new TaskStore(database, settings.Tenant).NamingAsync(person!, 1000) is { Count: > 0 } tasks)
+                {
+                    await output.WriteLineAsync($"{tasks.Count} open tasks still name them. Look up again who decides, on the page of each: {string.Join(' ', tasks.Take(20))}");
+                }
+
                 return there ? 0 : 1;
             default:
                 if (await people.SaveAsync(

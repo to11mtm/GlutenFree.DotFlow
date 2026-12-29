@@ -244,7 +244,9 @@ public sealed class PageTests : IAsyncLifetime
         admin.Text.Should().Contain("Switch on again");
         await admin.SendAsync([], "Erase");
         admin.Address.Should().Be("/admin/people");
-        admin.Text.Should().NotContain("Anna B.").And.Contain("erased: local:anna");
+        admin.Text.Should().NotContain("Anna B.").And.Contain("erased: local:anna").And.NotContain("still name that person");
+        await admin.GoAsync("/admin/people?named=" + id + ",nonsense");
+        admin.Page.QuerySelectorAll(".note a").Should().ContainSingle();
         await admin.GoAsync("/admin/person");
         await admin.SendAsync(new() { ["NewId"] = "local:anna", ["Name"] = "Anna" }, "Save");
         admin.Alert.Should().Contain("erased");
