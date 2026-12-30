@@ -116,6 +116,34 @@ public sealed class ParkedRunTests : IAsyncLifetime
         this.after.Calls.Should().Be(runs.Count);
     }
 
+    // The workflow doesn't resume on failover, so what counts is whether a step had begun.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task WhenTheServerThatTookItDies_TheRunGoesOn_UnlessAStepHadBegun(bool begun)
+    {
+        var nodes = new[] { await this.NodeAsync("n1"), await this.NodeAsync("n2"), await this.NodeAsync("n3") };
+        var run = await this.ParkedAsync(nodes[0], Approval("2d"));
+        var died = new TaskCompletionSource<TestNode>(TaskCreationOptions.RunContinuationsAsynchronously);
+        foreach (var node in nodes)
+        {
+            node.Waits.AfterWake = () => died.TrySetResult(node) && !begun ? new TaskCompletionSource().Task : Task.CompletedTask;
+        }
+
+        this.after.DelayMs = begun ? 60_000 : 0;
+        await this.AnswerAsync(run, "wait", tell: nodes[0]);
+        var victim = await died.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        if (begun)
+        {
+            await ClusterHarness.Eventually(() => this.after.Calls == 1, 30);
+        }
+
+        await victim.KillAsync();
+
+        await this.EndedAsync(run, begun ? ExecutionState.Failed : ExecutionState.Completed);
+        (this.before.Calls, this.after.Calls).Should().Be((1, 1), "no step runs twice");
+    }
+
     [Fact]
     public async Task ManyRequestsToWakeARun_ContinueItOnce()
     {

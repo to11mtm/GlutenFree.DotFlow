@@ -42,6 +42,11 @@ public class ExecutionOwnerEntity
     [Nullable]
     public byte[]? Checkpoint { get; set; }
 
+    /// <summary>Gets or sets whether the run was taken after a wait and hasn't begun anything since.</summary>
+    [Column("just_taken")]
+    [NotNull]
+    public bool JustTaken { get; set; }
+
     /// <summary>Gets or sets when the row changed, on the database's clock.</summary>
     [Column("updated_at")]
     [NotNull]

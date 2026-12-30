@@ -44,7 +44,8 @@ public interface IRunWaitStore
 
     /// <summary>
     /// Asks how a wait ended. With <paramref name="timeOut"/> a wait without an answer ends now, and an answer that
-    /// comes later is refused. Asking again gives the same result.
+    /// comes later is refused. Asking again gives the same result. Once a wait is over, the run can't be put back any more
+    /// (<see cref="TryReturnAsync"/>), because its next step can start.
     /// </summary>
     /// <param name="executionId">The run.</param>
     /// <param name="owner">The node that runs it.</param>
@@ -55,7 +56,10 @@ public interface IRunWaitStore
     /// <returns>How it stands; <c>null</c> when <paramref name="owner"/> doesn't have the run.</returns>
     Task<WaitOutcome?> SettleAsync(Guid executionId, string owner, string nodeId, bool timeOut, DateTimeOffset now, CancellationToken ct = default);
 
-    /// <summary>Takes a parked run to continue it. Of many callers one gets it.</summary>
+    /// <summary>
+    /// Takes a parked run to continue it. Of many callers one gets it. Until <see cref="SettleAsync"/> says that a wait is over, the run
+    /// counts as just taken (<see cref="ExecutionOwnership.JustTaken"/>).
+    /// </summary>
     /// <param name="executionId">The run.</param>
     /// <param name="owner">The node that will run it.</param>
     /// <param name="ct">Cancellation token.</param>
@@ -63,13 +67,13 @@ public interface IRunWaitStore
     Task<bool> TryWakeAsync(Guid executionId, string owner, CancellationToken ct = default);
 
     /// <summary>
-    /// Puts a run back that <see cref="TryWakeAsync"/> gave to this node, as it was parked. For a wake that went wrong before
-    /// anything ran: the run is woken again later.
+    /// Puts a run back that <see cref="TryWakeAsync"/> gave to a node, as it was parked, if it was just taken. For a wake that went
+    /// wrong, or whose node died, before anything ran: the run is woken again later.
     /// </summary>
     /// <param name="executionId">The run.</param>
     /// <param name="owner">The node that took it.</param>
     /// <param name="ct">Cancellation token.</param>
-    /// <returns><c>false</c> when this node doesn't have it, so there is nothing to put back.</returns>
+    /// <returns><c>false</c> when the node doesn't have it, or may have begun a step.</returns>
     Task<bool> TryReturnAsync(Guid executionId, string owner, CancellationToken ct = default);
 
     /// <summary>Lists the parked runs that can go on: one of their waits has an answer, or its deadline has passed.</summary>

@@ -123,6 +123,28 @@ public sealed class ProcessKillTests : IAsyncLifetime
         (await this.store.ExecutionOwnership!.GetAsync(other)).Should().NotBeNull();
     }
 
+    // The moment is too short to hit, so the test takes the runs in the name of a process that is gone.
+    [Fact]
+    public async Task ARunThatAProcessHadJustTaken_GoesOnInTheNextOne_UnlessAStepCouldHaveBegun()
+    {
+        var workflow = await this.store.Workflows.CreateAsync(Wait("15s"));
+        this.server = await Server.StartAsync(this.folder, this.ConnectionString);
+        var (taken, begun) = (await this.server.ExecuteAsync(workflow), await this.server.ExecuteAsync(workflow));
+        await EventuallyAsync(async () => (await this.InStateAsync(workflow, ExecutionState.Waiting)).Count == 2);
+        this.server.Kill();
+        const string Gone = LocalWaitServices.OwnerPrefix + "gone";
+        var waits = this.store.RunWaits!;
+        (await waits.TryWakeAsync(taken, Gone)).Should().BeTrue();
+        (await waits.TryWakeAsync(begun, Gone)).Should().BeTrue();
+        (await waits.SettleAsync(begun, Gone, "wait", timeOut: true, DateTimeOffset.UtcNow))!.State.Should().Be(WaitState.TimedOut);
+
+        this.server = await Server.StartAsync(this.folder, this.ConnectionString);
+
+        await EventuallyAsync(async () => (await this.History.GetExecutionAsync(taken))!.State == ExecutionState.Completed);
+        (await this.History.GetNodeExecutionsAsync(taken)).Select(n => n.NodeId).Should().BeEquivalentTo("first", "wait", "late");
+        (await this.History.GetExecutionAsync(begun))!.Error.Should().Be(LeftBehindRuns.ProcessStopped);
+    }
+
     private static WorkflowDefinition Wait(string deadline) => new(
         Guid.Empty,
         "wait " + deadline,

@@ -265,13 +265,13 @@ public sealed class DatabaseLinqApiTests : IClassFixture<WebApplicationFactory<P
     {
         var client = this.factory.CreateClient();
         var connId = $"live-{Guid.NewGuid():N}";
-        var dbPath = System.IO.Path.Combine(System.IO.Path.GetTempPath(), connId + ".db");
+        using var database = new Workflow.Tests.Persistence.TestDatabaseFile();
 
         var reg = await client.PostAsJsonAsync("/api/database/connections/", new
         {
             id = connId,
             providerKey = "sqlite",
-            connectionString = $"Data Source={dbPath}",
+            connectionString = database.ConnectionString,
             displayName = "live test",
         });
         reg.StatusCode.Should().Be(HttpStatusCode.OK);
@@ -299,17 +299,6 @@ public sealed class DatabaseLinqApiTests : IClassFixture<WebApplicationFactory<P
         finally
         {
             await client.DeleteAsync($"/api/database/connections/{connId}");
-            try
-            {
-                if (System.IO.File.Exists(dbPath))
-                {
-                    System.IO.File.Delete(dbPath);
-                }
-            }
-            catch (System.IO.IOException)
-            {
-                // The pooled SQLite handle may still hold the file — the temp dir will get it~
-            }
         }
     }
 
