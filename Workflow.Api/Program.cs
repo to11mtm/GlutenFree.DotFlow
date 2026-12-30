@@ -353,8 +353,13 @@ if (persistenceProvider is not null)
     // Addresses at which other systems answer a wait. Without them builtin.signal-address fails and says why.
     if (persistenceProvider.RunWaits is not null)
     {
+        builder.Services.AddSingleton(persistenceProvider.RunWaits);
+        builder.Services.AddSingleton(persistenceProvider.WaitTypes!);
         builder.Services.AddSingleton<Workflow.Api.Execution.SignalAddresses>();
         builder.Services.AddSingleton<Workflow.Modules.Abstractions.ISignalAddresses>(sp => sp.GetRequiredService<Workflow.Api.Execution.SignalAddresses>());
+
+        // Every way to answer a wait goes through the one service.
+        builder.Services.AddSingleton<Workflow.Api.Execution.WaitAnswerService>();
     }
 
     // Runs that a stopped process left unfinished. In a cluster the recovery coordinator does this.
@@ -540,6 +545,7 @@ app.MapCompletionNoticeEndpoints();
 // ⚡ Phase 2.7.2 — Execution endpoints (start/by-name/sync/status/cancel/list)~
 app.MapExecutionEndpoints();
 app.MapSignalEndpoints();
+
 
 // Sign-in with an API key: short-lived tokens for browsers (/api/v1/auth)
 app.MapSessionEndpoints();

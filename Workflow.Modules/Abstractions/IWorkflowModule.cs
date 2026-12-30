@@ -150,6 +150,12 @@ public record ModuleExecutionContext
     /// one of these and finds no ambient connection must fail rather than open its own. 💼.
     /// </summary>
     public IReadOnlyCollection<string>? TransactionConnectionIds { get; init; }
+
+    /// <summary>
+    /// Gets the types of the workflow's waits, by the id of the waiting node. The engine sets it for nodes that make addresses for
+    /// answers; for others, and when no wait has a type, it is <c>null</c>.
+    /// </summary>
+    public IReadOnlyDictionary<string, string>? WaitTypes { get; init; }
 }
 
 /// <summary>

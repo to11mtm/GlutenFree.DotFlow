@@ -16,6 +16,9 @@ using Workflow.Engine.Cluster;
 using Workflow.Engine.Messages;
 using Workflow.Engine.Models;
 using Workflow.Engine.Serialization;
+using Workflow.Modules.Abstractions;
+using Workflow.Modules.Builtin.Flow;
+using Workflow.Modules.Validation;
 using Workflow.Persistence.Abstractions;
 
 /// <summary>
@@ -279,8 +282,32 @@ public partial class WorkflowSupervisor : ReceiveActor
             }).PipeTo(Self);
     }
 
+    // The types of its waits are in the database, so they are looked up before the rest is checked.
+    private void CheckWaitTypes(CreateWorkflowInstanceResolved resolution, IWaitTypes types)
+        => Task.Run(
+            async () =>
+            {
+                try
+                {
+                    var errors = await WaitTypeChecker.CheckAsync(resolution.Definition, types).ConfigureAwait(false);
+                    return resolution with { WaitTypeErrors = errors.Select(e => e.Message).ToList() };
+                }
+                catch (Exception ex)
+                {
+                    return resolution with { WaitTypeErrors = new[] { $"The types of its waits could not be looked up: {ex.Message}" } };
+                }
+            }).PipeTo(Self);
+
     private void HandleCreateWorkflowInstanceResolved(CreateWorkflowInstanceResolved resolution)
     {
+        if (resolution.WaitTypeErrors is null
+            && WaitModule.TypesIn(resolution.Definition).Count > 0
+            && this.serviceProvider.GetService(typeof(IWaitTypes)) is IWaitTypes types)
+        {
+            this.CheckWaitTypes(resolution, types);
+            return;
+        }
+
         try
         {
             if (!string.IsNullOrWhiteSpace(resolution.Error))
@@ -303,6 +330,7 @@ public partial class WorkflowSupervisor : ReceiveActor
             unknownModuleErrors.AddRange(this.ModuleConfigurationErrors(resolution.Definition));
             unknownModuleErrors.AddRange(Workflow.Modules.Validation.WaitPlacementChecker.Check(resolution.Definition).Select(e => e.Message));
             unknownModuleErrors.AddRange(Workflow.Modules.Validation.SignalAddressChecker.Check(resolution.Definition).Select(e => e.Message));
+            unknownModuleErrors.AddRange(resolution.WaitTypeErrors ?? Array.Empty<string>());
 
             if (!validationResult.IsValid || unknownModuleErrors.Count > 0)
             {
@@ -410,7 +438,8 @@ public partial class WorkflowSupervisor : ReceiveActor
         IActorRef Requester,
         CreateWorkflowInstance Message,
         WorkflowDefinition Definition,
-        string? Error = null);
+        string? Error = null,
+        IReadOnlyList<string>? WaitTypeErrors = null);
 
     /// <summary>
     /// Handles the GetWorkflowStatus message.

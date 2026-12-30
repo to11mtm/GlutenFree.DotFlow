@@ -7,6 +7,7 @@ namespace Workflow.Modules.Builtin.Flow;
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
@@ -22,6 +23,9 @@ public sealed partial class WaitModule : IWorkflowModule
 {
     /// <summary>The module's id.</summary>
     public const string Id = "builtin.wait";
+
+    /// <summary>The setting with the wait's type.</summary>
+    public const string TypeProperty = "type";
 
     private const string DeadlineProperty = "deadline";
     private const string NoDeadlineProperty = "noDeadline";
@@ -67,12 +71,26 @@ public sealed partial class WaitModule : IWorkflowModule
                 Description: "When the answer came",
                 IsRequired: false),
             new PortDefinition(
+                Name: WaitRequest.AnsweredByPort,
+                DisplayName: "Answered By",
+                DataType: typeof(object),
+                Description: "Who answered: 'way' (address or api), and if known 'caller', 'verified' (whether it signed in) and 'onBehalfOf'",
+                IsRequired: false),
+            new PortDefinition(
                 Name: WaitRequest.TimedOutPort,
                 DisplayName: "Timed Out",
                 DataType: typeof(DateTimeOffset),
                 Description: "Fires when the deadline passed without an answer. Carries the time",
                 IsRequired: false)),
         Properties: Arr.create(
+            new ModulePropertyDefinition(
+                Name: TypeProperty,
+                DisplayName: "Type",
+                DataType: typeof(string),
+                Description: "What kind of answer it needs, such as refund-approval. An administrator says for each type who may answer. Without one, everybody with the address or the role Responder may",
+                IsRequired: false,
+                DefaultValue: null,
+                EditorType: PropertyEditorType.Text),
             new ModulePropertyDefinition(
                 Name: DeadlineProperty,
                 DisplayName: "Deadline",
@@ -95,9 +113,48 @@ public sealed partial class WaitModule : IWorkflowModule
     public ValidationResult ValidateConfiguration(IReadOnlyDictionary<string, object?> configuration)
     {
         ArgumentNullException.ThrowIfNull(configuration);
-        return Read(configuration, DateTimeOffset.UtcNow, out _) is { } problem
-            ? ValidationResult.Failure(new ValidationError("WAIT_DEADLINE", problem, PropertyName: DeadlineProperty))
-            : ValidationResult.Success();
+        var errors = new List<ValidationError>();
+        if (Read(configuration, DateTimeOffset.UtcNow, out _) is { } problem)
+        {
+            errors.Add(new ValidationError("WAIT_DEADLINE", problem, PropertyName: DeadlineProperty));
+        }
+
+        if (TextOf(configuration.GetValueOrDefault(TypeProperty)) is { } type && !WaitTypeId.IsValid(type))
+        {
+            errors.Add(new ValidationError("WAIT_TYPE", $"'{type}' can't be a type. It needs {WaitTypeId.Rule}.", PropertyName: TypeProperty));
+        }
+
+        return errors.Count == 0 ? ValidationResult.Success() : ValidationResult.Failure(errors.ToArray());
+    }
+
+    /// <summary>
+    /// Reads the type of a wait. It is always read from the workflow itself, so everybody can tell it before the wait begins: the node that
+    /// makes its address, the checks before a run, and a server that goes on with a stored run.
+    /// </summary>
+    /// <param name="node">The waiting node.</param>
+    /// <returns>The type; <c>null</c> when it has none, or isn't a wait.</returns>
+    public static string? TypeOf(NodeDefinition node)
+    {
+        ArgumentNullException.ThrowIfNull(node);
+        return node.ModuleId == Id ? SettingOf(node, TypeProperty) : null;
+    }
+
+    /// <summary>Lists the waits of a workflow that have a type.</summary>
+    /// <param name="workflow">The workflow.</param>
+    /// <returns>The type of each, by the id of its node.</returns>
+    public static IReadOnlyDictionary<string, string> TypesIn(WorkflowDefinition workflow)
+    {
+        ArgumentNullException.ThrowIfNull(workflow);
+        var types = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var node in workflow.Nodes)
+        {
+            if (TypeOf(node) is { } type)
+            {
+                types[node.Id] = type;
+            }
+        }
+
+        return types;
     }
 
     /// <inheritdoc/>
@@ -108,6 +165,18 @@ public sealed partial class WaitModule : IWorkflowModule
             ? ModuleResult.Fail(problem)
             : ModuleResult.WithWait(new WaitRequest(deadline)));
     }
+
+    /// <summary>Reads a setting of a node that is a name.</summary>
+    /// <param name="node">The node.</param>
+    /// <param name="property">The setting.</param>
+    /// <returns>The name without spaces around it; <c>null</c> when there is none.</returns>
+    internal static string? SettingOf(NodeDefinition node, string property)
+        => node.Properties.Find(property) is { IsSome: true } setting && (JsonElement)setting is { ValueKind: not (JsonValueKind.Null or JsonValueKind.Undefined) } value
+            ? TextOf(value)
+            : null;
+
+    private static string? TextOf(object? value)
+        => Convert.ToString(value, CultureInfo.InvariantCulture)?.Trim() is { Length: > 0 } text ? text : null;
 
     // The problem, or null and the deadline.
     private static string? Read(IReadOnlyDictionary<string, object?> properties, DateTimeOffset now, out DateTimeOffset? deadline)

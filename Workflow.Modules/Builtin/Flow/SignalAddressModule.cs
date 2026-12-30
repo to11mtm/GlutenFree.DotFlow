@@ -76,6 +76,21 @@ public sealed class SignalAddressModule : IWorkflowModule
     public static string? WaitOf(object? value)
         => Convert.ToString(value, CultureInfo.InvariantCulture) is { } text && !string.IsNullOrWhiteSpace(text) ? text.Trim() : null;
 
+    /// <summary>Reads which node an address is for.</summary>
+    /// <param name="node">The node that makes the address.</param>
+    /// <returns>The node's id; <c>null</c> when there is none yet.</returns>
+    public static string? WaitOf(NodeDefinition node) => WaitModule.SettingOf(node, ForProperty);
+
+    /// <summary>Lists what a node needs to know about the types of waits (<see cref="ModuleExecutionContext.WaitTypes"/>).</summary>
+    /// <param name="node">The node.</param>
+    /// <param name="workflow">Its workflow.</param>
+    /// <returns>The types; <c>null</c> for a node that makes no address.</returns>
+    public static IReadOnlyDictionary<string, string>? WaitTypesFor(NodeDefinition node, WorkflowDefinition workflow)
+    {
+        ArgumentNullException.ThrowIfNull(node);
+        return node.ModuleId == Id ? WaitModule.TypesIn(workflow) : null;
+    }
+
     /// <inheritdoc/>
     public ValidationResult ValidateConfiguration(IReadOnlyDictionary<string, object?> configuration)
     {
@@ -86,26 +101,27 @@ public sealed class SignalAddressModule : IWorkflowModule
     }
 
     /// <inheritdoc/>
-    public Task<ModuleResult> ExecuteAsync(ModuleExecutionContext context, CancellationToken cancellationToken = default)
+    public async Task<ModuleResult> ExecuteAsync(ModuleExecutionContext context, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(context);
         if (WaitOf(context.Properties.GetValueOrDefault(ForProperty)) is not { } wait)
         {
-            return Task.FromResult(ModuleResult.Fail("Choose the wait that this address answers."));
+            return ModuleResult.Fail("Choose the wait that this address answers.");
         }
 
         if (context.Services.GetService(typeof(ISignalAddresses)) is not ISignalAddresses addresses)
         {
-            return Task.FromResult(ModuleResult.Fail("This server can't take answers. That needs SQLite or Postgres for the run history."));
+            return ModuleResult.Fail("This server can't take answers. That needs SQLite or Postgres for the run history.");
         }
 
         try
         {
-            return Task.FromResult(ModuleResult.Ok(new Dictionary<string, object?> { [AddressPort] = addresses.Create(context.ExecutionId, wait) }));
+            var address = await addresses.CreateAsync(context.ExecutionId, wait, context.WaitTypes?.GetValueOrDefault(wait), cancellationToken).ConfigureAwait(false);
+            return ModuleResult.Ok(new Dictionary<string, object?> { [AddressPort] = address });
         }
         catch (InvalidOperationException ex)
         {
-            return Task.FromResult(ModuleResult.Fail(ex.Message, ex));
+            return ModuleResult.Fail(ex.Message, ex);
         }
     }
 }
