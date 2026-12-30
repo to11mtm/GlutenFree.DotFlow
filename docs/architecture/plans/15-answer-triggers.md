@@ -453,4 +453,4 @@ By the owner, 2026-12-30.
 | --- | --- | --- |
 | Q2 | A message nobody waits for: how long to try again? | 15 minutes, and only for keys of one's own; otherwise set it aside at once |
 | Q7 | Who may override, once that is built? | A permission per type. Not automatically every administrator |
-| A1 to A6 | About approvals | In [15a](15a-approvals-and-triggers.md#questions) |
+| A1 to A7 | About approvals | In [15a](15a-approvals-and-triggers.md#questions) |
