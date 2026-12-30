@@ -44,11 +44,11 @@
                         <strong>@(type.DisplayName ?? type.Id)</strong>
                         @if (type.DisplayName is not null)
                         {
-                            <code>@type.Id</code>
+                            <code style="margin-left: 6px;">@type.Id</code>
                         }
                         @if (type.Locked)
                         {
-                            <span class="df-token-badge" data-testid="wt-locked-@type.Id">🔒 set by the server's configuration</span>
+                            <span class="df-token-badge" style="margin-left: 6px;" data-testid="wt-locked-@type.Id">🔒 set by the server's configuration</span>
                         }
                         <div class="df-field-help" data-testid="wt-rules-@type.Id">@Describe(type)</div>
                         @if (type.OpenWaits > 0)
