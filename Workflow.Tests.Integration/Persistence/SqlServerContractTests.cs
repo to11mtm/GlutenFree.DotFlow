@@ -72,6 +72,18 @@ public abstract class SqlServerRunWaitStoreTests<T>(T database) : RunWaitStoreCo
         await AnOldWaitStillWorksAsync(upgraded, run);
     }
 
+    [Fact]
+    public Task ATypeCannotChange_UntilTheAnswerThatWasCheckedAgainstIt_IsStored() => this.ATypeCannotChangeUntilTheAnswerIsStoredAsync(
+        async () =>
+        {
+            var connection = new SqlConnection(database.ConnectionString);
+            await connection.OpenAsync();
+            return connection;
+        },
+        "SELECT @@SPID",
+        "SELECT node_id FROM run_waits WITH (HOLDLOCK, ROWLOCK) WHERE execution_id = @run AND node_id = N'approval'",
+        "SELECT session_id FROM sys.dm_exec_requests WHERE blocking_session_id = @blocker");
+
     protected override async Task<long> CountAsync(string sql) => (int)(await database.ScalarAsync(sql))!;
 }
 

@@ -123,7 +123,8 @@ Migration 18 for SQLite, 17 for Postgres, 3 for SQL Server.
 | `wait_type_ways` | The ways, as text. Later ones will have names such as `source:payments` |
 
 **Locks:** an answer locks the run, then its type for reading. A change locks only the type and never waits for a run, so the two can't block
-each other for good. An answer that is being stored while the type changes is checked against the type before or after, never a mix.
+each other for good. An answer that is being stored while the type changes is checked against the type before or after, never a mix. SQLite has one writer at a time, so it needs no
+lock for the type.
 
 ## Upgrading
 
@@ -142,5 +143,6 @@ that had ended.
 | Test | What it shows |
 | --- | --- |
 | `RunWaitStoreContract.Types.cs`, on SQLite, Postgres and SQL Server | Refused by the store and the wait stays open; a role taken away; a type changed or deleted; address and API at once; the list shows exactly the waits that the check allows; old databases |
+| `ATypeCannotChange_UntilTheAnswerThatWasCheckedAgainstIt_IsStored`, on Postgres and SQL Server | An answer that has been checked but not stored yet is held up; a change of its type then waits for it, and counts for the next answer |
 | `WaitApiTests` | The same through the API, `Responder` can do nothing else, early answers, confirmations, audit log, settings |
 | `WaitNodeTests` | The type survives when a server dies before the store heard of the wait |

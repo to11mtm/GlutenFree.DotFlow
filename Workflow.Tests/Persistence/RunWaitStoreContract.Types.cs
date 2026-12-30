@@ -6,6 +6,7 @@ namespace Workflow.Tests.Persistence;
 
 using System;
 using System.Collections.Generic;
+using System.Data.Common;
 using System.Linq;
 using System.Text.Json;
 using System.Threading.Tasks;
@@ -293,6 +294,72 @@ public abstract partial class RunWaitStoreContract
             var type = (await this.Types.GetAsync(id))!;
             type.FromSettings.Should().BeTrue("nobody else can replace it");
             type.Responders.Should().BeEquivalentTo(new[] { Role("r0"), Caller("r0") });
+        }
+    }
+
+    /// <summary>
+    /// Stops an answer between the check of its type and its commit, and shows that the type can't change meanwhile. SQLite needs no such
+    /// test: it has one writer at a time.
+    /// </summary>
+    /// <param name="open">Opens a connection to the database.</param>
+    /// <param name="ownSession">Asks for the id of the connection's session.</param>
+    /// <param name="lockWait">Takes a shared lock on the wait of the run <c>@run</c>, which lets others read it but not change it.</param>
+    /// <param name="blockedBy">Asks for the id of a session that waits for a lock of the session <c>@blocker</c>.</param>
+    /// <returns>A task.</returns>
+    protected async Task ATypeCannotChangeUntilTheAnswerIsStoredAsync(Func<Task<DbConnection>> open, string ownSession, string lockWait, string blockedBy)
+    {
+        var type = await this.TypeAsync(Role("RefundApprover"));
+        var (run, second) = (await this.WaitAsync(type), await this.WaitAsync(type));
+        await using var observer = await open();
+        await using var holder = await open();
+        var holderSession = await AskAsync(holder, null, ownSession);
+        Task<SignalResult> answer;
+        Task<bool> save;
+        await using (var held = await holder.BeginTransactionAsync())
+        {
+            (await AskAsync(holder, held, lockWait, ("@run", run))).Should().NotBeNull("the row has to be there to be locked");
+
+            answer = Task.Run(() => this.Waits.SignalAsync(run, Node, Yes, Approver, Now));
+            var answering = await BlockedAsync(holderSession!, answer, "the answer");
+            save = Task.Run(() => this.Types.SaveAsync(Type(type, Role("Other"))));
+            await BlockedAsync(answering, save, "the change of the type");
+
+            await held.RollbackAsync();
+        }
+
+        (await answer.WaitAsync(TimeSpan.FromSeconds(30))).Should().Be(SignalResult.Stored, "it was allowed when it was checked");
+        (await save.WaitAsync(TimeSpan.FromSeconds(30))).Should().BeTrue();
+        (await this.Waits.SignalAsync(second, Node, Yes, Approver, Now)).Should().Be(SignalResult.NotAllowed, "the new rules count now");
+
+        async Task<object> BlockedAsync(object blocker, Task call, string what)
+        {
+            for (var i = 0; i < 1000; i++)
+            {
+                if (await AskAsync(observer, null, blockedBy, ("@blocker", blocker)) is { } session)
+                {
+                    return session;
+                }
+
+                call.IsCompleted.Should().BeFalse("{0} has to wait, but it is done", what);
+                await Task.Delay(20);
+            }
+
+            throw new TimeoutException($"The database never said that {what} waits.");
+        }
+
+        static async Task<object?> AskAsync(DbConnection connection, DbTransaction? transaction, string sql, params (string Name, object Value)[] parameters)
+        {
+            await using var command = connection.CreateCommand();
+            command.Transaction = transaction;
+            command.CommandText = sql;
+            foreach (var (name, value) in parameters)
+            {
+                var parameter = command.CreateParameter();
+                (parameter.ParameterName, parameter.Value) = (name, value);
+                command.Parameters.Add(parameter);
+            }
+
+            return await command.ExecuteScalarAsync();
         }
     }
 
