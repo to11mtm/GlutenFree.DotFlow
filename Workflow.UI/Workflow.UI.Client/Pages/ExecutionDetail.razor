@@ -49,10 +49,7 @@
                 <div class="df-nodeinspect__label">waits for</div>
                 @foreach (var wait in waits)
                 {
-                    <div data-testid="wait-@wait.NodeId">
-                        ⏳ <strong>@wait.NodeId</strong> since @wait.Since.ToLocalTime().ToString("g") ·
-                        @(wait.Deadline is { } deadline ? $"until {deadline.ToLocalTime():g} at the latest" : "no deadline")
-                    </div>
+                    <WaitAnswer @key="wait.NodeId" ExecutionId="detail.ExecutionId" Wait="wait" OnAnswered="() => ForgetWait(wait.NodeId)" />
                 }
             </div>
         }
@@ -95,6 +92,9 @@
     private string? selectedNode;
     private string? loadError;
     private bool disposed;
+
+    // How it ended, once an event said so. What was asked before that and answered later is out of date.
+    private string? ended;
 
     /// <summary>The execution id (from the route).</summary>
     [Parameter]
@@ -198,12 +198,30 @@
         }
     }
 
-    private void OnNodeWaiting(Workflow.UI.Client.Api.Dtos.NodeWaitingEvent e)
+    private async void OnNodeWaiting(Workflow.UI.Client.Api.Dtos.NodeWaitingEvent e)
     {
-        if (e.ExecutionId == this.runState.ExecutionId)
+        if (e.ExecutionId != this.runState.ExecutionId)
         {
-            this.runState.NodeWaiting(e.NodeId);
-            this.InvokeAsync(this.StateHasChanged);
+            return;
+        }
+
+        this.runState.NodeWaiting(e.NodeId);
+        await this.InvokeAsync(this.StateHasChanged);
+
+        // The run can go on beside the wait, and then nothing else says so. The event is a little faster than the database.
+        for (var attempt = 0; attempt < 4 && !this.disposed && this.detail?.Waits?.Any(w => w.NodeId == e.NodeId) != true; attempt++)
+        {
+            await Task.Delay(attempt * 500);
+            await this.InvokeAsync(() => this.ReloadAsync(this.detail?.State ?? "Running"));
+        }
+    }
+
+    // It is over. After an answer the run can take a moment to go on.
+    private void ForgetWait(string nodeId)
+    {
+        if (this.detail?.Waits is { } waits)
+        {
+            this.detail = this.detail with { Waits = waits.Where(w => w.NodeId != nodeId).ToList() };
         }
     }
 
@@ -232,10 +250,14 @@
         try
         {
             this.detail = await this.Executions.GetDetailAsync(id) ?? this.detail;
+            if (this.ended is { } end && this.detail is not null)
+            {
+                this.detail = this.detail with { State = end, Waits = null };
+            }
         }
         catch (Workflow.UI.Client.Api.ApiException)
         {
-            this.detail = this.detail is null ? null : this.detail with { State = state, Waits = null };
+            this.detail = this.detail is null ? null : this.detail with { State = this.ended ?? state, Waits = null };
         }
 
         await this.LoadNodesAsync(id);
@@ -247,6 +269,7 @@
         if (e.ExecutionId == this.runState.ExecutionId)
         {
             this.runState.NodeCompleted(e.NodeId, e.DurationMs);
+            this.ForgetWait(e.NodeId);
             this.InvokeAsync(this.StateHasChanged);
         }
     }
@@ -293,6 +316,8 @@
 
     private async Task RefreshTerminalAsync(string state)
     {
+        this.ended = state;
+
         // On terminal transition, fetch the final node records (with I/O the live events didn't carry).
         if (this.detail is not null)
         {

@@ -48,6 +48,7 @@ public sealed class SqlServerPersistenceProvider : IPersistenceProvider, IShared
         Webhooks = new SqlServerWebhookRegistrationRepository(_factory);
         Locks = new SqlServerDistributedLock(_factory);
         RunWaits = new SqlServerRunWaitStore(_factory);
+        WaitTypes = new SqlServerWaitTypeStore(_factory);
         ExecutionOwnership = new SqlServerExecutionOwnershipStore(_factory);
     }
 
@@ -83,6 +84,9 @@ public sealed class SqlServerPersistenceProvider : IPersistenceProvider, IShared
 
     /// <inheritdoc/>
     public IRunWaitStore? RunWaits { get; }
+
+    /// <inheritdoc/>
+    public IWaitTypeStore? WaitTypes { get; }
 
     /// <inheritdoc />
     public IExecutionOwnershipStore? ExecutionOwnership { get; }

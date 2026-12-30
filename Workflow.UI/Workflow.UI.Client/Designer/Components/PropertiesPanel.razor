@@ -688,6 +688,10 @@
     [Parameter]
     public IReadOnlyCollection<string>? GlobalVariableNames { get; set; }
 
+    /// <summary>The types that a wait can have; null when they aren't known.</summary>
+    [Parameter]
+    public IReadOnlyList<Workflow.UI.Client.Api.WaitTypeDto>? WaitTypes { get; set; }
+
     /// <summary>
     /// 💾 Phase 5.1.6 — what the host reports about spill, fetched once per designer session.
     /// </summary>
@@ -1142,10 +1146,12 @@
     private bool IsScriptNode
         => this.SelectedNode is { ModuleId: "builtin.script" } && this.buffer.ContainsKey("code");
 
-    // An address for an answer names one of the workflow's waits.
+    // An address for an answer names one of the workflow's waits, and a wait one of the server's types.
     private IReadOnlyList<(string Value, string Label)>? ChoicesFor(string property)
         => this.SelectedNode is { ModuleId: SignalAddresses.ModuleId } && property == SignalAddresses.ForProperty
             ? SignalAddresses.Waits(this.Document)
+            : this.SelectedNode is { ModuleId: SignalAddresses.WaitModuleId } && property == "type" && this.WaitTypes is { Count: > 0 } types
+            ? types.Select(t => (t.Id, t.DisplayName is null ? t.Id : $"{t.DisplayName} ({t.Id})")).ToList()
             : null;
 
     private bool IsLinqNode => this.SelectedNode is { ModuleId: "builtin.database.linq" };

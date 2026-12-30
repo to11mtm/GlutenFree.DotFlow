@@ -80,7 +80,8 @@ Send `Authorization: Bearer <token>`. Configure validation under `Api:Auth:Jwt`:
 | `WorkflowWrite`    | Admin, Developer                  | POST/PUT workflows, PUT/DELETE variables (workflow/execution scope), changing webhooks, database connections and table catalogs, all LINQ and transform script tooling |
 | `WorkflowExecute`  | Admin, Developer                  | execute / cancel                             |
 | `Admin`            | Admin                             | DELETE workflow, PUT/DELETE **global** variables, `?reveal=true` on a database connection |
-| `Delegate`         | Delegate                          | `onBehalfOf` when starting a run, in addition to `WorkflowExecute` |
+| `Delegate`         | Delegate                          | `onBehalfOf` when starting a run or answering a wait, in addition to the right to do that |
+| `WaitAnswer`       | any, but signed in                | Listing and answering waits. What a caller sees and may answer depends on the [wait's type](#waits-apiv1waits) |
 
 **Open on purpose**, also with `Require=true`:
 
@@ -93,7 +94,7 @@ Send `Authorization: Bearer <token>`. Configure validation under `Api:Auth:Jwt`:
 | `ANY /webhooks/{webhookId}` | Other systems call it; protect it with a signature |
 | `/swagger/v1/swagger.json` | API documentation, no data |
 
-Every other route needs a role. A test fails when a new route has neither a policy nor a place in that list
+Every other route needs a role, except `/waits`, which only needs a sign-in. A test fails when a new route has neither a policy nor a place in that list
 (`EndpointAuthorizationTests`).
 
 When auth is disabled every policy is a no-op. The authenticated caller id flows into execution
@@ -173,8 +174,8 @@ API can't change or delete rows.
 | `from`, `to` | Time range, inclusive |
 | `page`, `pageSize` | Paging |
 
-- **Actions:** `workflow.create`, `.save`, `.delete`, `.restore`, `.purge`, and `run.cancel`. Starts are on the run itself
-  (`triggeredBy`). Changes to settings, variables, connections and modules aren't in this log.
+- **Actions:** `workflow.create`, `.save`, `.delete`, `.restore`, `.purge`, `run.cancel`, and `wait-type.save` and `.delete`. Starts are on the run itself
+  (`triggeredBy`). Changes to other settings, variables, connections and modules aren't in this log.
 - **`actorVerified`** is `false` when the caller wasn't signed in. The name is then only what the caller claimed in
   `X-Caller-Id`, or `system`.
 - **`X-Correlation-Id`** on a request is stored with its row (up to 200 characters), so you can find it again.
@@ -299,11 +300,49 @@ The body is JSON, up to 1 MB, and becomes the wait's `received` output.
 | `202` | Taken |
 | `200` | There already was an answer, and it stays. So sending an answer again does no harm |
 | `400`, `413` | Not usable, or too long. A better one can still be sent |
+| `403` | The wait's type doesn't take answers at an address |
 | `404` | Not an address of this server |
 | `410` | Too late: the deadline has passed or the run is over |
 
 An administrator sets `Signals:PublicUrl` to the address at which others reach the server. `GET /executions/{id}/detail` lists what a run
 waits for under `waits`. More in [how waits are answered](architecture/changes/w6-signal-address.md).
+
+## Waits (`/api/v1/waits`)
+
+| Method & path | Who | Description |
+| --- | --- | --- |
+| `GET /waits?workflowId=&type=&correlationId=` | signed in | Open waits of all runs (paginated), the longest waiting first |
+| `POST /waits/{executionId}/{nodeId}/answer` | whoever the wait's type allows | Answer one |
+| `GET /wait-types` | `WorkflowRead` | The types, and how many open waits use each |
+| `PUT /wait-types/{id}?confirm=` | `Admin` | Add or change a type |
+| `DELETE /wait-types/{id}?confirm=` | `Admin` | Delete a type |
+
+**Listing:** whoever can read runs sees all waits; others see only those they may answer. Each has `executionId`, `workflowId`, `nodeId`, `type`,
+`since`, `deadline`, `correlationId`, and `mayAnswer` with a `reason` if not.
+
+**Answering:** the answer goes into a field, so that there is room for the person it is given for:
+
+```json
+{ "answer": { "approved": true }, "onBehalfOf": "ben" }
+```
+
+- **`onBehalfOf`** is optional and needs the role `Delegate`. The type's rule is checked for the caller, not for that person.
+- **Other fields, or no `answer`, get `400`.** For an answer without content send `{ "answer": null }`.
+- **The responses are those of [the address](#answering-a-waiting-run).** `403`: this caller may not, and the wait stays open. `404`: the run doesn't
+  wait there (yet).
+
+**Who may answer:** without a type, or if the type names nobody, the roles `Responder` and `Admin`. If it names roles or callers, only those, and an
+administrator who isn't named can't.
+
+```json
+{ "displayName": "Refunds", "roles": ["RefundApprover"], "callers": [], "ways": ["api"] }
+```
+
+- **`ways`:** `api`, `address`. Without them: `api` if somebody is named, otherwise both.
+- **A change that affects open waits gets `409`** with `needsConfirmation` and `openWaits`. Repeat it with `?confirm=true`.
+- **A type from the server's settings** (`Waits:Types`) has `locked: true` and can only be changed there (`409`).
+
+More in [who may answer a wait](architecture/changes/t1-wait-types.md).
 
 ## Modules 📦 (`/api/v1/modules`)
 

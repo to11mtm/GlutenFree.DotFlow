@@ -5,9 +5,12 @@
 namespace Workflow.Tests.Integration.Persistence;
 
 using System.Data.Common;
+using FluentMigrator.Runner;
 using Microsoft.Data.SqlClient;
+using Microsoft.Extensions.DependencyInjection;
 using Workflow.Persistence.Abstractions;
 using Workflow.Persistence.SqlServer;
+using Workflow.Persistence.SqlServer.Migrations;
 using Workflow.Tests.Persistence;
 using Workflow.Tests.Persistence.Locks;
 using Xunit;
@@ -43,6 +46,43 @@ public abstract class SqlServerRunWaitStoreTests<T>(T database) : RunWaitStoreCo
     where T : SqlServerDatabase
 {
     protected override IPersistenceProvider Provider => database.Provider;
+
+    [Fact]
+    public async Task ARunThatWaitedBeforeTheUpgrade_CanBeListedAndAnsweredAsBefore()
+    {
+        var old = await database.NewDatabaseAsync();
+        using (var services = new ServiceCollection()
+            .AddSingleton(JsonColumnType.Text)
+            .AddFluentMigratorCore()
+            .ConfigureRunner(rb => rb.AddSqlServer2016().WithGlobalConnectionString(old).ScanIn(typeof(Migration_001_InitialSchema).Assembly).For.Migrations())
+            .BuildServiceProvider())
+        {
+            services.GetRequiredService<IMigrationRunner>().MigrateUp(2);
+        }
+
+        var run = Guid.NewGuid();
+        await SqlServerDatabase.ExecuteAsync(old, $"""
+            INSERT INTO executions (id, workflow_id, state, started_at) VALUES ('{run}', '{Guid.NewGuid()}', 'Waiting', '2026-12-26T10:00:00Z');
+            INSERT INTO execution_ownership (execution_id, workflow_id, owner, resumable, sequence, [checkpoint]) VALUES ('{run}', '{Guid.NewGuid()}', 'waiting', 0, 1, 0x09);
+            INSERT INTO run_waits (execution_id, node_id, [open], since) VALUES ('{run}', 'approval', 1, '2026-12-26T10:00:00Z');
+            """);
+
+        await using var upgraded = new SqlServerPersistenceProvider(old);
+        await upgraded.InitializeAsync();
+        await AnOldWaitStillWorksAsync(upgraded, run);
+    }
+
+    [Fact]
+    public Task ATypeCannotChange_UntilTheAnswerThatWasCheckedAgainstIt_IsStored() => this.ATypeCannotChangeUntilTheAnswerIsStoredAsync(
+        async () =>
+        {
+            var connection = new SqlConnection(database.ConnectionString);
+            await connection.OpenAsync();
+            return connection;
+        },
+        "SELECT @@SPID",
+        "SELECT node_id FROM run_waits WITH (HOLDLOCK, ROWLOCK) WHERE execution_id = @run AND node_id = N'approval'",
+        "SELECT session_id FROM sys.dm_exec_requests WHERE blocking_session_id = @blocker");
 
     protected override async Task<long> CountAsync(string sql) => (int)(await database.ScalarAsync(sql))!;
 }

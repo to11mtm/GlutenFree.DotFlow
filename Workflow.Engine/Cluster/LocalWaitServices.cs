@@ -69,7 +69,7 @@ public sealed class LocalRunWaits : IRunWaits
     public bool HasRow => this.hasRow;
 
     /// <inheritdoc/>
-    public async Task<WaitOutcome?> SettleAsync(string nodeId, bool timeOut, CancellationToken cancellationToken = default)
+    public async Task<WaitOutcome?> SettleAsync(string nodeId, bool timeOut, WaitStart? start = null, CancellationToken cancellationToken = default)
     {
         // The executor asks before it parks, so the row is always there by then.
         if (!this.hasRow)
@@ -78,7 +78,7 @@ public sealed class LocalRunWaits : IRunWaits
             this.hasRow = true;
         }
 
-        return await this.inner.SettleAsync(nodeId, timeOut, cancellationToken).ConfigureAwait(false);
+        return await this.inner.SettleAsync(nodeId, timeOut, start, cancellationToken).ConfigureAwait(false);
     }
 
     /// <inheritdoc/>

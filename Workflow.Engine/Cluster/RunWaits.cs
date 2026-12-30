@@ -42,9 +42,9 @@ public sealed class RunWaits : IRunWaits
     }
 
     /// <inheritdoc/>
-    public async Task<WaitOutcome?> SettleAsync(string nodeId, bool timeOut, CancellationToken cancellationToken = default)
+    public async Task<WaitOutcome?> SettleAsync(string nodeId, bool timeOut, WaitStart? start = null, CancellationToken cancellationToken = default)
     {
-        var outcome = await this.store.SettleAsync(this.executionId, this.owner, nodeId, timeOut, DateTimeOffset.UtcNow, cancellationToken).ConfigureAwait(false);
+        var outcome = await this.store.SettleAsync(this.executionId, this.owner, nodeId, timeOut, DateTimeOffset.UtcNow, start, cancellationToken).ConfigureAwait(false);
         if (outcome?.Payload is not { } payload)
         {
             return outcome;

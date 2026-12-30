@@ -4,8 +4,12 @@
 
 namespace Workflow.Api.Auth;
 
+using System.Linq;
 using System.Security.Claims;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
+using Workflow.Persistence.Abstractions;
 using Workflow.Persistence.Models;
 
 /// <summary>
@@ -44,6 +48,23 @@ public static class CallerIdentity
             id,
             verified,
             correlationId.Length == 0 ? null : correlationId[..Math.Min(correlationId.Length, MaxCorrelationIdLength)]);
+    }
+
+    /// <summary>Resolves who answers a wait in this request.</summary>
+    /// <param name="context">The HTTP context.</param>
+    /// <param name="onBehalfOf">For whom the caller answers.</param>
+    /// <returns>The caller with its roles, or what it claims to be if this server asks nobody to sign in.</returns>
+    public static Answerer ResolveAnswerer(this HttpContext context, string? onBehalfOf = null)
+    {
+        var (id, verified) = Resolve(context);
+        if (!context.RequestServices.GetRequiredService<IOptionsMonitor<ApiAuthOptions>>().CurrentValue.Require)
+        {
+            return Answerer.WithoutSignIn(id, onBehalfOf);
+        }
+
+        // A sign-in without an id must not get one from a header.
+        var roles = context.User.Identities.SelectMany(i => i.FindAll(i.RoleClaimType)).Select(c => c.Value);
+        return Answerer.SignedIn(verified ? id : null, roles, onBehalfOf);
     }
 
     private static (string Id, bool Verified) Resolve(HttpContext context)

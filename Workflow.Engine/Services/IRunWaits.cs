@@ -16,10 +16,11 @@ public interface IRunWaits
     /// </summary>
     /// <param name="nodeId">The waiting node.</param>
     /// <param name="timeOut">Whether its deadline has passed.</param>
+    /// <param name="start">What the store should know about a wait that has begun; <c>null</c> once it was told.</param>
     /// <param name="cancellationToken">Cancels the question.</param>
     /// <returns>How it stands, with the answer as JSON; <c>null</c> when this node no longer owns the execution.</returns>
     /// <exception cref="UnreadableAnswerException">There is an answer, but it can't be read.</exception>
-    Task<WaitOutcome?> SettleAsync(string nodeId, bool timeOut, CancellationToken cancellationToken = default);
+    Task<WaitOutcome?> SettleAsync(string nodeId, bool timeOut, WaitStart? start = null, CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Parks the execution: stores it and gives it up in one step. Calling it again with the same checkpoint gives the

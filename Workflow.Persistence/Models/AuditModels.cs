@@ -24,6 +24,12 @@ public static class AuditActions
 
     /// <summary>Someone asked to cancel a run. Whether it ended cancelled is on the run record.</summary>
     public const string RunCancel = "run.cancel";
+
+    /// <summary>Who may answer the waits of a type was changed, or the type was added.</summary>
+    public const string WaitTypeSave = "wait-type.save";
+
+    /// <summary>A type of waits was deleted.</summary>
+    public const string WaitTypeDelete = "wait-type.delete";
 }
 
 /// <summary>The kinds of things an audit row is about.</summary>
@@ -34,6 +40,9 @@ public static class AuditTargets
 
     /// <summary>A run (execution).</summary>
     public const string Run = "run";
+
+    /// <summary>A type of waits. Its id is made from its name, which is in the details.</summary>
+    public const string WaitType = "wait-type";
 }
 
 /// <summary>Something to write to the audit log.</summary>

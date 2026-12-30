@@ -1,7 +1,7 @@
 # Plan 15: more ways to continue a waiting run
 
-**Status:** being decided, 2026-12-30. T0 is built, T1 is being built. How approvals look, and how messages start and resume workflows, is in
-[15a](15a-approvals-and-triggers.md), which is up for review. **Where the two differ, 15a counts**: it moves the choice of what a message does from the listener's settings to the
+**Status:** being decided, 2026-12-30. T0 and T1 are built, T2 is being built. How approvals look, and how messages start and resume workflows, is in
+[15a](15a-approvals-and-triggers.md), accepted by the owner. **Where the two differ, 15a counts**: it moves the choice of what a message does from the listener's settings to the
 workflow and the type. This plan continues [plan 14](14-durable-wait.md), whose store and engine stay as they are apart from a few optional columns.
 Code facts are from `feature/workflow-engine` @ `0db13a2`, by reading the code.
 
@@ -397,7 +397,7 @@ The same sources start workflows: [15a](15a-approvals-and-triggers.md#messages-t
 | Step | What | Usable alone |
 | :-: | --- | --- |
 | T0 ✅ | Sign-in for the management endpoints that lacked it | Yes |
-| T1 | Answer service, wait types with their rules in the store, `answeredBy`, list and answer waits in the API, role `Responder`, types in settings and UI, button in the monitor | **Custom UIs, with rules per type** |
+| T1 ✅ | Answer service, wait types with their rules in the store, `answeredBy`, list and answer waits in the API, role `Responder`, types in settings and UI, button in the monitor | **Custom UIs, with rules per type** |
 | T2 to T7 | [15a](15a-approvals-and-triggers.md#steps): the approval step, sources and rules, webhooks, NATS, AWS; then overriding and SQL polling | |
 
 T1 comes first because everything uses the service. The AWS sign-in for S3 needs none of the others, and can be pulled forward.
@@ -444,13 +444,13 @@ By the owner, 2026-12-30.
 | Q4 | Which source first? | **NATS and AWS (SQS/SNS)** in the first version. **SQL polling** follows and has the lowest priority, but the design allows for it. MQTT wasn't named, so it isn't planned now |
 | Q5 | Is one server-wide `Responder` role enough? | **No.** Who may answer depends on the type of wait, and is enforced in the data model. Overriding is planned for after the first version |
 | | Why a broker at all? | It isn't needed, see [Do we need a broker?](#do-we-need-a-broker) |
-| Q1 | A second run asks for a type and key that is taken | Sensible defaults for each case, and warnings when something changes. [The defaults](15a-approvals-and-triggers.md#two-runs-about-the-same-thing) are up for review |
-| Q6 | Do messages also start workflows? | **Yes, and resume them at an approval**, whether they come by webhook, SQS/SNS or a SQL table, and easy to set up. [Design](15a-approvals-and-triggers.md) up for review |
+| Q1 | A second run asks for a type and key that is taken | Sensible defaults for each case, and warnings when something changes. [The defaults](15a-approvals-and-triggers.md#two-runs-about-the-same-thing) |
+| Q6 | Do messages also start workflows? | **Yes, and resume them at an approval**, whether they come by webhook, SQS/SNS or a SQL table, and easy to set up. [Design](15a-approvals-and-triggers.md) accepted |
+| Q2 | A message nobody waits for: how long to try again? | 15 minutes, and only for keys of one's own; otherwise set it aside at once |
+| A1 to A7 | About approvals | As suggested in [15a](15a-approvals-and-triggers.md#decisions) |
 
 ### Still open
 
 | # | Question | Suggested answer |
 | --- | --- | --- |
-| Q2 | A message nobody waits for: how long to try again? | 15 minutes, and only for keys of one's own; otherwise set it aside at once |
 | Q7 | Who may override, once that is built? | A permission per type. Not automatically every administrator |
-| A1 to A7 | About approvals | In [15a](15a-approvals-and-triggers.md#questions) |
