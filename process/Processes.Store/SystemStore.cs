@@ -56,6 +56,39 @@ public sealed class SystemStore(ProcessesDatabase database)
         return key;
     }
 
+    /// <summary>Makes sure that a system can ask with a certain key, for installations that are set up without a person.</summary>
+    /// <param name="tenant">Whose.</param>
+    /// <param name="name">Its name.</param>
+    /// <param name="key">The key.</param>
+    /// <param name="now">The time.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns>A task.</returns>
+    /// <exception cref="ArgumentException">The key could be guessed.</exception>
+    public async Task EnsureAsync(string tenant, string name, string key, DateTimeOffset now, CancellationToken ct = default)
+    {
+        if (!key.StartsWith(KeyPrefix, StringComparison.Ordinal) || key.Length is < 40 or > 100)
+        {
+            throw new ArgumentException($"The key of the system '{name}' has to begin with {KeyPrefix} and have 40 to 100 characters. Take random ones.", nameof(key));
+        }
+
+        if (await this.FindAsync(key, ct).ConfigureAwait(false) is { } known && known.Tenant == tenant && known.Name == name)
+        {
+            return;
+        }
+
+        var row = new SystemRow { KeyHash = Hash(key), Tenant = tenant, Name = name, CreatedAt = now.ToUnixTimeMilliseconds() };
+        await database.WriteAsync(
+            async db =>
+            {
+                await DisableAsync(db, tenant, name, now, ct).ConfigureAwait(false);
+                return await db.Systems.InsertOrUpdateAsync(
+                    () => new SystemRow { KeyHash = row.KeyHash, Tenant = tenant, Name = name, MayPublish = false, CreatedAt = row.CreatedAt },
+                    s => new SystemRow { Name = name, DisabledAt = null },
+                    ct).ConfigureAwait(false);
+            },
+            ct).ConfigureAwait(false);
+    }
+
     /// <summary>Finds the system that a key belongs to.</summary>
     /// <param name="key">The key.</param>
     /// <param name="ct">Cancellation token.</param>

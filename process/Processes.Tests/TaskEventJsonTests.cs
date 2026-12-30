@@ -42,6 +42,7 @@ public sealed class TaskEventJsonTests
         new TaskWorkFinished(Start),
         new TaskWithdrawn(Start, null, "not needed"),
         new TaskReplaced(Start, new Guid("11111111-2222-3333-4444-555555555555")),
+        new TaskCallerTold(Start, TellResult.GivenUp, "The caller answered 404."),
     ];
 
     [Fact]

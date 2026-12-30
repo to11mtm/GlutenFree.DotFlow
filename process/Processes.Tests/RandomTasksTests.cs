@@ -46,7 +46,7 @@ public sealed class RandomTasksTests
 
             if (before.HasEnded)
             {
-                Promise(result.Events.All(e => e is TaskCommented or TaskWorkFinished), seed, "what has ended stays");
+                Promise(result.Events.All(e => e is TaskCommented or TaskWorkFinished or TaskCallerTold), seed, "what has ended stays");
                 Promise(after.Status == before.Status && after.Outcome == before.Outcome, seed, "what has ended keeps its result");
             }
 
@@ -114,6 +114,8 @@ public sealed class RandomTasksTests
                 return story.Refresh(SomeRules(random), story.Task.PeopleVersion + random.Next(-1, 2), (RefreshReason)random.Next(5), _ => random.Next(2) == 0);
             case 3:
                 return story.Do(t => TaskDecisions.Open(t, story.Now));
+            case 4 when random.Next(2) == 0:
+                return story.Do(t => TaskDecisions.Told(t, (TellResult)random.Next(3), null, story.Now));
             case 4 when random.Next(8) == 0:
                 return story.Do(t => TaskDecisions.Withdraw(t, null, "x", story.Now));
             case 5 when random.Next(8) == 0:

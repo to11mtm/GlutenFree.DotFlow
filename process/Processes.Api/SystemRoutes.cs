@@ -43,28 +43,6 @@ internal static class SystemRoutes
         types.MapPut("/{name}", PublishAsync).RequireAuthorization(Access.Publisher);
     }
 
-    /// <summary>Looks up again who decides, with the newest version of the type.</summary>
-    /// <param name="catalog">The types.</param>
-    /// <param name="tenant">Whose.</param>
-    /// <param name="database">The database.</param>
-    /// <param name="task">The task.</param>
-    /// <param name="values">Values that say who decides; <c>null</c>: those the task was made with.</param>
-    /// <param name="reason">What caused it.</param>
-    /// <param name="by">Who caused it.</param>
-    /// <param name="now">The time.</param>
-    /// <param name="ct">Cancellation token.</param>
-    /// <returns>What came of it.</returns>
-    /// <exception cref="TypeException">The newest version can't be used with these values.</exception>
-    public static async Task<ChangeResult> LookUpAgainAsync(TypeCatalog catalog, string tenant, ProcessesDatabase database, StoredTask task, JsonElement? values, RefreshReason reason, PersonRef? by, DateTimeOffset now, CancellationToken ct)
-    {
-        var (type, version) = await catalog.CurrentAsync(tenant, task.Task.Type, ct) ?? throw new TypeException("This type isn't there any more.");
-        var rules = type.RulesFor(values ?? JsonElement.Parse(task.Content));
-
-        // Who is in a group now is only known for whoever signs in. An answer that came through a group stays, as long as groups are asked.
-        bool IsStillAsked(PersonRef person) => rules.First.Who.People.Contains(person) || rules.First.Who.Groups.Count > 0;
-        return await new TaskStore(database, tenant).ChangeAsync(task.Id, t => TaskDecisions.Refresh(t, rules, version, reason, by, IsStillAsked, now), now, ct);
-    }
-
     private static string Shorten(string text) => text.Length <= TaskDecisions.LongestComment ? text : text[..TaskDecisions.LongestComment];
 
     private static async Task<IResult> AskAsync(AskRequest request, HttpContext http, TypeCatalog catalog, ProcessesDatabase database, Settings settings, AnswerAddresses addresses, TimeProvider time, CancellationToken ct)
@@ -167,7 +145,7 @@ internal static class SystemRoutes
         {
             try
             {
-                var result = await LookUpAgainAsync(catalog, http.AskingSystem().Tenant, database, task, request.Values, RefreshReason.Caller, null, time.GetUtcNow(), ct);
+                var result = await Refresher.RefreshAsync(catalog, database, http.AskingSystem().Tenant, task, request.Values, RefreshReason.Caller, null, time.GetUtcNow(), ct);
                 return result.Refused is { } refused ? Problems.Of(refused) : Results.Ok(TaskForSystem.Of((await store.ReadAsync(id, ct))!));
             }
             catch (TypeException e)
@@ -202,7 +180,7 @@ internal static class SystemRoutes
             {
                 try
                 {
-                    if (await store.ReadAsync(id, ct) is { } task && (await LookUpAgainAsync(catalog, system.Tenant, database, task, null, RefreshReason.NewVersion, null, now, ct)).Events.Count > 0)
+                    if (await store.ReadAsync(id, ct) is { } task && (await Refresher.RefreshAsync(catalog, database, system.Tenant, task, null, RefreshReason.NewVersion, null, now, ct)).Events.Count > 0)
                     {
                         changed++;
                     }

@@ -1,0 +1,59 @@
+﻿@page "/admin/types"
+@attribute [Authorize(Policy = Access.Administrator)]
+@inject TypeCatalog Catalog
+@inject ProcessesDatabase Database
+
+<PageTitle>Task types</PageTitle>
+<div class="top"><h1>@(type?.Definition.Title ?? "Task types")</h1><AdminMenu Page="types" /></div>
+@if (type is null)
+{
+    <section class="card">
+        <p class="s">Types are files that are published through the API or read at the start (Types:Folder). Here you see what counts now.</p>
+        <div class="scroll" tabindex="0" role="region" aria-label="Task types">
+            <table>
+                <thead><tr><th scope="col">Name</th><th scope="col">Version</th><th scope="col">Published</th><th scope="col">By</th></tr></thead>
+                <tbody>@foreach (var t in types) {<tr><td><a href="/admin/types?name=@Uri.EscapeDataString(t.Name)">@t.Name</a></td><td>@t.Version</td><td><When At="t.PublishedAt" /></td><td>@t.PublishedBy</td></tr>}</tbody>
+            </table>
+        </div>
+        @if (types.Count == 0) {<p class="empty">There are none yet.</p>}
+    </section>
+}
+else
+{
+    @foreach (var problem in type.Check()) {<p class="@(problem.IsWarning ? "note" : "wrong")">@problem.Where: @problem.Text</p>}
+    @foreach (var example in type.Definition.Examples)
+    {
+        var shown = type.Show(example.Values);
+        <section class="card">
+            <p class="s">Example: @example.Name</p>
+            <h2>@shown.Title</h2>
+            <p class="s">@shown.Summary</p>
+            <Blocks Parts="PageBlock.Of(shown.Blocks)" />
+            <div class="decide"><p class="s">Answers: @string.Join(" · ", type.Buttons(example.Values).Select(b => b.Text))</p></div>
+        </section>
+    }
+    <section class="card">
+        <h2>The files</h2>
+        <details><summary>type.json</summary><pre>@type.Source.Definition</pre></details>
+        <details><summary>page.template</summary><pre>@type.Source.Page</pre></details>
+        @foreach (var (part, text) in type.Source.Parts) {<details><summary>@part</summary><pre>@text</pre></details>}
+    </section>
+}
+
+@code {
+    private List<TypeLine> types = [];
+    private TaskType? type;
+
+    [CascadingParameter]
+    private HttpContext Http { get; set; } = null!;
+
+    [SupplyParameterFromQuery(Name = "name")]
+    private string? Name { get; set; }
+
+    protected override async Task OnInitializedAsync()
+    {
+        var tenant = Http.User.FindFirstValue(Access.TenantClaim)!;
+        type = Name is null ? null : (await Catalog.CurrentAsync(tenant, Name, Http.RequestAborted))?.Type;
+        types = type is null ? await new TypeStore(Database, tenant).ListAsync(Http.RequestAborted) : [];
+    }
+}

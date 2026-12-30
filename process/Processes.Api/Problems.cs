@@ -16,6 +16,12 @@ internal static partial class Problems
 {
     public static IResult NotFound(string what = "There is no such task.") => Problem(StatusCodes.Status404NotFound, "notFound", what);
 
+    public static IResult Of(Refused refused) => Problem(refused.Status, refused.Code, refused.Text);
+
+    public static IResult SignInFailed(string text) => Problem(StatusCodes.Status401Unauthorized, "signInFailed", text);
+
+    public static IResult Forbidden(string code, string text) => Problem(StatusCodes.Status403Forbidden, code, text);
+
     public static IResult Unusable(string code, string text) => Problem(StatusCodes.Status422UnprocessableEntity, code, text);
 
     public static IResult Conflict(string code, string text, Guid? task = null) => Problem(StatusCodes.Status409Conflict, code, text, task is null ? null : new() { ["task"] = task });
