@@ -36,6 +36,9 @@ public enum AnswerStatus
     /// <summary>The run doesn't wait there.</summary>
     NoWait,
 
+    /// <summary>Another run took the approval's place.</summary>
+    Replaced,
+
     /// <summary>The wait's type doesn't allow it. The wait stays open.</summary>
     NotAllowed,
 
@@ -153,11 +156,11 @@ public sealed class WaitAnswerService
             answer = NoAnswer;
         }
 
-        var isDecision = false;
+        bool? decision = null;
         try
         {
             using var json = JsonDocument.Parse(answer, new JsonDocumentOptions { MaxDepth = MaxDepth });
-            isDecision = ApprovalAnswer.Read(json.RootElement) is not null;
+            decision = ApprovalAnswer.Read(json.RootElement);
             if (ProblemOf(json.RootElement) is { } problem)
             {
                 return new AnswerResult(AnswerStatus.Unusable, $"The answer can't be used: {problem}.");
@@ -173,14 +176,14 @@ public sealed class WaitAnswerService
         try
         {
             // An approval stays open until somebody says yes or no. What it asks was stored before anybody could answer.
-            if (!isDecision && await this.waits.GetQuestionAsync(executionId, nodeId, ct).ConfigureAwait(false) is not null)
+            if (decision is null && await this.waits.GetQuestionAsync(executionId, nodeId, ct).ConfigureAwait(false) is not null)
             {
                 return await this.RefusalAsync(executionId, nodeId, by, ct).ConfigureAwait(false) is { } why
                     ? new AnswerResult(AnswerStatus.NotAllowed, why)
                     : new AnswerResult(AnswerStatus.Unusable, $"This is an approval. The answer needs {ApprovalAnswer.Rule}.");
             }
 
-            result = await this.waits.SignalAsync(executionId, nodeId, this.protector.Protect(answer.ToArray()), by, DateTimeOffset.UtcNow, ct).ConfigureAwait(false);
+            result = await this.waits.SignalAsync(executionId, nodeId, this.protector.Protect(answer.ToArray()), by, DateTimeOffset.UtcNow, decision, ct).ConfigureAwait(false);
             if (result == SignalResult.NotAllowed)
             {
                 refusal = await this.RefusalAsync(executionId, nodeId, by, ct).ConfigureAwait(false) ?? Explain(WaitRefusal.NotNamed, null, by.Way);
@@ -205,6 +208,9 @@ public sealed class WaitAnswerService
             case SignalResult.TimedOut:
                 return new AnswerResult(AnswerStatus.TimedOut, "The deadline has passed.");
 
+            case SignalResult.Replaced:
+                return new AnswerResult(AnswerStatus.Replaced, "Another run asked about the same, and its approval counts instead of this one.");
+
             case SignalResult.NoWait:
                 return new AnswerResult(AnswerStatus.NoWait, "The run doesn't wait there.");
 
@@ -216,6 +222,28 @@ public sealed class WaitAnswerService
             default:
                 return new AnswerResult(AnswerStatus.RunOver, "The run is over.");
         }
+    }
+
+    /// <summary>Finds the approval that a reference is for: one's own, or the one that DotFlow gave it.</summary>
+    /// <param name="type">The approval's type.</param>
+    /// <param name="reference">The reference.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns>The approval; <c>null</c> when none of this type has the reference.</returns>
+    public async Task<ApprovalHolder?> FindAsync(string type, string reference, CancellationToken ct = default)
+    {
+        if (await this.waits.FindApprovalAsync(type, reference, ct).ConfigureAwait(false) is { } own)
+        {
+            return own;
+        }
+
+        // The run and the node, as the approval step writes it.
+        var slash = reference.IndexOf('/', StringComparison.Ordinal);
+        return slash > 0
+            && Guid.TryParse(reference.AsSpan(0, slash), out var run)
+            && string.Equals(await this.waits.GetTypeAsync(run, reference[(slash + 1)..], ct).ConfigureAwait(false), type, StringComparison.Ordinal)
+            && await this.waits.GetQuestionAsync(run, reference[(slash + 1)..], ct).ConfigureAwait(false) is not null
+            ? new ApprovalHolder(run, reference[(slash + 1)..])
+            : null;
     }
 
     /// <summary>Makes the result for a body that is too large.</summary>

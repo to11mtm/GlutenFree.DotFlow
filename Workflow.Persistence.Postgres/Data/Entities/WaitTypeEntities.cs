@@ -25,6 +25,11 @@ public class WaitTypeEntity
     [Column("from_settings")]
     [NotNull]
     public bool FromSettings { get; set; }
+
+    /// <summary>Gets or sets whether a new approval replaces an older one with the same reference.</summary>
+    [Column("replaces")]
+    [NotNull]
+    public bool Replaces { get; set; }
 }
 
 /// <summary>Linq2Db entity mapping for the <c>wait_type_responders</c> table: who may answer the waits of a type.</summary>

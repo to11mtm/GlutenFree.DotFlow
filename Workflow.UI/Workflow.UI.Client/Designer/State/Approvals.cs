@@ -30,11 +30,21 @@ public static class Approvals
         return property switch
         {
             "url" or "bearerToken" => askBy is "http" or "task",
-            "headers" => askBy == "http",
+            "headers" or "remindAfter" => askBy == "http",
             "taskType" or "askedBy" => askBy == "task",
             _ => true,
         };
     }
+
+    /// <summary>Says how a run's last approval ended, for lists.</summary>
+    /// <param name="decision">The decision as the API gives it.</param>
+    /// <returns>A few words; <c>null</c>: there was no approval.</returns>
+    public static string? Describe(string? decision) => decision switch
+    {
+        null or "" => null,
+        "timedOut" => "nobody answered",
+        _ => decision,
+    };
 
     /// <summary>
     /// Makes a workflow with an approval to start from: prepare, ask, and one way on for each outcome. The type is left open, because only

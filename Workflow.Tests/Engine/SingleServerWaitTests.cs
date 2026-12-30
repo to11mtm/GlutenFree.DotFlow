@@ -405,8 +405,26 @@ public sealed class SingleServerWaitTests : TestKit, IAsyncLifetime
             return result;
         }
 
-        public Task<bool> AnnounceAsync(Guid executionId, string nodeId, string type, byte[]? question = null, CancellationToken ct = default)
-            => inner().AnnounceAsync(executionId, nodeId, type, question, ct);
+        public Task<bool> AnnounceAsync(Guid executionId, string nodeId, string type, CancellationToken ct = default)
+            => inner().AnnounceAsync(executionId, nodeId, type, ct);
+
+        public Task<ApprovalClaim> OpenApprovalAsync(Guid executionId, string nodeId, NewApproval approval, CancellationToken ct = default)
+            => inner().OpenApprovalAsync(executionId, nodeId, approval, ct);
+
+        public Task<bool> ReplaceApprovalAsync(ApprovalHolder holder, string type, string reference, Guid by, DateTimeOffset at, CancellationToken ct = default)
+            => inner().ReplaceApprovalAsync(holder, type, reference, by, at, ct);
+
+        public Task<ApprovalHolder?> FindApprovalAsync(string type, string reference, CancellationToken ct = default)
+            => inner().FindApprovalAsync(type, reference, ct);
+
+        public Task SetReminderAsync(Guid executionId, string nodeId, DateTimeOffset at, byte[] request, CancellationToken ct = default)
+            => inner().SetReminderAsync(executionId, nodeId, at, request, ct);
+
+        public Task<IReadOnlyList<Reminder>> TakeRemindersAsync(DateTimeOffset now, TimeSpan lease, int limit, CancellationToken ct = default)
+            => inner().TakeRemindersAsync(now, lease, limit, ct);
+
+        public Task EndReminderAsync(Guid executionId, string nodeId, CancellationToken ct = default)
+            => inner().EndReminderAsync(executionId, nodeId, ct);
 
         public Task<byte[]?> GetQuestionAsync(Guid executionId, string nodeId, CancellationToken ct = default) => inner().GetQuestionAsync(executionId, nodeId, ct);
 
@@ -414,8 +432,8 @@ public sealed class SingleServerWaitTests : TestKit, IAsyncLifetime
 
         public Task<PagedResult<OpenWait>> ListAsync(WaitFilter filter, Pagination pagination, CancellationToken ct = default) => inner().ListAsync(filter, pagination, ct);
 
-        public Task<SignalResult> SignalAsync(Guid executionId, string nodeId, byte[] payload, Answerer by, DateTimeOffset at, CancellationToken ct = default)
-            => inner().SignalAsync(executionId, nodeId, payload, by, at, ct);
+        public Task<SignalResult> SignalAsync(Guid executionId, string nodeId, byte[] payload, Answerer by, DateTimeOffset at, bool? approved = null, CancellationToken ct = default)
+            => inner().SignalAsync(executionId, nodeId, payload, by, at, approved, ct);
 
         public Task<WaitOutcome?> SettleAsync(Guid executionId, string owner, string nodeId, bool timeOut, DateTimeOffset now, WaitStart? start = null, CancellationToken ct = default)
             => inner().SettleAsync(executionId, owner, nodeId, timeOut, now, start, ct);

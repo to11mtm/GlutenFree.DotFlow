@@ -50,6 +50,7 @@ public sealed class SqliteExecutionHistoryRepository : IExecutionHistoryReposito
         CorrelationId = e.CorrelationId,
         OnBehalfOf = e.OnBehalfOf,
         CallbackEndpoint = e.CallbackEndpoint,
+        Decision = e.Decision,
     };
 
     private readonly WorkflowDataConnectionFactory _factory;
@@ -492,7 +493,10 @@ public sealed class SqliteExecutionHistoryRepository : IExecutionHistoryReposito
             TriggeredBy: entity.TriggeredBy,
             WorkflowRevision: entity.WorkflowRevision,
             BeginToken: entity.BeginToken is null ? null : Guid.Parse(entity.BeginToken),
-            Request: ToRequest(entity));
+            Request: ToRequest(entity))
+        {
+            Decision = entity.Decision,
+        };
     }
 
     private static NodeExecutionRecord MapToNodeRecord(ExecutionNodeEntity entity)

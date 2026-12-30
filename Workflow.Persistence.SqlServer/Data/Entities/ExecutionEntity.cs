@@ -102,4 +102,9 @@ public class ExecutionEntity
     [Column("callback_endpoint", DataType = DataType.NVarChar, Length = 400)]
     [Nullable]
     public string? CallbackEndpoint { get; set; }
+
+    /// <summary>Gets or sets how the run's last approval ended.</summary>
+    [Column("decision")]
+    [Nullable]
+    public string? Decision { get; set; }
 }

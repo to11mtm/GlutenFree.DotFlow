@@ -96,7 +96,7 @@ public sealed class SqliteRunWaitStore : IRunWaitStore
     }
 
     /// <inheritdoc/>
-    public async Task<bool> AnnounceAsync(Guid executionId, string nodeId, string type, byte[]? question = null, CancellationToken ct = default)
+    public async Task<bool> AnnounceAsync(Guid executionId, string nodeId, string type, CancellationToken ct = default)
     {
         ArgumentException.ThrowIfNullOrEmpty(type);
         var id = executionId.ToString();
@@ -108,7 +108,7 @@ public sealed class SqliteRunWaitStore : IRunWaitStore
         }
 
         // A wait that is over by now stays as it is.
-        await ChangeOrAddAsync(db, new RunWaitEntity { ExecutionId = id, NodeId = nodeId, WaitType = type, Question = question }, wait => wait.Set(w => w.WaitType, type).Set(w => w.Question, question), ct).ConfigureAwait(false);
+        await ChangeOrAddAsync(db, new RunWaitEntity { ExecutionId = id, NodeId = nodeId, WaitType = type }, wait => wait.Set(w => w.WaitType, type), ct).ConfigureAwait(false);
         await tx.CommitAsync(ct).ConfigureAwait(false);
         return true;
     }
@@ -130,7 +130,149 @@ public sealed class SqliteRunWaitStore : IRunWaitStore
     }
 
     /// <inheritdoc/>
-    public async Task<SignalResult> SignalAsync(Guid executionId, string nodeId, byte[] payload, Answerer by, DateTimeOffset at, CancellationToken ct = default)
+    public async Task<ApprovalClaim> OpenApprovalAsync(Guid executionId, string nodeId, NewApproval approval, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(approval);
+        var id = executionId.ToString();
+        var (type, question, reference) = approval;
+        await using var db = await _factory.CreateForWritingAsync(ct).ConfigureAwait(false);
+        await using var tx = await db.BeginTransactionAsync(ct).ConfigureAwait(false);
+        if (IsOver(await LockRunAsync(db, id, ct).ConfigureAwait(false)))
+        {
+            return new ApprovalClaim(false);
+        }
+
+        if (reference is not null)
+        {
+            // Changes nothing, but locks the type: those who want a reference of one type come one after the other. An answer locks the same two
+            // in the same order. The run that has the reference is never locked here, so two runs can't wait for each other.
+            await db.WaitTypes.Where(t => t.Id == type).Set(t => t.DisplayName, t => t.DisplayName).UpdateAsync(token: ct).ConfigureAwait(false);
+            var holder = await db.RunWaits
+                .Where(w => w.WaitType == type && w.Reference == reference && !(w.ExecutionId == id && w.NodeId == nodeId))
+                .Select(w => new { w.ExecutionId, w.NodeId })
+                .FirstOrDefaultAsync(token: ct)
+                .ConfigureAwait(false);
+            if (holder is not null)
+            {
+                return new ApprovalClaim(false, new ApprovalHolder(Guid.Parse(holder.ExecutionId), holder.NodeId));
+            }
+        }
+
+        // One that is over by now stays as it is.
+        await ChangeOrAddAsync(
+            db,
+            new RunWaitEntity { ExecutionId = id, NodeId = nodeId, WaitType = type, Question = question, Reference = reference },
+            wait => wait.Set(w => w.WaitType, type).Set(w => w.Question, question).Set(w => w.Reference, reference),
+            ct).ConfigureAwait(false);
+        await tx.CommitAsync(ct).ConfigureAwait(false);
+        return new ApprovalClaim(true);
+    }
+
+    /// <inheritdoc/>
+    public async Task<bool> ReplaceApprovalAsync(ApprovalHolder holder, string type, string reference, Guid by, DateTimeOffset at, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(holder);
+        var (id, nodeId) = (holder.ExecutionId.ToString(), holder.NodeId);
+        var time = Text(at);
+        var next = by.ToString();
+        await using var db = await _factory.CreateForWritingAsync(ct).ConfigureAwait(false);
+        await using var tx = await db.BeginTransactionAsync(ct).ConfigureAwait(false);
+        if (IsOver(await LockRunAsync(db, id, ct).ConfigureAwait(false)))
+        {
+            return false;
+        }
+
+        var replaced = await db.RunWaits
+            .Where(w => w.ExecutionId == id && w.NodeId == nodeId && w.WaitType == type && w.Reference == reference && w.AnsweredAt == null && w.TimedOutAt == null)
+            .Set(w => w.TimedOutAt, time)
+            .Set(w => w.ReplacedBy, next)
+            .UpdateAsync(token: ct)
+            .ConfigureAwait(false) == 1;
+        if (replaced)
+        {
+            await SetDecisionAsync(db, id, ApprovalDecisions.Replaced, ct).ConfigureAwait(false);
+        }
+
+        await db.RunWaits
+            .Where(w => w.ExecutionId == id && w.NodeId == nodeId && w.WaitType == type && w.Reference == reference)
+            .Set(w => w.Reference, (string?)null)
+            .UpdateAsync(token: ct)
+            .ConfigureAwait(false);
+        await tx.CommitAsync(ct).ConfigureAwait(false);
+        return replaced;
+    }
+
+    /// <inheritdoc/>
+    public async Task<ApprovalHolder?> FindApprovalAsync(string type, string reference, CancellationToken ct = default)
+    {
+        await using var db = _factory.Create();
+        var found = await db.RunWaits
+            .Where(w => w.WaitType == type && w.Reference == reference)
+            .Select(w => new { w.ExecutionId, w.NodeId })
+            .FirstOrDefaultAsync(token: ct)
+            .ConfigureAwait(false);
+        return found is null ? null : new ApprovalHolder(Guid.Parse(found.ExecutionId), found.NodeId);
+    }
+
+    /// <inheritdoc/>
+    public async Task SetReminderAsync(Guid executionId, string nodeId, DateTimeOffset at, byte[] request, CancellationToken ct = default)
+    {
+        var id = executionId.ToString();
+        var time = Text(at);
+        await using var db = await _factory.CreateForWritingAsync(ct).ConfigureAwait(false);
+        await db.RunWaits
+            .Where(w => w.ExecutionId == id && w.NodeId == nodeId && w.AnsweredAt == null && w.TimedOutAt == null)
+            .Set(w => w.RemindAt, time)
+            .Set(w => w.Reminder, request)
+            .UpdateAsync(token: ct)
+            .ConfigureAwait(false);
+    }
+
+    /// <inheritdoc/>
+    public async Task<IReadOnlyList<Reminder>> TakeRemindersAsync(DateTimeOffset now, TimeSpan lease, int limit, CancellationToken ct = default)
+    {
+        var time = Text(now);
+        var until = Text((now + lease));
+        await using var db = await _factory.CreateForWritingAsync(ct).ConfigureAwait(false);
+        var due = await db.RunWaits
+            .Where(w => w.RemindAt != null && string.Compare(w.RemindAt, time) <= 0 && w.AnsweredAt == null && w.TimedOutAt == null)
+            .OrderBy(w => w.RemindAt)
+            .Take(limit)
+            .Select(w => new { w.ExecutionId, w.NodeId, w.RemindAt, w.Reminder })
+            .ToListAsync(token: ct)
+            .ConfigureAwait(false);
+        var taken = new List<Reminder>();
+        foreach (var one in due)
+        {
+            // Whoever changes the time first has it.
+            if (await db.RunWaits
+                .Where(w => w.ExecutionId == one.ExecutionId && w.NodeId == one.NodeId && w.RemindAt == one.RemindAt && w.AnsweredAt == null && w.TimedOutAt == null)
+                .Set(w => w.RemindAt, until)
+                .UpdateAsync(token: ct)
+                .ConfigureAwait(false) == 1)
+            {
+                taken.Add(new Reminder(Guid.Parse(one.ExecutionId), one.NodeId, one.Reminder!));
+            }
+        }
+
+        return taken;
+    }
+
+    /// <inheritdoc/>
+    public async Task EndReminderAsync(Guid executionId, string nodeId, CancellationToken ct = default)
+    {
+        var id = executionId.ToString();
+        await using var db = await _factory.CreateForWritingAsync(ct).ConfigureAwait(false);
+        await db.RunWaits
+            .Where(w => w.ExecutionId == id && w.NodeId == nodeId)
+            .Set(w => w.RemindAt, (string?)null)
+            .Set(w => w.Reminder, (byte[]?)null)
+            .UpdateAsync(token: ct)
+            .ConfigureAwait(false);
+    }
+
+    /// <inheritdoc/>
+    public async Task<SignalResult> SignalAsync(Guid executionId, string nodeId, byte[] payload, Answerer by, DateTimeOffset at, bool? approved = null, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(by);
         var id = executionId.ToString();
@@ -144,7 +286,7 @@ public sealed class SqliteRunWaitStore : IRunWaitStore
             return SignalResult.RunOver;
         }
 
-        var known = await db.RunWaits.Where(w => w.ExecutionId == id && w.NodeId == nodeId).Select(w => new { w.WaitType }).FirstOrDefaultAsync(token: ct).ConfigureAwait(false);
+        var known = await db.RunWaits.Where(w => w.ExecutionId == id && w.NodeId == nodeId).Select(w => new { w.WaitType, IsApproval = w.Question != null }).FirstOrDefaultAsync(token: ct).ConfigureAwait(false);
         if (known is null && by.Way != WaitWays.Address)
         {
             return SignalResult.NoWait;
@@ -163,9 +305,17 @@ public sealed class SqliteRunWaitStore : IRunWaitStore
             wait => wait.Set(w => w.AnsweredAt, time).Set(w => w.Payload, payload).Set(w => w.AnsweredBy, answeredBy),
             ct).ConfigureAwait(false))
         {
-            return (await ReadAsync(db, id, nodeId, ct).ConfigureAwait(false)).State == WaitState.TimedOut
-                ? SignalResult.TimedOut
-                : SignalResult.AlreadyAnswered;
+            return (await ReadAsync(db, id, nodeId, ct).ConfigureAwait(false)).State switch
+            {
+                WaitState.TimedOut => SignalResult.TimedOut,
+                WaitState.Replaced => SignalResult.Replaced,
+                _ => SignalResult.AlreadyAnswered,
+            };
+        }
+
+        if (known is { IsApproval: true } && approved is { } yes)
+        {
+            await SetDecisionAsync(db, id, yes ? ApprovalDecisions.Approved : ApprovalDecisions.Rejected, ct).ConfigureAwait(false);
         }
 
         await tx.CommitAsync(ct).ConfigureAwait(false);
@@ -203,11 +353,15 @@ public sealed class SqliteRunWaitStore : IRunWaitStore
         if (timeOut)
         {
             var time = Text(now);
-            await ChangeOrAddAsync(
+            if (await ChangeOrAddAsync(
                 db,
                 new RunWaitEntity { ExecutionId = id, NodeId = nodeId, TimedOutAt = time },
                 wait => wait.Set(w => w.TimedOutAt, time),
-                ct).ConfigureAwait(false);
+                ct).ConfigureAwait(false)
+                && await db.RunWaits.AnyAsync(w => w.ExecutionId == id && w.NodeId == nodeId && w.Question != null, token: ct).ConfigureAwait(false))
+            {
+                await SetDecisionAsync(db, id, ApprovalDecisions.TimedOut, ct).ConfigureAwait(false);
+            }
         }
 
         var outcome = await ReadAsync(db, id, nodeId, ct).ConfigureAwait(false);
@@ -280,9 +434,9 @@ public sealed class SqliteRunWaitStore : IRunWaitStore
         var due = await db.RunWaits
             .Join(db.ExecutionOwners, w => w.ExecutionId, o => o.ExecutionId, (w, o) => new { Wait = w, o.Owner })
             .Where(x => x.Owner == IRunWaitStore.ParkedOwner && x.Wait.Open == 1
-                && (x.Wait.AnsweredAt != null || (x.Wait.Deadline != null && string.Compare(x.Wait.Deadline, time, StringComparison.Ordinal) <= 0)))
+                && (x.Wait.AnsweredAt != null || x.Wait.ReplacedBy != null || (x.Wait.Deadline != null && string.Compare(x.Wait.Deadline, time, StringComparison.Ordinal) <= 0)))
             .GroupBy(x => x.Wait.ExecutionId)
-            .OrderBy(g => g.Min(x => x.Wait.AnsweredAt ?? x.Wait.Deadline))
+            .OrderBy(g => g.Min(x => x.Wait.AnsweredAt ?? x.Wait.TimedOutAt ?? x.Wait.Deadline))
             .Select(g => g.Key)
             .Take(limit)
             .ToListAsync(token: ct)
@@ -339,6 +493,11 @@ public sealed class SqliteRunWaitStore : IRunWaitStore
             query = query.Where(x => x.CorrelationId == correlationId);
         }
 
+        if (filter.Reference is { } own)
+        {
+            query = query.Where(x => x.Wait.Reference == own);
+        }
+
         if (filter.AnswerableBy is { } by)
         {
             // WaitRule.Check as a query.
@@ -360,15 +519,18 @@ public sealed class SqliteRunWaitStore : IRunWaitStore
             .ThenBy(x => x.Wait.NodeId)
             .Skip(pagination.Skip)
             .Take(pagination.PageSize)
-            .Select(x => new { x.Wait.ExecutionId, x.WorkflowId, x.CorrelationId, x.Wait.NodeId, x.Wait.WaitType, x.Wait.Since, x.Wait.Deadline, x.Wait.Question })
+            .Select(x => new { x.Wait.ExecutionId, x.WorkflowId, x.CorrelationId, x.Wait.NodeId, x.Wait.WaitType, x.Wait.Since, x.Wait.Deadline, x.Wait.Question, x.Wait.Reference })
             .ToListAsync(token: ct)
             .ConfigureAwait(false);
         var waits = rows
             .Select(x => new OpenWait(
-                Guid.Parse(x.ExecutionId), Guid.Parse(x.WorkflowId), x.CorrelationId, x.NodeId, x.WaitType, Time(x.Since!), x.Deadline is { } end ? Time(end) : null) { Question = x.Question })
+                Guid.Parse(x.ExecutionId), Guid.Parse(x.WorkflowId), x.CorrelationId, x.NodeId, x.WaitType, Time(x.Since!), x.Deadline is { } end ? Time(end) : null) { Question = x.Question, Reference = x.Reference })
             .ToList();
         return new PagedResult<OpenWait>(waits, total, pagination.Page, pagination.PageSize);
     }
+
+    private static Task<int> SetDecisionAsync(WorkflowDataConnection db, string id, string decision, CancellationToken ct)
+        => db.Executions.Where(e => e.Id == id).Set(e => e.Decision, decision).UpdateAsync(token: ct);
 
     private static bool IsOver(string? state)
         => state is null or nameof(ExecutionState.Completed) or nameof(ExecutionState.Failed) or nameof(ExecutionState.Cancelled);
@@ -405,6 +567,7 @@ public sealed class SqliteRunWaitStore : IRunWaitStore
                     TimedOutAt = wait.TimedOutAt,
                     WaitType = wait.WaitType,
                     Question = wait.Question,
+                    Reference = wait.Reference,
                     AnsweredBy = wait.AnsweredBy,
                 },
                 null,
@@ -418,6 +581,7 @@ public sealed class SqliteRunWaitStore : IRunWaitStore
         return wait switch
         {
             { AnsweredAt: { } answered } => new WaitOutcome(WaitState.Answered, Time(answered), wait.Payload, since, wait.AnsweredBy),
+            { TimedOutAt: { } replaced, ReplacedBy: { } by } => new WaitOutcome(WaitState.Replaced, Time(replaced), Since: since) { ReplacedBy = Guid.Parse(by) },
             { TimedOutAt: { } timedOut } => new WaitOutcome(WaitState.TimedOut, Time(timedOut), Since: since),
             _ => new WaitOutcome(WaitState.Open, Since: since),
         };

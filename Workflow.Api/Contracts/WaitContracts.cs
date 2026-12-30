@@ -23,6 +23,7 @@ using Workflow.Persistence.Abstractions;
 /// <param name="Question">What an approval asks; null for a plain wait.</param>
 /// <param name="Values">What an approval shows with it.</param>
 /// <param name="IsApproval">Whether the answer has to say yes or no.</param>
+/// <param name="Reference">An approval's own reference.</param>
 public sealed record WaitDto(
     Guid ExecutionId,
     Guid WorkflowId,
@@ -35,7 +36,8 @@ public sealed record WaitDto(
     string? Reason,
     string? Question,
     JsonElement? Values,
-    bool IsApproval);
+    bool IsApproval,
+    string? Reference);
 
 /// <summary>A type of waits.</summary>
 /// <param name="Id">Its name.</param>
@@ -45,6 +47,7 @@ public sealed record WaitDto(
 /// <param name="Ways">The ways an answer can come.</param>
 /// <param name="Locked">Whether the server's settings define it.</param>
 /// <param name="OpenWaits">How many waits use it now.</param>
+/// <param name="Replaces">Whether a new approval replaces an older one with the same own reference.</param>
 public sealed record WaitTypeDto(
     string Id,
     string? DisplayName,
@@ -52,7 +55,8 @@ public sealed record WaitTypeDto(
     IReadOnlyList<string> Callers,
     IReadOnlyList<string> Ways,
     bool Locked,
-    int OpenWaits)
+    int OpenWaits,
+    bool Replaces)
 {
     /// <summary>Makes the DTO.</summary>
     /// <param name="type">The type.</param>
@@ -61,6 +65,6 @@ public sealed record WaitTypeDto(
     public static WaitTypeDto From(WaitType type, int openWaits)
     {
         IReadOnlyList<string> Of(string kind) => type.Responders.Where(r => r.Kind == kind).Select(r => r.Value).ToList();
-        return new(type.Id, type.DisplayName, Of(WaitResponderKinds.Role), Of(WaitResponderKinds.Caller), type.Ways, type.FromSettings, openWaits);
+        return new(type.Id, type.DisplayName, Of(WaitResponderKinds.Role), Of(WaitResponderKinds.Caller), type.Ways, type.FromSettings, openWaits, type.Replaces);
     }
 }

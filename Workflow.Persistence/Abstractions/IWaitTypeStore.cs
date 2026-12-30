@@ -56,6 +56,9 @@ public sealed record WaitType(
     IReadOnlyList<string> Ways,
     bool FromSettings = false)
 {
+    /// <summary>Gets a value indicating whether a new approval takes the reference of an older one, which then ends as replaced. Otherwise the new one fails.</summary>
+    public bool Replaces { get; init; }
+
     /// <summary>
     /// Gets the ways for a type that doesn't say any: an address works for whoever has it, so it is off as soon as somebody is named.
     /// </summary>
@@ -66,9 +69,10 @@ public sealed record WaitType(
 
     /// <summary>Whether another type has the same rules. Its display name doesn't matter.</summary>
     /// <param name="other">The other type.</param>
-    /// <returns>Whether everybody who may answer with one may with the other.</returns>
+    /// <returns>Whether they do the same for every wait.</returns>
     public bool HasSameRulesAs(WaitType other)
-        => this.Responders.ToHashSet().SetEquals(other.Responders) && this.Ways.ToHashSet(StringComparer.Ordinal).SetEquals(other.Ways);
+        => this.Responders.ToHashSet().SetEquals(other.Responders) && this.Ways.ToHashSet(StringComparer.Ordinal).SetEquals(other.Ways)
+            && this.Replaces == other.Replaces;
 }
 
 /// <summary>Somebody who may answer the waits of a type.</summary>

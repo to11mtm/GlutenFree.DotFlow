@@ -170,7 +170,7 @@ public sealed class WaitTypeService : IWaitTypes
     private static string Describe(WaitType type)
     {
         var who = type.Responders.Count == 0 ? "nobody named" : string.Join(", ", type.Responders.Select(r => $"{r.Kind} {r.Value}"));
-        return $"{who}; ways: {string.Join(", ", type.Ways)}{(type.FromSettings ? "; from the settings" : string.Empty)}";
+        return $"{who}; ways: {string.Join(", ", type.Ways)}{(type.Replaces ? "; newer approvals replace older ones" : string.Empty)}{(type.FromSettings ? "; from the settings" : string.Empty)}";
     }
 
     private async Task<int> CountAsync(string id, CancellationToken ct)

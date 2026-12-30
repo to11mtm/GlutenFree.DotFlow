@@ -46,13 +46,15 @@ public sealed record ExecutionStatusDto(
 /// <param name="StartedAt">Started timestamp.</param>
 /// <param name="CompletedAt">Completed timestamp.</param>
 /// <param name="TriggeredBy">Caller id / trigger source.</param>
+/// <param name="Decision">How its last approval ended; null: it had none.</param>
 public sealed record ExecutionDto(
     Guid ExecutionId,
     Guid WorkflowId,
     string State,
     DateTimeOffset StartedAt,
     DateTimeOffset? CompletedAt,
-    string? TriggeredBy);
+    string? TriggeredBy,
+    string? Decision = null);
 
 /// <summary>📊 Phase 3.5.0 — Persisted execution detail (mirrors <c>ExecutionDetailDto</c>)~ ✨.</summary>
 /// <param name="ExecutionId">The execution id.</param>
@@ -81,6 +83,9 @@ public sealed record ExecutionDetailDto(
 {
     /// <summary>Gets what the run waits for now, also while other branches work.</summary>
     public List<RunWaitDto>? Waits { get; init; }
+
+    /// <summary>Gets how the last approval ended: approved, rejected, timedOut or replaced; null: it had none.</summary>
+    public string? Decision { get; init; }
 }
 
 /// <summary>An open wait of a run.</summary>
@@ -93,6 +98,7 @@ public sealed record ExecutionDetailDto(
 /// <param name="Question">What an approval asks; null for a plain wait.</param>
 /// <param name="Values">What an approval shows with it.</param>
 /// <param name="IsApproval">Whether the answer has to say yes or no.</param>
+/// <param name="Reference">An approval's own reference.</param>
 public sealed record RunWaitDto(
     string NodeId,
     DateTimeOffset Since,
@@ -102,7 +108,8 @@ public sealed record RunWaitDto(
     string? Reason = null,
     string? Question = null,
     JsonElement? Values = null,
-    bool IsApproval = false);
+    bool IsApproval = false,
+    string? Reference = null);
 
 /// <summary>🌸 Phase 3.5.0 — Persisted node-execution record (mirrors <c>NodeExecutionRecordDto</c>)~ ✨.</summary>
 /// <param name="NodeId">The node id.</param>
