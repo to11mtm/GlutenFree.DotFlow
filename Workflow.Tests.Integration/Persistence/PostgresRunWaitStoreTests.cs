@@ -51,6 +51,18 @@ public sealed class PostgresRunWaitStoreTests : RunWaitStoreContract, IClassFixt
         await AnOldWaitStillWorksAsync(upgraded, run);
     }
 
+    [Fact]
+    public Task ATypeCannotChange_UntilTheAnswerThatWasCheckedAgainstIt_IsStored() => this.ATypeCannotChangeUntilTheAnswerIsStoredAsync(
+        async () =>
+        {
+            var connection = new NpgsqlConnection(this.database.Provider.ConnectionString);
+            await connection.OpenAsync();
+            return connection;
+        },
+        "SELECT pg_backend_pid()",
+        "SELECT node_id FROM run_waits WHERE execution_id = @run FOR SHARE",
+        "SELECT pid FROM pg_stat_activity WHERE datname = current_database() AND @blocker = ANY (pg_blocking_pids(pid))");
+
     private static async Task ExecuteAsync(string connectionString, string sql)
     {
         await using var conn = new NpgsqlConnection(connectionString);
