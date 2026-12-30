@@ -180,10 +180,13 @@ public partial class WorkflowExecutor
         {
             object? answer;
             object? by = null;
+            bool? approved = null;
+            var isApproval = _definition.Nodes.Exists(n => n.Id == nodeId && n.ModuleId == ApprovalModule.Id);
             try
             {
                 using var json = JsonDocument.Parse(outcome.Payload!);
                 answer = NodeExecutor.ConvertJsonElement(json.RootElement);
+                approved = ApprovalAnswer.Read(json.RootElement);
                 if (outcome.AnsweredBy is not null)
                 {
                     using var answeredBy = JsonDocument.Parse(outcome.AnsweredBy);
@@ -197,8 +200,18 @@ public partial class WorkflowExecutor
                 return;
             }
 
-            outputs = new() { [WaitRequest.ReceivedPort] = answer, [WaitRequest.ReceivedAtPort] = outcome.At, [WaitRequest.AnsweredByPort] = by };
-            ports = new[] { WaitRequest.ReceivedPort, WaitRequest.ReceivedAtPort, WaitRequest.AnsweredByPort };
+            if (isApproval && approved is null)
+            {
+                HandleNodeFailure(nodeId, new InvalidOperationException($"The answer to the approval '{nodeId}' is neither a yes nor a no. It needs {ApprovalAnswer.Rule}."));
+                return;
+            }
+
+            // An approval calls them by other names, so that a workflow can't take any answer for a yes.
+            var (port, atPort) = isApproval
+                ? (approved!.Value ? WaitRequest.ApprovedPort : WaitRequest.RejectedPort, WaitRequest.AnsweredAtPort)
+                : (WaitRequest.ReceivedPort, WaitRequest.ReceivedAtPort);
+            outputs = new() { [port] = answer, [atPort] = outcome.At, [WaitRequest.AnsweredByPort] = by };
+            ports = new[] { port, atPort, WaitRequest.AnsweredByPort };
         }
 
         _log.Info("⌛ The wait of node {NodeId} is over: {State}", nodeId, outcome.State);

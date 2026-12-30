@@ -87,7 +87,7 @@ public sealed class SignalAddresses : ISignalAddresses
             throw new InvalidOperationException("The id of the waiting node is too long for an address.");
         }
 
-        if (waitType is not null && !await this.waits.AnnounceAsync(executionId, waitNodeId, waitType, cancellationToken).ConfigureAwait(false))
+        if (waitType is not null && !await this.waits.AnnounceAsync(executionId, waitNodeId, waitType, ct: cancellationToken).ConfigureAwait(false))
         {
             throw new InvalidOperationException("The run has ended, so nobody can answer it.");
         }

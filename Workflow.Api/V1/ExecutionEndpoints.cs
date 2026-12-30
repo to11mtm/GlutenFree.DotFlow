@@ -1,4 +1,4 @@
-// <copyright file="ExecutionEndpoints.cs" company="GlutenFree">
+﻿// <copyright file="ExecutionEndpoints.cs" company="GlutenFree">
 // Copyright (c) GlutenFree. All rights reserved.
 // </copyright>
 
@@ -230,7 +230,7 @@ public static class ExecutionEndpoints
             if (open.Items.Count > 0 || record.State == ExecutionState.Waiting)
             {
                 var waits = await WaitEndpoints.DescribeAsync(http, open.Items, ct).ConfigureAwait(false);
-                detail = detail with { Waits = waits.Select(w => new RunWaitDto(w.NodeId, w.Since, w.Deadline, w.Type, w.MayAnswer, w.Reason)).ToList() };
+                detail = detail with { Waits = waits.Select(w => new RunWaitDto(w.NodeId, w.Since, w.Deadline, w.Type, w.MayAnswer, w.Reason, w.Question, w.Values, w.IsApproval)).ToList() };
             }
         }
 

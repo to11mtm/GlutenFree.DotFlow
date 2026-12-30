@@ -110,7 +110,7 @@ public sealed class BuiltinModuleIntegrationTests
         registry.HasModule("builtin.start").Should().BeTrue("the Start marker module must register~ 🚀");
         registry.HasModule("builtin.end").Should().BeTrue("the End marker module must register~ 🏁");
         registry.HasModule("builtin.json.value").Should().BeTrue("the JSON value module must register~ 🧾");
-        registry.GetAllModules().Should().HaveCount(45, because: "45 builtin modules after adding SignalAddress~ 💖");
+        registry.GetAllModules().Should().HaveCount(46, because: "46 builtin modules after adding Approval~ 💖");
     }
 
     /// <summary>
@@ -127,10 +127,10 @@ public sealed class BuiltinModuleIntegrationTests
     public void GetAll_ShouldReturnFiveModules()
     {
         var modules = BuiltinModules.GetAll();
-        modules.Should().HaveCount(45, because: "45 builtin modules after adding SignalAddress~ 💖");
+        modules.Should().HaveCount(46, because: "46 builtin modules after adding Approval~ 💖");
         modules.Select(m => m.ModuleId).Should().BeEquivalentTo(
             "builtin.start", "builtin.end",
-            "builtin.passthrough", "builtin.log", "builtin.delay", "builtin.wait", "builtin.signal-address",
+            "builtin.passthrough", "builtin.log", "builtin.delay", "builtin.wait", "builtin.signal-address", "builtin.approval",
             "builtin.setvariable", "builtin.getvariable", "builtin.json.value",
             "builtin.condition", "builtin.switch", "builtin.partition",
             "builtin.loop.foreach", "builtin.loop.while",

@@ -109,6 +109,8 @@ public sealed class WaitModuleTests
         var errors = WaitPlacementChecker.Check(workflow);
 
         errors.Select(e => e.NodeId).Should().Equal(allowed ? Array.Empty<string>() : new[] { "wait" });
+        WaitPlacementChecker.Check(workflow with { Nodes = workflow.Nodes.Map(n => n.Id == "wait" ? n with { ModuleId = ApprovalModule.Id } : n) })
+            .Select(e => e.NodeId).Should().Equal(errors.Select(e => e.NodeId), "an approval waits too");
     }
 
     [Fact]

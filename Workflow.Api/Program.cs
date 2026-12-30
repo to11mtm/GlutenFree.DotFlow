@@ -373,6 +373,8 @@ if (persistenceProvider is not null)
             sp.GetRequiredService<Workflow.Api.Execution.WaitTypeOptions>(),
             sp.GetRequiredService<ILogger<Workflow.Api.Execution.WaitTypeService>>()));
         builder.Services.AddSingleton<Workflow.Modules.Abstractions.IWaitTypes>(sp => sp.GetRequiredService<Workflow.Api.Execution.WaitTypeService>());
+        builder.Services.AddSingleton<Workflow.Api.Execution.Approvals>();
+        builder.Services.AddSingleton<Workflow.Modules.Abstractions.IApprovals>(sp => sp.GetRequiredService<Workflow.Api.Execution.Approvals>());
     }
 
     // Runs that a stopped process left unfinished. In a cluster the recovery coordinator does this.

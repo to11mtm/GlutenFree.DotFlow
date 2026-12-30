@@ -524,8 +524,28 @@ public sealed class PropertiesPanelTests : UiTestContext
 
         Panel(types).FindAll("[data-testid=editor-type] option").Select(o => (o.GetAttribute("value"), o.TextContent)).Should().Equal(
             (string.Empty, "— none —"), ("payment", "Payment (payment)"), ("refund", "refund"));
+        wait.ModuleId = SignalAddresses.ApprovalModuleId;
+        Panel(types).FindAll("[data-testid=editor-type] option").Should().HaveCount(3, "an approval has a type too");
         Panel(null).Find("[data-testid=editor-type]").TagName.Should().Be("INPUT");
         Panel([]).Find("[data-testid=editor-type]").TagName.Should().Be("INPUT");
+    }
+
+    [Theory]
+    [InlineData("none", "question")]
+    [InlineData("http", "question,url,bearerToken,headers")]
+    [InlineData("task", "question,url,bearerToken,taskType,askedBy")]
+    public void AnApproval_ShowsOnlyWhatItsWayOfAskingNeeds(string askBy, string shown)
+    {
+        var all = new[] { "question", "url", "bearerToken", "headers", "taskType", "askedBy" };
+        var (doc, sel, cmd) = Setup(new ModuleSchemaDto(new(), new(), all.Select(n => Prop(n, "Text")).ToList()));
+        var node = new DesignerNode { Id = "ask", ModuleId = SignalAddresses.ApprovalModuleId, Name = "Ask", Schema = doc.Nodes[0].Schema };
+        node.Properties["askBy"] = El($"\"{askBy}\"");
+        doc.Nodes.Add(node);
+        sel.SelectNode("ask");
+
+        var cut = this.Render(doc, sel, cmd);
+
+        all.Where(n => cut.FindAll($"[data-testid=editor-{n}]").Count > 0).Should().Equal(shown.Split(','));
     }
 
     [Fact]

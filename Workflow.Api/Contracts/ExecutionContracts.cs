@@ -1,4 +1,4 @@
-// <copyright file="ExecutionContracts.cs" company="GlutenFree">
+﻿// <copyright file="ExecutionContracts.cs" company="GlutenFree">
 // Copyright (c) GlutenFree. All rights reserved.
 // </copyright>
 
@@ -6,6 +6,7 @@ namespace Workflow.Api.Contracts;
 
 using System;
 using System.Collections.Generic;
+using System.Text.Json;
 using Workflow.Api.Execution;
 
 /// <summary>
@@ -156,7 +157,10 @@ public record ExecutionDetailDto(
 /// <param name="Type">The wait's type; null: none.</param>
 /// <param name="MayAnswer">Whether whoever asks may answer it now.</param>
 /// <param name="Reason">Why not.</param>
-public sealed record RunWaitDto(string NodeId, DateTimeOffset Since, DateTimeOffset? Deadline, string? Type, bool MayAnswer, string? Reason);
+/// <param name="Question">What an approval asks; null for a plain wait.</param>
+/// <param name="Values">What an approval shows with it.</param>
+/// <param name="IsApproval">Whether the answer has to say yes or no.</param>
+public sealed record RunWaitDto(string NodeId, DateTimeOffset Since, DateTimeOffset? Deadline, string? Type, bool MayAnswer, string? Reason, string? Question, JsonElement? Values, bool IsApproval);
 
 /// <summary>
 /// 🌸 Phase 3.5.0 — A persisted node-execution record projection (for the monitor's node inspector

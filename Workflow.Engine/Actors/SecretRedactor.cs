@@ -93,7 +93,7 @@ public sealed partial class SecretRedactor
             .Select(v => v.Name)
             .Concat(storedSecretNames ?? Enumerable.Empty<string>())
             .ToImmutableHashSet(StringComparer.OrdinalIgnoreCase);
-        var hidesAddresses = definition.Nodes.Exists(n => n.ModuleId == SignalAddressModule.Id);
+        var hidesAddresses = definition.Nodes.Exists(n => n.ModuleId is SignalAddressModule.Id or ApprovalModule.Id);
         if (secretNames.IsEmpty && !hidesAddresses)
         {
             return None;

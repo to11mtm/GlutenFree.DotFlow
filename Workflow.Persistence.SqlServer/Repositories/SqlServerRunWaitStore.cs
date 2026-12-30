@@ -105,7 +105,7 @@ public sealed class SqlServerRunWaitStore : IRunWaitStore
     }
 
     /// <inheritdoc/>
-    public async Task<bool> AnnounceAsync(Guid executionId, string nodeId, string type, CancellationToken ct = default)
+    public async Task<bool> AnnounceAsync(Guid executionId, string nodeId, string type, byte[]? question = null, CancellationToken ct = default)
     {
         ArgumentException.ThrowIfNullOrEmpty(type);
         KeyText.Require(nodeId, "node id");
@@ -120,7 +120,7 @@ public sealed class SqlServerRunWaitStore : IRunWaitStore
                 }
 
                 // A wait that is over by now stays as it is.
-                await ChangeOrAddAsync(db, new RunWaitEntity { ExecutionId = id, NodeId = nodeId, WaitType = type }, wait => wait.Set(w => w.WaitType, type), ct).ConfigureAwait(false);
+                await ChangeOrAddAsync(db, new RunWaitEntity { ExecutionId = id, NodeId = nodeId, WaitType = type, Question = question }, wait => wait.Set(w => w.WaitType, type).Set(w => w.Question, question), ct).ConfigureAwait(false);
                 await tx.CommitAsync(ct).ConfigureAwait(false);
                 return true;
             },
@@ -132,6 +132,13 @@ public sealed class SqlServerRunWaitStore : IRunWaitStore
     {
         var id = executionId;
         return await _factory.RunAsync(db => db.RunWaits.Where(w => w.ExecutionId == id && w.NodeId == nodeId).Select(w => w.WaitType).FirstOrDefaultAsync(token: ct), ct).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc/>
+    public async Task<byte[]?> GetQuestionAsync(Guid executionId, string nodeId, CancellationToken ct = default)
+    {
+        var id = executionId;
+        return await _factory.RunAsync(db => db.RunWaits.Where(w => w.ExecutionId == id && w.NodeId == nodeId).Select(w => w.Question).FirstOrDefaultAsync(token: ct), ct).ConfigureAwait(false);
     }
 
     /// <inheritdoc/>
@@ -391,11 +398,11 @@ public sealed class SqlServerRunWaitStore : IRunWaitStore
                     .ThenBy(x => x.Wait.NodeId)
                     .Skip(pagination.Skip)
                     .Take(pagination.PageSize)
-                    .Select(x => new { x.Wait.ExecutionId, x.WorkflowId, x.CorrelationId, x.Wait.NodeId, x.Wait.WaitType, x.Wait.Since, x.Wait.Deadline })
+                    .Select(x => new { x.Wait.ExecutionId, x.WorkflowId, x.CorrelationId, x.Wait.NodeId, x.Wait.WaitType, x.Wait.Since, x.Wait.Deadline, x.Wait.Question })
                     .ToListAsync(token: ct)
                     .ConfigureAwait(false);
                 var waits = rows
-                    .Select(x => new OpenWait(x.ExecutionId, x.WorkflowId, x.CorrelationId, x.NodeId, x.WaitType, x.Since!.Value, x.Deadline))
+                    .Select(x => new OpenWait(x.ExecutionId, x.WorkflowId, x.CorrelationId, x.NodeId, x.WaitType, x.Since!.Value, x.Deadline) { Question = x.Question })
                     .ToList();
                 return new PagedResult<OpenWait>(waits, total, pagination.Page, pagination.PageSize);
             },
@@ -442,6 +449,7 @@ public sealed class SqlServerRunWaitStore : IRunWaitStore
                     Payload = wait.Payload,
                     TimedOutAt = wait.TimedOutAt,
                     WaitType = wait.WaitType,
+                    Question = wait.Question,
                     AnsweredBy = wait.AnsweredBy,
                 }))
                 .OnTargetKey()

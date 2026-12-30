@@ -29,7 +29,7 @@ public static class WaitPlacementChecker
     public static IReadOnlyList<ValidationError> Check(WorkflowDefinition workflow)
     {
         ArgumentNullException.ThrowIfNull(workflow);
-        var waits = workflow.Nodes.Where(n => n.ModuleId == WaitModule.Id).Select(n => n.Id).ToHashSet(StringComparer.Ordinal);
+        var waits = workflow.Nodes.Where(WaitModule.IsWait).Select(n => n.Id).ToHashSet(StringComparer.Ordinal);
         if (waits.Count == 0)
         {
             return Array.Empty<ValidationError>();

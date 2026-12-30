@@ -20,6 +20,7 @@
         <h1 style="margin:0;">Workflows</h1>
         <div class="df-row">
             <button class="df-btn" data-testid="import" @onclick="() => showImport = true">📥 Import</button>
+            <button class="df-btn" data-testid="new-with-approval" title="Opens a workflow that asks for a decision, to start from" @onclick="StartWithApproval">✅ New with an approval</button>
             <button class="df-btn df-btn--primary" @onclick="StartNew">＋ New Workflow</button>
         </div>
     </div>
@@ -122,6 +123,8 @@
     }
 
     private void StartNew() => Nav.NavigateTo("/designer/new");
+
+    private void StartWithApproval() => this.OnImported(new WorkflowImportRequest(Approvals.Template(), Overwrite: false));
 
     /// <summary>
     /// ⬇ E1.3 — exports a workflow straight from the list, without opening the designer. Fetches

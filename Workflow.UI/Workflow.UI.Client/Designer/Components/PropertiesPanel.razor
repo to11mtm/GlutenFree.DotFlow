@@ -272,7 +272,7 @@
 
         @if (SelectedNode.Schema is { Properties.Count: > 0 } schema)
         {
-            @foreach (var prop in schema.Properties.Where(p => !StreamingStageProperties.Contains(p.Name)))
+            @foreach (var prop in schema.Properties.Where(p => !StreamingStageProperties.Contains(p.Name) && Shows(p.Name)))
             {
                 <PropertyEditor Property="prop"
                                 TemplatesOff="@(!IsExpanded(prop))"
@@ -498,7 +498,7 @@
                     <div class="df-nodemodal__body">
                         @if (SelectedNode.Schema is { Properties.Count: > 0 } modalSchema)
                         {
-                            @foreach (var prop in modalSchema.Properties)
+                            @foreach (var prop in modalSchema.Properties.Where(p => Shows(p.Name)))
                             {
                                 <PropertyEditor Property="prop"
                                 TemplatesOff="@(!IsExpanded(prop))"
@@ -1146,11 +1146,13 @@
     private bool IsScriptNode
         => this.SelectedNode is { ModuleId: "builtin.script" } && this.buffer.ContainsKey("code");
 
+    private bool Shows(string property) => this.SelectedNode is null || Approvals.Shows(this.SelectedNode.ModuleId, property, this.buffer);
+
     // An address for an answer names one of the workflow's waits, and a wait one of the server's types.
     private IReadOnlyList<(string Value, string Label)>? ChoicesFor(string property)
         => this.SelectedNode is { ModuleId: SignalAddresses.ModuleId } && property == SignalAddresses.ForProperty
             ? SignalAddresses.Waits(this.Document)
-            : this.SelectedNode is { ModuleId: SignalAddresses.WaitModuleId } && property == "type" && this.WaitTypes is { Count: > 0 } types
+            : this.SelectedNode is { ModuleId: SignalAddresses.WaitModuleId or SignalAddresses.ApprovalModuleId } && property == "type" && this.WaitTypes is { Count: > 0 } types
             ? types.Select(t => (t.Id, t.DisplayName is null ? t.Id : $"{t.DisplayName} ({t.Id})")).ToList()
             : null;
 

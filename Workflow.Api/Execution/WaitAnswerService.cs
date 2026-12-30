@@ -13,6 +13,7 @@ using System.Threading.Tasks;
 using Akka.Actor;
 using Microsoft.Extensions.Logging;
 using Workflow.Api.Webhooks;
+using Workflow.Core.Models;
 using Workflow.Engine.Cluster;
 using Workflow.Engine.Messages;
 using Workflow.Persistence.Abstractions;
@@ -152,9 +153,11 @@ public sealed class WaitAnswerService
             answer = NoAnswer;
         }
 
+        var isDecision = false;
         try
         {
             using var json = JsonDocument.Parse(answer, new JsonDocumentOptions { MaxDepth = MaxDepth });
+            isDecision = ApprovalAnswer.Read(json.RootElement) is not null;
             if (ProblemOf(json.RootElement) is { } problem)
             {
                 return new AnswerResult(AnswerStatus.Unusable, $"The answer can't be used: {problem}.");
@@ -169,10 +172,18 @@ public sealed class WaitAnswerService
         string? refusal = null;
         try
         {
+            // An approval stays open until somebody says yes or no. What it asks was stored before anybody could answer.
+            if (!isDecision && await this.waits.GetQuestionAsync(executionId, nodeId, ct).ConfigureAwait(false) is not null)
+            {
+                return await this.RefusalAsync(executionId, nodeId, by, ct).ConfigureAwait(false) is { } why
+                    ? new AnswerResult(AnswerStatus.NotAllowed, why)
+                    : new AnswerResult(AnswerStatus.Unusable, $"This is an approval. The answer needs {ApprovalAnswer.Rule}.");
+            }
+
             result = await this.waits.SignalAsync(executionId, nodeId, this.protector.Protect(answer.ToArray()), by, DateTimeOffset.UtcNow, ct).ConfigureAwait(false);
             if (result == SignalResult.NotAllowed)
             {
-                refusal = await this.WhyNotAsync(executionId, nodeId, by, ct).ConfigureAwait(false);
+                refusal = await this.RefusalAsync(executionId, nodeId, by, ct).ConfigureAwait(false) ?? Explain(WaitRefusal.NotNamed, null, by.Way);
             }
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
@@ -261,10 +272,10 @@ public sealed class WaitAnswerService
     private static string? ProblemOf(string text) => text.Contains('\0') ? "a text contains the character U+0000" : null;
 
     // Only for the message. The store has decided, and what it decided on may have changed since.
-    private async Task<string> WhyNotAsync(Guid executionId, string nodeId, Answerer by, CancellationToken ct)
+    private async Task<string?> RefusalAsync(Guid executionId, string nodeId, Answerer by, CancellationToken ct)
     {
         var typeId = await this.waits.GetTypeAsync(executionId, nodeId, ct).ConfigureAwait(false);
         var type = typeId is null ? null : await this.types.GetAsync(typeId, ct).ConfigureAwait(false);
-        return Explain(WaitRule.Check(typeId, type, by) ?? WaitRefusal.NotNamed, typeId, by.Way);
+        return WaitRule.Check(typeId, type, by) is { } refusal ? Explain(refusal, typeId, by.Way) : null;
     }
 }

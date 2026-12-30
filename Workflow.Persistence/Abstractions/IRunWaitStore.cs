@@ -42,9 +42,17 @@ public interface IRunWaitStore
     /// <param name="executionId">The run.</param>
     /// <param name="nodeId">The node that will wait.</param>
     /// <param name="type">Its type.</param>
+    /// <param name="question">What an approval asks; <c>null</c> for a plain wait. Encrypt it: it can contain secrets.</param>
     /// <param name="ct">Cancellation token.</param>
     /// <returns><c>false</c> when the run has ended.</returns>
-    Task<bool> AnnounceAsync(Guid executionId, string nodeId, string type, CancellationToken ct = default);
+    Task<bool> AnnounceAsync(Guid executionId, string nodeId, string type, byte[]? question = null, CancellationToken ct = default);
+
+    /// <summary>Gets what an approval asks.</summary>
+    /// <param name="executionId">The run.</param>
+    /// <param name="nodeId">The node.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns>The question as it was stored; <c>null</c> for a plain wait, or one that isn't known.</returns>
+    Task<byte[]?> GetQuestionAsync(Guid executionId, string nodeId, CancellationToken ct = default);
 
     /// <summary>Gets the type of a wait that the store knows of.</summary>
     /// <param name="executionId">The run.</param>
@@ -156,7 +164,11 @@ public sealed record OpenWait(
     string NodeId,
     string? Type,
     DateTimeOffset Since,
-    DateTimeOffset? Deadline);
+    DateTimeOffset? Deadline)
+{
+    /// <summary>Gets what an approval asks, as it was stored; <c>null</c> for a plain wait.</summary>
+    public byte[]? Question { get; init; }
+}
 
 /// <summary>A wait of a parked run.</summary>
 /// <param name="NodeId">The waiting node.</param>

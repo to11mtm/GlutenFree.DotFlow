@@ -319,6 +319,7 @@ waits for under `waits`. More in [how waits are answered](architecture/changes/w
 
 **Listing:** whoever can read runs sees all waits; others see only those they may answer. Each has `executionId`, `workflowId`, `nodeId`, `type`,
 `since`, `deadline`, `correlationId`, and `mayAnswer` with a `reason` if not.
+An [approval](architecture/changes/t2-approval-step.md) has `isApproval: true`, its `question` and `values`, and takes only an answer with `"approved": true` or `false`.
 
 **Answering:** the answer goes into a field, so that there is room for the person it is given for:
 
