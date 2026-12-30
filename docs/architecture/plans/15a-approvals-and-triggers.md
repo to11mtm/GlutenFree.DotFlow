@@ -77,6 +77,8 @@ where they are. An answer that is neither yes nor no is refused, and the approva
   second message.
 - **Runs that are waiting keep their format.** Which port fires is decided from the workflow's own revision and the answer.
 - **Only at the top level of a workflow,** like the wait. Not inside a loop or a parallel branch.
+- **The question is shown in the list of waits.** Somebody who may only answer can't read workflows, and sees nothing but ids there since T1.
+- **A type that doesn't exist lets nobody answer** (built in T1). Such a workflow can be saved, with a warning, but doesn't run.
 - *Wait*, *Address for an answer* and *Expect a message* stay, for everything that isn't a yes or no.
 
 ### Why a step, and not a kind of pipeline?
@@ -225,3 +227,4 @@ They replace T2 to T8 of plan 15's first draft.
 | A4 | Does one approval need several people? | One answer per step. For two people use two steps, or the task service, which can do "two of five" |
 | A5 | The thing changes while somebody is deciding. Is the old question void? | Not by itself, because DotFlow can't know. The type can say *replace* |
 | A6 | May every author use every source? | Yes, unless the administrator limits it |
+| A7 | A name is in the settings and in the UI. For types, the settings replace the saved one for good (T1). The same for sources? | Yes, so that both work alike. The UI says so before it happens |
