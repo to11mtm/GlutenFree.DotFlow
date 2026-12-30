@@ -52,6 +52,14 @@ dotnet run --project Workflow.Api --launch-profile http                 # → ht
 dotnet run --project Workflow.UI/Workflow.UI --launch-profile http      # → http://localhost:5277
 ```
 
+### Asking people
+
+A workflow can wait for somebody to decide. The approvals in [`process/`](process/start.md) ask the right people and answer the workflow. Try both with one command:
+
+```bash
+docker compose -f process/compose.yaml up     # designer: http://localhost:5277, approvals: http://localhost:5080
+```
+
 ## Documentation
 
 Full docs live in **[`docs/`](docs/README.md)** — start with the
@@ -73,6 +81,7 @@ Workflow.Persistence*  persistence abstractions + SQLite/Postgres/SQL Server/NAT
 Workflow.Api           the REST API + SignalR hub + OpenAPI (the app you run)
 Workflow.UI(.Client)   the Blazor WebAssembly web UI
 Workflow.Tests*        xUnit + bUnit test suites
+process/               approvals: people decide, on top of DotFlow (a solution of its own)
 ```
 
 ## License

@@ -40,7 +40,7 @@ internal sealed record TaskForSystem(Guid Id, string Type, int TypeVersion, stri
 }
 
 /// <summary>A task in a list.</summary>
-internal sealed record TaskSummary(Guid Id, string Type, string Title, string Summary, string Status, string? AskedBy, DateTimeOffset CreatedAt, DateTimeOffset? DueAt)
+public sealed record TaskSummary(Guid Id, string Type, string Title, string Summary, string Status, string? AskedBy, DateTimeOffset CreatedAt, DateTimeOffset? DueAt)
 {
     public static TaskSummary Of(TaskLine t) => new(t.Id, t.Type, t.Title, t.Summary, Texts.Status(t.Status), t.Asker is null ? null : Names.Of(t.Asker), t.CreatedAt, t.DueAt);
 }
@@ -167,7 +167,7 @@ internal sealed record TypeResponse(string Name, int Version, DateTimeOffset Pub
 [JsonDerivedType(typeof(FactsPart), "facts")]
 [JsonDerivedType(typeof(TablePart), "table")]
 [JsonDerivedType(typeof(SectionPart), "section")]
-internal abstract record PageBlock
+public abstract record PageBlock
 {
     public static IReadOnlyList<PageBlock> Of(IReadOnlyList<Block> blocks) => [.. blocks.Select(Of)];
 
@@ -185,21 +185,21 @@ internal abstract record PageBlock
     };
 }
 
-internal sealed record TextPart(string Text) : PageBlock;
+public sealed record TextPart(string Text) : PageBlock;
 
-internal sealed record NotePart(string Text) : PageBlock;
+public sealed record NotePart(string Text) : PageBlock;
 
-internal sealed record LinkPart(string Text, string To) : PageBlock;
+public sealed record LinkPart(string Text, string To) : PageBlock;
 
-internal sealed record BarPart(string Label, decimal Share, string ShareText) : PageBlock;
+public sealed record BarPart(string Label, decimal Share, string ShareText) : PageBlock;
 
-internal sealed record FiguresPart(IReadOnlyList<LabelledValue> Items) : PageBlock;
+public sealed record FiguresPart(IReadOnlyList<LabelledValue> Items) : PageBlock;
 
-internal sealed record FactsPart(IReadOnlyList<LabelledValue> Items) : PageBlock;
+public sealed record FactsPart(IReadOnlyList<LabelledValue> Items) : PageBlock;
 
-internal sealed record TablePart(IReadOnlyList<string> Headings, IReadOnlyList<IReadOnlyList<string>> Rows, int More) : PageBlock;
+public sealed record TablePart(IReadOnlyList<string> Headings, IReadOnlyList<IReadOnlyList<string>> Rows, int More) : PageBlock;
 
-internal sealed record SectionPart(string Title, IReadOnlyList<PageBlock> Blocks) : PageBlock;
+public sealed record SectionPart(string Title, IReadOnlyList<PageBlock> Blocks) : PageBlock;
 
 /// <summary>Names that programs read.</summary>
 internal static class Texts

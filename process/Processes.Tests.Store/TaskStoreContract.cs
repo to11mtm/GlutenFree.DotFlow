@@ -393,6 +393,74 @@ public abstract class TaskStoreContract
     }
 
     [Fact]
+    public async Task PeopleAndTheirGroups_SurviveTheUpgradeThatBringsSignIn()
+    {
+        var database = await this.OpenAsync();
+        var people = new PeopleStore(database, "a");
+        await people.SaveAsync(new KnownPerson(new Seat(Anna, [Finance]), "Anna", "anna@example.com"), Start);
+        database.MigrateTo(3);
+        await database.MigrateAsync();
+
+        (await people.FindAsync(Anna)).Should().Match<KnownPerson>(p => p.Name == "Anna" && p.Email == "anna@example.com" && p.Seat.Groups.Single() == Finance && !p.SwitchedOff);
+        await people.SignedInAsync(new KnownPerson(new Seat(Anna, []), "Anna", null), true, Start);
+        (await people.FindAsync(Anna))!.Seat.Groups.Should().Equal([Finance], "an administrator gave it, so a sign-in doesn't take it away");
+    }
+
+    [Fact]
+    public async Task AnInvitation_IsUsedOnce_AndPasswordTriesAreCounted_HoweverManyComeAtOnce()
+    {
+        var database = await this.OpenAsync();
+        var (signIn, people) = (new SignInStore(database), new PeopleStore(database, "a"));
+        var token = await signIn.InviteAsync("a", null, Start, TimeSpan.FromHours(1), "test");
+        var used = await Task.WhenAll(Enumerable.Range(0, 8).Select(i => Task.Run(() => signIn.AcceptAsync(token, new KnownPerson(new Seat(new PersonRef("local", $"p{i}"), [Finance]), "P", null), "hash", Start))));
+        var id = used.OfType<PersonRef>().Should().ContainSingle().Subject;
+        (await people.ListAsync(10)).Should().ContainSingle().Which.Seat.Groups.Should().Equal(Finance);
+
+        (await Task.WhenAll(Enumerable.Range(0, 20).Select(_ => Task.Run(() => signIn.BeginTryAsync("a", id.Id, Start))))).Count(h => h is not null).Should().Be(SignInStore.FreeTries);
+        (await signIn.BeginTryAsync("a", id.Id, Start + TimeSpan.FromSeconds(29))).Should().BeNull();
+        (await signIn.BeginTryAsync("a", id.Id, Start + TimeSpan.FromSeconds(30))).Should().Be("hash");
+        (await signIn.BeginTryAsync("a", id.Id, Start + TimeSpan.FromSeconds(89))).Should().BeNull("the pause is twice as long now");
+        (await signIn.PasswordWasRightAsync("a", id.Id, "another")).Should().BeFalse("it was changed meanwhile");
+        (await signIn.PasswordWasRightAsync("a", id.Id, "hash", "better")).Should().BeTrue();
+        (await signIn.BeginTryAsync("a", id.Id, Start)).Should().Be("better");
+        (await signIn.BeginTryAsync("b", id.Id, Start)).Should().BeNull("that is another tenant");
+    }
+
+    [Fact]
+    public async Task ASession_KnowsWhoItIs_AndWhomTheyStandInFor_UntilTheyLeave()
+    {
+        var database = await this.OpenAsync();
+        var (signIn, people) = (new SignInStore(database), new PeopleStore(database, "a"));
+        await people.SaveAsync(new KnownPerson(new Seat(Tom, []), "Tom", null), Start);
+        await people.SaveAsync(new KnownPerson(new Seat(Anna, [Finance]), "Anna", null), Start);
+        await people.SetAbsenceAsync(Anna, new Absence(Tom, Start.AddHours(1), Start.AddHours(2)), Start, "test");
+        (await signIn.StartAsync("a", Priya, "password", true, Start, TimeSpan.FromHours(9))).Should().BeNull("nobody knows her");
+        var secret = (await signIn.StartAsync("a", Tom, "password", true, Start, TimeSpan.FromHours(9)))!;
+
+        (await signIn.FindAsync(secret, Start))!.StandsInFor.Should().BeEmpty();
+        var found = (await signIn.FindAsync(secret, Start.AddHours(1)))!;
+        (found.Tenant, found.Person.Name, found.Way, found.Verified).Should().Be(("a", "Tom", "password", true));
+        found.StandsInFor.Should().ContainSingle().Which.Should().Match<Seat>(s => s.Person == Anna && s.Groups.Single() == Finance);
+        (await signIn.FindAsync(secret, Start.AddHours(2)))!.StandsInFor.Should().BeEmpty();
+        (await people.DeputiesAsync([Anna, Priya], Start.AddHours(1))).Should().ContainSingle().Which.For.Should().Be(Anna);
+        (await signIn.FindAsync(secret, Start.AddHours(9))).Should().BeNull();
+        (await signIn.FindAsync(secret + "x", Start)).Should().BeNull();
+        (await people.ListAsync(9, "TO")).Should().ContainSingle();
+
+        // Leaving at the same moment as signing in: either way nobody is left inside.
+        for (var i = 0; i < 20; i++)
+        {
+            var entering = Task.Run(() => signIn.StartAsync("a", Tom, "password", true, Start, TimeSpan.FromHours(9)));
+            await Task.WhenAll(entering, Task.Run(() => people.SwitchAsync(Tom, true, Start, "test")));
+            await people.SwitchAsync(Tom, false, Start, "test");
+            if (await entering is { } late)
+            {
+                (await signIn.FindAsync(late, Start)).Should().BeNull();
+            }
+        }
+    }
+
+    [Fact]
     public async Task WhatIsPostponed_IsDueLater_ButNotOnceItHasEnded()
     {
         var database = await this.OpenAsync();
@@ -433,8 +501,9 @@ public abstract class TaskStoreContract
         (await Of(new Audience([], [Finance]))).Should().BeEmpty("she left the group");
         (await people.OfAsync(Audience.Of(Anna), 1)).Should().ContainSingle().Which.Should().Match<KnownPerson>(p => p.Name == "Anna B." && p.Email == null);
 
-        (await people.EraseAsync(Tom)).Should().BeTrue();
-        (await people.EraseAsync(Tom)).Should().BeFalse();
+        (await people.EraseAsync(Tom, Start)).Should().BeTrue();
+        (await people.EraseAsync(Tom, Start)).Should().BeFalse();
+        (await people.SaveAsync(Known(Tom), Start)).Should().BeFalse("whoever got this id would get the history too");
         (await Of(Audience.Of(Tom))).Should().BeEmpty();
         (await others.OfAsync(Audience.Of(Tom), 1)).Should().ContainSingle("that is another tenant's");
     }

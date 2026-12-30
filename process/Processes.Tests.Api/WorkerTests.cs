@@ -196,6 +196,21 @@ public sealed class WorkerTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task ADeputy_GetsTheMailToo_WhileSomebodyIsAway()
+    {
+        await this.KnowAsync("anna", Owners);
+        await this.KnowAsync("tom");
+        await this.KnowAsync("priya");
+        var people = new PeopleStore(this.server.Database, "default");
+        var now = this.server.Time.Now;
+        await people.SetAbsenceAsync(new PersonRef("local", "anna"), new Absence(new PersonRef("local", "tom"), now, now.AddDays(1)), now, "test");
+        await (await this.server.SystemAsync()).AskAsync(Import("k"));
+        await (await this.server.SystemAsync()).AskAsync(Import("k2", askedBy: "local:tom"));
+        await this.Mail();
+        this.box.To.Should().BeEquivalentTo("anna@example.com", "tom@example.com", "anna@example.com");
+    }
+
+    [Fact]
     public async Task ADecidedTask_SendsNoOldMails()
     {
         await this.KnowAsync("anna", Owners);
@@ -204,6 +219,21 @@ public sealed class WorkerTests : IAsyncLifetime
         await this.server.Person("local:anna", Owners).AnswerAsync(id, "approve");
         await this.Mail();
         this.box.Got.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task WhoeverAnsweredWhileMailsCouldntBeSent_GetsNoneAnyMore()
+    {
+        await this.KnowAsync("priya", Approvers);
+        await this.KnowAsync("tom", Approvers);
+        this.box.Down = true;
+        var id = await (await this.server.SystemAsync()).AskAsync(Release("k"));
+        await this.Mail();
+        (await this.server.Person("local:priya", Approvers).AnswerAsync(id, "approve")).Status.Should().Be(200);
+        this.box.Down = false;
+        this.server.Time.Now += TimeSpan.FromMinutes(1);
+        await this.Mail();
+        this.box.To.Should().Equal(["tom@example.com"], "it takes two, and she has done her part");
     }
 
     [Fact]
@@ -304,6 +334,18 @@ public sealed class WorkerTests : IAsyncLifetime
         var id = await (await working.SystemAsync()).AskAsync(Import("k", answerTo: this.caller.Url + "signal/abc"));
         await Until(() => !this.box.Got.IsEmpty);
         await working.Person("local:anna", Owners).AnswerAsync(id, "approve");
+        await Until(() => !this.caller.Got.IsEmpty);
+
+        // The same on a page, which answers by sending the browser on.
+        this.caller.Got.Clear();
+        var next = await (await working.SystemAsync()).AskAsync(Import("k2", answerTo: this.caller.Url + "signal/def"));
+        var browser = working.Person("local:anna", Owners);
+        browser.BaseAddress = new Uri("https://localhost"); // PublicUrl is one, so cookies are only sent encrypted
+        var html = await (await browser.GetAsync($"/tasks/{next}")).Content.ReadAsStringAsync();
+        string Field(string name) => System.Text.RegularExpressions.Regex.Match(html, $"name=\"{name}\" value=\"([^\"]+)\"").Groups[1].Value;
+        using var form = new FormUrlEncodedContent([new("_handler", "answer"), new("__RequestVerificationToken", Field("__RequestVerificationToken")), new("Content", Field("Content")), new("Outcome", "approve")]);
+        using var sent = await browser.PostAsync($"/tasks/{next}", form);
+        sent.IsSuccessStatusCode.Should().BeTrue(string.Join('\n', working.Errors) + await sent.Content.ReadAsStringAsync());
         await Until(() => !this.caller.Got.IsEmpty);
 
         static async Task Until(Func<bool> done)

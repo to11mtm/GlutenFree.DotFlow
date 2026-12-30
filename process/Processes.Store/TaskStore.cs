@@ -231,6 +231,16 @@ public sealed class TaskStore(ProcessesDatabase database, string tenant)
         return new StoredTask(id, found.Client, TaskState.From(read), read, found.Title, found.Summary, found.Content.Content, found.Content.AnswerTo, found.Content.CorrelationId);
     });
 
+    /// <summary>Finds tasks that aren't over and name a person.</summary>
+    /// <param name="person">The person.</param>
+    /// <param name="limit">The most tasks.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns>The tasks.</returns>
+    public Task<List<Guid>> NamingAsync(PersonRef person, int limit, CancellationToken ct = default) => database.ReadAsync(async db =>
+        (await db.People.Where(p => (p.Role == TaskPersonRow.Asked || p.Role == TaskPersonRow.Counts) && p.Provider == person.Provider && p.Id == person.Id)
+            .Join(db.Tasks.Where(t => t.Tenant == tenant && t.Status <= (int)TaskStatus.Open), p => p.Task, t => t.Id, (p, t) => t.Id)
+            .Distinct().Take(limit).ToListAsync(ct).ConfigureAwait(false)).ConvertAll(Id));
+
     /// <summary>Lists what somebody can decide, the most urgent first.</summary>
     /// <param name="actor">Who, with their groups and those they stand in for.</param>
     /// <param name="limit">The most tasks.</param>

@@ -141,7 +141,10 @@ public sealed class ProcessesDatabase
         }
     }
 
-    private void Migrate(Action<IMigrationRunnerBuilder> kind)
+    /// <summary>For tests: a database as an older version left it.</summary>
+    internal void MigrateTo(long version) => this.Migrate(r => _ = this.writer is null ? r.AddPostgres() : r.AddSQLite(), version);
+
+    private void Migrate(Action<IMigrationRunnerBuilder> kind, long? version = null)
     {
         using var services = new ServiceCollection()
             .AddFluentMigratorCore()
@@ -152,7 +155,14 @@ public sealed class ProcessesDatabase
             })
             .BuildServiceProvider();
         using var scope = services.CreateScope();
-        scope.ServiceProvider.GetRequiredService<IMigrationRunner>().MigrateUp();
+        var runner = scope.ServiceProvider.GetRequiredService<IMigrationRunner>();
+        if (version is { } to)
+        {
+            runner.MigrateDown(to);
+            return;
+        }
+
+        runner.MigrateUp();
     }
 }
 
@@ -178,6 +188,16 @@ internal sealed class Db(DataOptions options) : DataConnection(options)
     public ITable<PersonRow> Persons => this.GetTable<PersonRow>();
 
     public ITable<PersonGroupRow> PersonGroups => this.GetTable<PersonGroupRow>();
+
+    public ITable<AccountRow> Accounts => this.GetTable<AccountRow>();
+
+    public ITable<SessionRow> Sessions => this.GetTable<SessionRow>();
+
+    public ITable<InvitationRow> Invitations => this.GetTable<InvitationRow>();
+
+    public ITable<AbsenceRow> Absences => this.GetTable<AbsenceRow>();
+
+    public ITable<PeopleLogRow> PeopleLog => this.GetTable<PeopleLogRow>();
 
     public ITable<ServerKeyRow> ServerKeys => this.GetTable<ServerKeyRow>();
 

@@ -26,13 +26,14 @@ public abstract class WholeWay : IAsyncLifetime
 
     private readonly DirectoryInfo folder = Directory.CreateTempSubdirectory("processes-dotflow-");
     private readonly HttpClient http = new();
-    private string key = null!;
 
     private protected ServerProgram DotFlow { get; private set; } = null!;
 
     private protected ServerProgram Processes { get; private set; } = null!;
 
     private protected TaskStore Tasks { get; private set; } = null!;
+
+    private protected string Key { get; private set; } = null!;
 
     /// <inheritdoc/>
     public async Task InitializeAsync()
@@ -53,8 +54,8 @@ public abstract class WholeWay : IAsyncLifetime
             ["Answers:Allowed:0"] = this.DotFlow.Url + "/api/v1/signals/",
             ["Work:EverySeconds"] = "0.2",
         });
-        this.key = Regex.Match(await this.Processes.CommandAsync("system", "add", "dotflow"), "[A-Za-z0-9_-]{30,}").Value;
-        this.key.Should().NotBeEmpty();
+        this.Key = Regex.Match(await this.Processes.CommandAsync("system", "add", "dotflow"), "[A-Za-z0-9_-]{30,}").Value;
+        this.Key.Should().NotBeEmpty();
         await Task.WhenAll(this.DotFlow.StartAsync(), this.Processes.StartAsync());
         this.Tasks = new TaskStore(ProcessesDatabase.Sqlite(file), "default");
     }
@@ -84,7 +85,7 @@ public abstract class WholeWay : IAsyncLifetime
             nodes = new[]
             {
                 Node("address", "builtin.signal-address", new { @for = "wait" }),
-                Node("ask", "builtin.http.request", new { url = this.Processes.Url + "/api/v1/tasks", method = "POST", headers = new { Authorization = "Bearer " + this.key }, body }),
+                Node("ask", "builtin.http.request", new { url = this.Processes.Url + "/api/v1/tasks", method = "POST", headers = new { Authorization = "Bearer " + this.Key }, body }),
                 Node("wait", "builtin.wait", new { deadline = "2d" }),
                 Node("after", "builtin.passthrough", new { }),
             },
@@ -124,7 +125,7 @@ public abstract class WholeWay : IAsyncLifetime
         return completed;
     }
 
-    private async Task<bool> UntilAsync(Guid run, string state, bool mayBeKilled = false)
+    private protected async Task<bool> UntilAsync(Guid run, string state, bool mayBeKilled = false)
     {
         var last = string.Empty;
         for (var i = 0; i < 900; i++)
@@ -153,9 +154,14 @@ public abstract class WholeWay : IAsyncLifetime
         throw new InvalidOperationException($"The run isn't {state}: {last}\n{string.Join('\n', this.Processes.Said.TakeLast(20))}");
     }
 
-    private async Task<JsonElement> PostAsync(string path, object body)
+    private protected Task<JsonElement> GetAsync(string path) => this.http.GetFromJsonAsync<JsonElement>(this.DotFlow.Url + path);
+
+    private protected Task<JsonElement> PostAsync(string path, object body) => this.SendAsync(HttpMethod.Post, path, body);
+
+    private protected async Task<JsonElement> SendAsync(HttpMethod method, string path, object body)
     {
-        using var response = await this.http.PostAsJsonAsync(this.DotFlow.Url + path, body);
+        using var request = new HttpRequestMessage(method, this.DotFlow.Url + path) { Content = JsonContent.Create(body) };
+        using var response = await this.http.SendAsync(request);
         var text = await response.Content.ReadAsStringAsync();
         return response.IsSuccessStatusCode ? JsonElement.Parse(text) : throw new InvalidOperationException($"{(int)response.StatusCode} {text}");
     }

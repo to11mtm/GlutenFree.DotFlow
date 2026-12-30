@@ -1,0 +1,18 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="stylesheet" href="@Site.CssPath" />
+    <link rel="icon" href="data:," />
+    <HeadOutlet />
+</head>
+<body>
+    <Router AppAssembly="typeof(App).Assembly">
+        <Found Context="route">
+            <RouteView RouteData="route" DefaultLayout="typeof(Frame)" />
+        </Found>
+    </Router>
+    <script src="@Site.JsPath"></script>
+</body>
+</html>

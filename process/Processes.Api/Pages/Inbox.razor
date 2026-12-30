@@ -1,0 +1,73 @@
+﻿@page "/"
+@attribute [Authorize(Policy = Access.Person)]
+@inject TaskDesk Desk
+
+<PageTitle>@title</PageTitle>
+@if (Said is "answered" or "handed-over" or "password") {<p class="note" role="status">@(Said switch { "answered" => "Your answer is saved.", "handed-over" => "Handed over.", _ => "Your password is changed. You are signed out everywhere else." })</p>}
+<div class="top">
+    <h1>@title</h1>
+    <div class="tabs" role="group" aria-label="Which tasks">
+        <a class="button" href="/" aria-current="@On("waiting")">Waiting for you</a>
+        <a class="button" href="/?box=named" aria-current="@On("named")">Only you by name</a>
+        <a class="button" href="/?box=asked" aria-current="@On("asked")">You asked</a>
+        <a class="button" href="/?box=done" aria-current="@On("done")">You answered</a>
+    </div>
+</div>
+@if (page.Tasks.Count == 0)
+{
+    <p class="empty">@(box switch { "asked" => "You haven't asked for anything.", "done" => "You haven't answered anything yet.", "named" => "Nobody asks only you by name.", _ => "Nothing waits for you. When something does, you get a mail if mails are set up here." })</p>
+}
+<TaskLines Tasks="page.Tasks" />
+@if (page.Next is not null)
+{
+    <p class="row"><a class="button" href="/?box=@box&after=@Uri.EscapeDataString(page.Next)">More</a></p>
+}
+
+@code {
+    private TaskList page = new([], null);
+    private string box = "waiting";
+    private string title = "Inbox";
+
+    [CascadingParameter]
+    private HttpContext Http { get; set; } = null!;
+
+    [SupplyParameterFromQuery]
+    private string? Box { get; set; }
+
+    [SupplyParameterFromQuery]
+    private string? After { get; set; }
+
+    [SupplyParameterFromQuery]
+    private string? Said { get; set; }
+
+    protected override async Task OnInitializedAsync()
+    {
+        var (actor, tasks, ct) = (Http.User.Actor(), Desk.Tasks(Http.User), Http.RequestAborted);
+        box = Box is "named" or "asked" or "done" ? Box : "waiting";
+        try
+        {
+            page = TaskList.Of(box switch
+            {
+                "named" => await tasks.InboxAsync(new Actor(new Seat(actor.Person, []), []), 50, After, ct),
+                "asked" => await tasks.AskedByAsync(actor.Person, 50, After, ct),
+                "done" => await tasks.AnsweredByAsync(actor.Person, 50, After, ct),
+                _ => await tasks.InboxAsync(actor, 50, After, ct),
+            });
+        }
+        catch (ArgumentException e) when (e.ParamName == "after")
+        {
+            Http.Response.Redirect("/");
+        }
+
+        var count = box is "waiting" ? await tasks.InboxCountAsync(actor, ct) : 0;
+        title = box switch
+        {
+            "asked" => "What you asked for",
+            "done" => "What you answered",
+            "named" => "Only you by name",
+            _ => count switch { 0 => "Nothing waits for you", 1 => "1 task waits for you", _ => $"{count} tasks wait for you" },
+        };
+    }
+
+    private string? On(string which) => box == which ? "page" : null;
+}
