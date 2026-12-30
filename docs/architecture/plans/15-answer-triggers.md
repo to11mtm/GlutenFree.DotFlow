@@ -431,7 +431,7 @@ is the same run. The settings leave room for it. It is the last step and can be 
 | Step | What | Usable alone |
 | :-: | --- | --- |
 | T0 ✅ | Sign-in for the management endpoints that lacked it | Yes |
-| T1 | Answer service, wait types with their rules in the store, `answeredBy`, list and answer waits in the API, role `Responder`, types in settings and UI, button in the monitor | **Custom UIs, with rules per type** |
+| T1 ✅ | Answer service, wait types with their rules in the store, `answeredBy`, list and answer waits in the API, role `Responder`, types in settings and UI, button in the monitor | **Custom UIs, with rules per type** |
 | T2 | Keys, *Expect a message*, answer by type and key, validator, designer | UIs that know only their own number |
 | T3 | Webhooks that answer | **Payment providers, GitHub and others** |
 | T4 | Listeners in settings and UI, with NATS | **NATS** |
