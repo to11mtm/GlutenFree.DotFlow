@@ -287,6 +287,13 @@ builder.Services.AddSingleton(sp =>
     options.ThrowIfInvalid();
     return options;
 });
+builder.Services.AddSingleton(sp =>
+{
+    var options = new Workflow.Api.Execution.WaitTypeOptions();
+    sp.GetRequiredService<IConfiguration>().GetSection(Workflow.Api.Execution.WaitTypeOptions.SectionName).Bind(options);
+    options.ThrowIfInvalid();
+    return options;
+});
 builder.Services.AddHttpClient(Workflow.Api.Execution.CompletionNoticeSender.HttpClientName)
     .RemoveAllLoggers() // an address can contain a secret
     .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false });
@@ -358,8 +365,14 @@ if (persistenceProvider is not null)
         builder.Services.AddSingleton<Workflow.Api.Execution.SignalAddresses>();
         builder.Services.AddSingleton<Workflow.Modules.Abstractions.ISignalAddresses>(sp => sp.GetRequiredService<Workflow.Api.Execution.SignalAddresses>());
 
-        // Every way to answer a wait goes through the one service.
+        // Every way to answer a wait goes through the one service, and the types say who may.
         builder.Services.AddSingleton<Workflow.Api.Execution.WaitAnswerService>();
+        builder.Services.AddSingleton(sp => new Workflow.Api.Execution.WaitTypeService(
+            sp.GetRequiredService<IWaitTypeStore>(),
+            persistenceProvider.Audit,
+            sp.GetRequiredService<Workflow.Api.Execution.WaitTypeOptions>(),
+            sp.GetRequiredService<ILogger<Workflow.Api.Execution.WaitTypeService>>()));
+        builder.Services.AddSingleton<Workflow.Modules.Abstractions.IWaitTypes>(sp => sp.GetRequiredService<Workflow.Api.Execution.WaitTypeService>());
     }
 
     // Runs that a stopped process left unfinished. In a cluster the recovery coordinator does this.
@@ -489,6 +502,7 @@ var app = builder.Build();
 
 // A wrong setting is reported now, and not by the first run that needs it.
 _ = app.Services.GetRequiredService<Workflow.Api.Execution.SignalOptions>();
+var waitTypeOptions = app.Services.GetRequiredService<Workflow.Api.Execution.WaitTypeOptions>();
 
 // 📢 Phase 5.1.6 (Q-D) — first of the three required spill warnings: startup, per-execution,
 // designer. Disabling spill encryption is allowed, never quiet~
@@ -545,7 +559,7 @@ app.MapCompletionNoticeEndpoints();
 // ⚡ Phase 2.7.2 — Execution endpoints (start/by-name/sync/status/cancel/list)~
 app.MapExecutionEndpoints();
 app.MapSignalEndpoints();
-
+app.MapWaitEndpoints();
 
 // Sign-in with an API key: short-lived tokens for browsers (/api/v1/auth)
 app.MapSessionEndpoints();
@@ -581,6 +595,16 @@ if (persistenceProvider is not null)
     await persistenceProvider.InitializeAsync().ConfigureAwait(false);
     WarnIfReadsWaitForWrites(persistenceProvider, app.Logger);
     WarnWithoutWriteAheadLog(persistenceProvider, app.Logger);
+}
+
+// Before the first request, so that no answer is checked against the rules of an earlier start.
+if (app.Services.GetService<Workflow.Api.Execution.WaitTypeService>() is { } waitTypes)
+{
+    await waitTypes.ApplySettingsAsync().ConfigureAwait(false);
+}
+else if (waitTypeOptions.Types.Count > 0)
+{
+    app.Logger.LogWarning("The wait types in the settings aren't used: this server's store keeps no waits. That needs SQLite, Postgres or SQL Server for the run history");
 }
 
 // Before anything is encrypted: seeding the connections below would otherwise create the first key on several
