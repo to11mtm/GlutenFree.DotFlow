@@ -25,6 +25,7 @@ using Workflow.Modules.Database.Linq.Compilation;
 using Workflow.Modules.Database.Linq.Execution;
 using Workflow.Modules.Database.Providers;
 using Workflow.Persistence.Abstractions;
+using Workflow.Tests.Persistence;
 using Workflow.Tests.Scripting;
 using Xunit;
 
@@ -36,13 +37,13 @@ public sealed class LinqTransactionEnlistmentTests : IAsyncLifetime, IDisposable
 {
     private const string ConnId = "TxnDb";
 
-    private readonly string dbPath = Path.Combine(Path.GetTempPath(), $"dotflow-linqtxn-{Guid.NewGuid():N}.db");
+    private readonly TestDatabaseFile database = new();
     private readonly LinqQueryModule module = new();
     private readonly WorkflowLinqCompiler compiler = new(new TableTypeResolver());
     private readonly InMemoryBlobStore blobStore = new();
     private readonly HmacLinqAssemblySigner signer = new(new EphemeralLinqHmacKeyProvider());
 
-    private string ConnString => $"Data Source={this.dbPath}";
+    private string ConnString => this.database.ConnectionString;
 
     public async Task InitializeAsync()
     {
@@ -53,21 +54,7 @@ public sealed class LinqTransactionEnlistmentTests : IAsyncLifetime, IDisposable
 
     public Task DisposeAsync() => Task.CompletedTask;
 
-    public void Dispose()
-    {
-        try
-        {
-            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
-            if (File.Exists(this.dbPath))
-            {
-                File.Delete(this.dbPath);
-            }
-        }
-        catch (IOException)
-        {
-            // best-effort temp cleanup~ 🧹
-        }
-    }
+    public void Dispose() => this.database.Dispose();
 
     [Fact]
     public async Task LinqStep_InsideTransactionBody_SeesUncommittedRows_AndRollsBackWithIt()

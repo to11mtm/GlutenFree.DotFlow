@@ -65,7 +65,10 @@ public static class RecoveryPlanner
 
         if (!row.Resumable)
         {
-            return Fail(", and this workflow is not set to resume after a node failure");
+            // Taken after a wait, and the node stopped before it had begun anything: nothing can happen twice.
+            return row.JustTaken
+                ? DecideWake(executionId, row, history, protector, codec)
+                : Fail(", and this workflow is not set to resume after a node failure");
         }
 
         return Read(executionId, row, protector, codec, Fail) switch

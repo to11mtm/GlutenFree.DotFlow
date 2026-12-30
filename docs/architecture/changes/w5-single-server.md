@@ -76,7 +76,7 @@ the two hands it back (`PendingTake`). This goes for waking a parked run (W4) an
 | --- | --- |
 | The server stops or is killed while a run waits | The next process continues it when its wait is over |
 | The server is killed while a step runs, before or after a wait | The run is `Failed` at the next start, as without waits. "Resume on failover" needs a cluster |
-| The server is killed just after it took the run | The same, even if no step had started |
+| The server is killed just after it took the run | The next process continues it, [if no step could have begun](run-just-taken.md) |
 | The checkpoint can't be read | The run fails with "could not go on after its wait" |
 | History is in NATS, or there is no store | The node fails and says that it needs SQLite or Postgres |
 | The database is `:memory:` | Waits work, but are lost with the process, like everything else |

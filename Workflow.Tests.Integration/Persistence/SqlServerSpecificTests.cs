@@ -34,7 +34,11 @@ public abstract class SqlServerSpecificTests<T>(T database) : IClassFixture<T>
         await Task.WhenAll(Enumerable.Range(0, 6).Select(_ => Task.Run(() => SqlServerMigrationRunner.RunMigrationsAsync(empty))));
 
         (await SqlServerDatabase.ScalarAsync(empty, "SELECT COUNT(*) - COUNT(DISTINCT Version) FROM VersionInfo")).Should().Be(0, "each migration is applied once");
-        await SqlServerMigrationRunner.RollbackLastMigrationAsync(empty);
+        for (var left = (int)(await SqlServerDatabase.ScalarAsync(empty, "SELECT COUNT(*) FROM VersionInfo"))!; left > 0; left--)
+        {
+            await SqlServerMigrationRunner.RollbackLastMigrationAsync(empty);
+        }
+
         (await SqlServerDatabase.ScalarAsync(empty, "SELECT COUNT(*) FROM sys.tables")).Should().Be(0);
     }
 

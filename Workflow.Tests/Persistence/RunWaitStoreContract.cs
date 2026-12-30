@@ -170,6 +170,51 @@ public abstract class RunWaitStoreContract
         (await this.Ownership.GetAsync(run))!.Checkpoint.Should().Equal(9, 9);
     }
 
+    // Whether a run whose server died can go on, or could repeat a step, depends on this mark alone.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ATakenRun_IsJustTaken_UntilItsOwnerLearnsThatTheWaitIsOver(bool answered)
+    {
+        async Task<bool> JustTaken(Guid id) => (await this.Ownership.GetAsync(id))!.JustTaken;
+        var run = await this.RunAsync();
+        (await JustTaken(run)).Should().BeFalse("it was started, not taken");
+        await this.ParkAsync(run, Now);
+        (await JustTaken(run)).Should().BeFalse("nobody has it");
+        if (answered)
+        {
+            await this.Waits.SignalAsync(run, Node, Yes, Now);
+        }
+
+        await this.Waits.TryWakeAsync(run, B);
+        (await JustTaken(run)).Should().BeTrue();
+        (await this.Ownership.ListAsync()).Single(r => r.ExecutionId == run).JustTaken.Should().BeTrue();
+        await this.Ownership.TryClaimAsync(run, B, A);
+        (await JustTaken(run)).Should().BeTrue("whoever takes it over has to know");
+        await this.Waits.SettleAsync(run, A, "elsewhere", timeOut: false, Now);
+        await this.Waits.SettleAsync(run, B, Node, timeOut: true, Now);
+        (await JustTaken(run)).Should().BeTrue("one wait is open, and B doesn't have the run");
+
+        (await this.Waits.SettleAsync(run, A, Node, timeOut: !answered, Now))!.State.Should().Be(answered ? WaitState.Answered : WaitState.TimedOut);
+
+        (await JustTaken(run)).Should().BeFalse("its next step can start");
+        (await this.Waits.TryReturnAsync(run, A)).Should().BeFalse("that step could run twice");
+        (await this.History.GetExecutionAsync(run))!.State.Should().Be(ExecutionState.Running);
+    }
+
+    [Fact]
+    public async Task ARunThatWaitsAgain_IsNotJustTaken()
+    {
+        var run = await this.RunAsync();
+        await this.ParkAsync(run, Now);
+        await this.Waits.TryWakeAsync(run, A);
+        (await this.ParkAsync(run, Now, sequence: 2)).Should().Be(ParkResult.Parked);
+        (await this.Ownership.GetAsync(run))!.JustTaken.Should().BeFalse();
+        await this.Waits.TryWakeAsync(run, A);
+        await this.Waits.TryReturnAsync(run, A);
+        (await this.Ownership.GetAsync(run))!.JustTaken.Should().BeFalse("a server of an older version may take it next, and wouldn't remove the mark");
+    }
+
     [Fact]
     public async Task AWaitEndsInOneWay_ByItsAnswerOrItsDeadline()
     {
