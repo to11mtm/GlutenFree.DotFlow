@@ -127,22 +127,27 @@ public sealed class PostgresWaitTypeStore : IWaitTypeStore
         t.DisplayName,
         responders.Select(r => new WaitResponder(r.Kind, r.Value)).OrderBy(r => r.Kind, StringComparer.Ordinal).ThenBy(r => r.Value, StringComparer.Ordinal).ToList(),
         ways.Select(w => w.Way).Order(StringComparer.Ordinal).ToList(),
-        t.FromSettings);
+        t.FromSettings)
+    {
+        Replaces = t.Replaces,
+    };
 
     // 0: there is none, or the settings have it and this one isn't from there.
     private static Task<int> ChangeAsync(WorkflowDataConnection db, WaitType type, CancellationToken ct)
     {
         var fromSettings = type.FromSettings;
+        var replaces = type.Replaces;
         return db.WaitTypes
             .Where(t => t.Id == type.Id && (!t.FromSettings || fromSettings))
             .Set(t => t.DisplayName, type.DisplayName)
             .Set(t => t.FromSettings, fromSettings)
+            .Set(t => t.Replaces, replaces)
             .UpdateAsync(token: ct);
     }
 
     private static Task<int> AddAsync(WorkflowDataConnection db, WaitType type, CancellationToken ct)
         => db.WaitTypes.InsertOrUpdateAsync(
-            () => new WaitTypeEntity { Id = type.Id, DisplayName = type.DisplayName, FromSettings = type.FromSettings },
+            () => new WaitTypeEntity { Id = type.Id, DisplayName = type.DisplayName, FromSettings = type.FromSettings, Replaces = type.Replaces },
             null,
             ct); // without an update: ON CONFLICT DO NOTHING
 

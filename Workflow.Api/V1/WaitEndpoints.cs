@@ -30,6 +30,8 @@ public static class WaitEndpoints
     private const string NoWaits = "This server's store keeps no waits. That needs SQLite, Postgres or SQL Server for the run history.";
     private const string AnswerField = "answer";
     private const string OnBehalfOfField = "onBehalfOf";
+    private const string TypeField = "type";
+    private const string ReferenceField = "reference";
 
     // For the names around the answer and the person.
     private const int MaxRequestBytes = WaitAnswerService.MaxAnswerBytes + (8 * 1024);
@@ -47,6 +49,19 @@ public static class WaitEndpoints
         waits.MapPost("/{executionId:guid}/{nodeId}/answer", AnswerHandler)
             .WithName("AnswerWaitSignedIn")
             .WithSummary("Answer a wait, if its type allows the caller to")
+            .Accepts<JsonElement>("application/json")
+            .Produces(StatusCodes.Status202Accepted)
+            .Produces(StatusCodes.Status200OK)
+            .ProducesProblem(StatusCodes.Status400BadRequest)
+            .ProducesProblem(StatusCodes.Status403Forbidden)
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status410Gone)
+            .ProducesProblem(StatusCodes.Status413PayloadTooLarge)
+            .RequireAuthorization(AuthConstants.WaitAnswerPolicy);
+
+        waits.MapPost("/answer", AnswerByReferenceHandler)
+            .WithName("AnswerApprovalByReference")
+            .WithSummary("Answer an approval by its type and reference, if the type allows the caller to")
             .Accepts<JsonElement>("application/json")
             .Produces(StatusCodes.Status202Accepted)
             .Produces(StatusCodes.Status200OK)
@@ -95,7 +110,8 @@ public static class WaitEndpoints
                 refusal is { } why ? WaitAnswerService.Explain(why, w.Type, by.Way) : null,
                 asked?.Question,
                 asked?.Values,
-                w.Question is not null);
+                w.Question is not null,
+                w.Reference);
         }).ToList();
     }
 
@@ -105,6 +121,7 @@ public static class WaitEndpoints
         Guid? workflowId,
         string? type,
         string? correlationId,
+        string? reference,
         int? page,
         int? pageSize,
         CancellationToken ct)
@@ -120,14 +137,22 @@ public static class WaitEndpoints
                 WorkflowId: workflowId,
                 Type: string.IsNullOrEmpty(type) ? null : type,
                 CorrelationId: string.IsNullOrEmpty(correlationId) ? null : correlationId,
-                AnswerableBy: readsRuns ? null : http.ResolveAnswerer()),
+                AnswerableBy: readsRuns ? null : http.ResolveAnswerer(),
+                Reference: string.IsNullOrEmpty(reference) ? null : reference),
             PaginationBinding.From(page, pageSize),
             ct).ConfigureAwait(false);
         return Results.Ok(new PageDto<WaitDto>(
             await DescribeAsync(http, paged.Items, ct).ConfigureAwait(false), paged.TotalCount, paged.Page, paged.PageSize, paged.TotalPages));
     }
 
-    private static async Task<IResult> AnswerHandler(HttpContext http, IAuthorizationService authorization, Guid executionId, string nodeId, CancellationToken ct)
+    private static Task<IResult> AnswerHandler(HttpContext http, IAuthorizationService authorization, Guid executionId, string nodeId, CancellationToken ct)
+        => AnswerAsync(http, authorization, new ApprovalHolder(executionId, nodeId), ct);
+
+    private static Task<IResult> AnswerByReferenceHandler(HttpContext http, IAuthorizationService authorization, CancellationToken ct)
+        => AnswerAsync(http, authorization, null, ct);
+
+    // Without a wait the body says by type and reference which one.
+    private static async Task<IResult> AnswerAsync(HttpContext http, IAuthorizationService authorization, ApprovalHolder? wait, CancellationToken ct)
     {
         if (http.RequestServices.GetService<WaitAnswerService>() is not { } answers)
         {
@@ -139,7 +164,7 @@ public static class WaitEndpoints
             return SignalEndpoints.ToResponse(WaitAnswerService.TooLarge());
         }
 
-        if (Read(body, out var answer, out var onBehalfOf) is { } problem)
+        if (Read(body, wait is null, out var answer, out var onBehalfOf, out var type, out var reference) is { } problem)
         {
             return ApiResults.BadRequestProblem(problem);
         }
@@ -157,16 +182,25 @@ public static class WaitEndpoints
             }
         }
 
+        wait ??= await answers.FindAsync(type!, reference!, ct).ConfigureAwait(false);
+        if (wait is null)
+        {
+            return ApiResults.NotFoundProblem("No approval of this type has this reference.");
+        }
+
         return SignalEndpoints.ToResponse(
-            await answers.AnswerAsync(executionId, nodeId, answer, http.ResolveAnswerer(onBehalfOf), ct).ConfigureAwait(false));
+            await answers.AnswerAsync(wait.ExecutionId, wait.NodeId, answer, http.ResolveAnswerer(onBehalfOf), ct).ConfigureAwait(false));
     }
 
     // The problem, or null. The answer is passed on as it was written, so that every way in checks the same.
-    private static string? Read(ReadOnlyMemory<byte> body, out ReadOnlyMemory<byte> answer, out string? onBehalfOf)
+    private static string? Read(
+        ReadOnlyMemory<byte> body, bool byReference, out ReadOnlyMemory<byte> answer, out string? onBehalfOf, out string? type, out string? reference)
     {
-        const string shape = "The body must be a JSON object with the field 'answer', and optionally 'onBehalfOf'.";
+        var shape = byReference
+            ? "The body must be a JSON object with the fields 'type', 'reference' and 'answer', and optionally 'onBehalfOf'."
+            : "The body must be a JSON object with the field 'answer', and optionally 'onBehalfOf'.";
         answer = default;
-        onBehalfOf = null;
+        onBehalfOf = type = reference = null;
         try
         {
             using var json = JsonDocument.Parse(body, new JsonDocumentOptions { MaxDepth = WaitAnswerService.MaxDepth + 1 });
@@ -192,12 +226,18 @@ public static class WaitEndpoints
                     case OnBehalfOfField when property.Value.ValueKind is JsonValueKind.String or JsonValueKind.Null:
                         onBehalfOf = property.Value.GetString();
                         break;
+                    case TypeField when byReference && property.Value.ValueKind == JsonValueKind.String:
+                        type = property.Value.GetString();
+                        break;
+                    case ReferenceField when byReference && property.Value.ValueKind == JsonValueKind.String:
+                        reference = property.Value.GetString();
+                        break;
                     default:
                         return shape;
                 }
             }
 
-            return found.Contains(AnswerField) ? null : shape;
+            return found.Contains(AnswerField) && (!byReference || (!string.IsNullOrEmpty(type) && !string.IsNullOrEmpty(reference))) ? null : shape;
         }
         catch (Exception ex) when (ex is JsonException or InvalidOperationException)
         {

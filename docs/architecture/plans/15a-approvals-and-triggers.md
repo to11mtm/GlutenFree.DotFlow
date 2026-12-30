@@ -1,6 +1,6 @@
 # Plan 15a: approvals, and messages that start or resume a workflow
 
-**Status:** accepted by the owner, 2026-12-30, with the suggested answers to all questions. T1 is built, T2 is being built. It belongs to [plan 15](15-answer-triggers.md), and answers the owner's wish that
+**Status:** accepted by the owner, 2026-12-30, with the suggested answers to all questions. T1 and T2 are built. It belongs to [plan 15](15-answer-triggers.md), and answers the owner's wish that
 messages (webhooks, SQS/SNS, NATS, rows in a SQL table) can start a workflow or resume it at an approval, and that this is easy to set up.
 
 ## The case it is made for
@@ -209,7 +209,7 @@ They replace T2 to T8 of plan 15's first draft.
 | Step | What | Then this works |
 | :-: | --- | --- |
 | T1 | Types, who may answer, API and UI. ✅ | Own UI answers |
-| T2 | The approval step, asking by HTTP or task service, and the template ([built](../changes/t2-approval-step.md)). Then own references, reminders and warnings | Approvals in one step, over API and secret address |
+| T2 ✅ | The approval step, asking by HTTP or task service; own references, replacing, reminders, warnings; the template ([built](../changes/t2-approval-step.md), without *in line*) | Approvals in one step, over API and secret address |
 | T3 | Sources and rules, with webhooks: start once, and resume; *Try a message* | Other systems start and resume over HTTP |
 | T4 | NATS: listen and ask | |
 | T5 | AWS sign-in without keys; SQS: listen and ask; SNS: ask | The whole example above |

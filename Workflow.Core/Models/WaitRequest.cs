@@ -29,6 +29,9 @@ public sealed record WaitRequest(DateTimeOffset? Deadline)
     /// <summary>The port of an approval that fires for a no. It carries the answer.</summary>
     public const string RejectedPort = "rejected";
 
+    /// <summary>The port of an approval that fires when another run asked about the same and took its place.</summary>
+    public const string ReplacedPort = "replaced";
+
     /// <summary>The output with the time an approval was answered.</summary>
     public const string AnsweredAtPort = "answeredAt";
 

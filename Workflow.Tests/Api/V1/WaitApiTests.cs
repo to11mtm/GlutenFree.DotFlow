@@ -239,7 +239,7 @@ public sealed class WaitApiTests : IAsyncLifetime
     public async Task ATypeOfTheSettings_IsLocked()
     {
         var type = await this.TypeAsync("payment");
-        type.ToString().Should().Be("""{"id":"payment","displayName":"Payment","roles":[],"callers":["shop"],"ways":["api"],"locked":true,"openWaits":0}""");
+        type.ToString().Should().Be("""{"id":"payment","displayName":"Payment","roles":[],"callers":["shop"],"ways":["api"],"locked":true,"openWaits":0,"replaces":false}""");
         (await this.admin.PutAsJsonAsync("/api/v1/wait-types/payment", new { })).StatusCode.Should().Be(HttpStatusCode.Conflict);
         (await this.admin.DeleteAsync("/api/v1/wait-types/payment?confirm=true")).StatusCode.Should().Be(HttpStatusCode.Conflict);
     }

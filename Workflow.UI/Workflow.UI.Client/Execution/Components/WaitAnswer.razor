@@ -19,6 +19,10 @@
     {
         <div class="df-field" data-testid="approval-question-@Wait.NodeId">
             <strong>@(Wait.Question ?? "The question can't be shown.")</strong>
+            @if (Wait.Reference is not null)
+            {
+                <div class="df-field-help" data-testid="approval-reference-@Wait.NodeId">Reference: @Wait.Reference</div>
+            }
         </div>
         @if (Rows.Count > 0)
         {

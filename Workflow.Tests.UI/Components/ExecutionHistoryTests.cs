@@ -6,6 +6,7 @@ namespace Workflow.Tests.UI.Components;
 
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Text.Json;
@@ -60,6 +61,18 @@ public sealed class ExecutionHistoryTests : UiTestContext
 
         cut.WaitForAssertion(() => cut.FindAll(".df-history__item").Should().HaveCount(2));
         cut.Markup.Should().Contain("✅").And.Contain("❌");
+    }
+
+    [Fact]
+    public void History_SaysHowAnApprovalEnded()
+    {
+        ExecutionDto Run(string? decision) => new(Guid.NewGuid(), WfId, "Completed", DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, "user", decision);
+        var runs = new List<ExecutionDto> { Run("rejected"), Run("timedOut"), Run(null) };
+        this.Services.AddSingleton(new ExecutionsClient(FakeHttpMessageHandler.Json(J(new PageDto<ExecutionDto>(runs, 3, 1, 20, 1))).CreateClient()));
+
+        var cut = this.Render<ExecutionHistory>(p => p.Add(x => x.WorkflowId, WfId));
+
+        cut.WaitForAssertion(() => cut.FindAll("[data-testid^=exec-decision-]").Select(d => d.TextContent).Should().Equal("rejected", "nobody answered"));
     }
 
     [Fact]

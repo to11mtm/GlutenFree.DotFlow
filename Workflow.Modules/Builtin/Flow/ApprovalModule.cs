@@ -8,9 +8,11 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using LanguageExt;
+using Microsoft.Extensions.Logging;
 using Workflow.Core.Models;
 using Workflow.Modules.Abstractions;
 using Workflow.Modules.Builtin.Http;
@@ -40,6 +42,9 @@ public sealed class ApprovalModule : IWorkflowModule
     /// <summary>Asks the task service (the process solution).</summary>
     public const string AskByTask = "task";
 
+    /// <summary>The longest reference.</summary>
+    public const int MaxReference = 200;
+
     /// <summary>The longest question.</summary>
     public const int MaxQuestion = 2000;
 
@@ -50,6 +55,9 @@ public sealed class ApprovalModule : IWorkflowModule
     private const string HeadersProperty = "headers";
     private const string TaskTypeProperty = "taskType";
     private const string AskedByProperty = "askedBy";
+    private const string ReferenceProperty = "reference";
+    private const string RemindAfterProperty = "remindAfter";
+    private const string BodyProperty = "body";
 
     private readonly HttpRequestModule http = new();
 
@@ -98,6 +106,12 @@ public sealed class ApprovalModule : IWorkflowModule
                 DisplayName: "Timed Out",
                 DataType: typeof(DateTimeOffset),
                 Description: "Fires when the deadline passed without an answer. Carries the time. It never counts as approved",
+                IsRequired: false),
+            new PortDefinition(
+                Name: WaitRequest.ReplacedPort,
+                DisplayName: "Replaced",
+                DataType: typeof(object),
+                Description: "Fires when another run asked about the same reference and its type says that the newer one counts. Carries that run's executionId",
                 IsRequired: false),
             new PortDefinition(
                 Name: WaitRequest.AnsweredByPort,
@@ -179,6 +193,20 @@ public sealed class ApprovalModule : IWorkflowModule
                 IsRequired: false,
                 SupportsTemplates: true),
             new ModulePropertyDefinition(
+                Name: ReferenceProperty,
+                DisplayName: "Own reference",
+                DataType: typeof(string),
+                Description: "Optional, such as {{Variable.orderNumber}}: only if whoever answers can't return DotFlow's own reference. Two runs can't wait with the same one; the type says what happens then",
+                IsRequired: false,
+                SupportsTemplates: true),
+            new ModulePropertyDefinition(
+                Name: RemindAfterProperty,
+                DisplayName: "Ask again after",
+                DataType: typeof(string),
+                Description: "Optional, for http: if there is no answer by then, the question is sent once more, with \"reminder\": true. Such as 1d, or a time with its time zone",
+                IsRequired: false,
+                SupportsTemplates: true),
+            new ModulePropertyDefinition(
                 Name: WaitModule.DeadlineProperty,
                 DisplayName: "Deadline",
                 DataType: typeof(string),
@@ -230,9 +258,36 @@ public sealed class ApprovalModule : IWorkflowModule
             Add("APPROVAL_URL", "Set the address to ask.", UrlProperty);
         }
 
-        if (WaitModule.ReadDeadline(configuration, DateTimeOffset.UtcNow, out _) is { } problem)
+        var now = DateTimeOffset.UtcNow;
+        if (WaitModule.ReadDeadline(configuration, now, out var deadline) is { } problem)
         {
             Add("APPROVAL_DEADLINE", problem, WaitModule.DeadlineProperty);
+        }
+
+        // A template that comes out empty must not become an approval without the reference.
+        if (configuration.GetValueOrDefault(ReferenceProperty) is string && Text(configuration, ReferenceProperty) is null)
+        {
+            Add("APPROVAL_REFERENCE", "The reference is empty.", ReferenceProperty);
+        }
+        else if (Text(configuration, ReferenceProperty) is { } reference && (reference.Length > MaxReference || reference.Contains('\0')))
+        {
+            Add("APPROVAL_REFERENCE", $"The reference can have {MaxReference} characters.", ReferenceProperty);
+        }
+
+        if (Text(configuration, RemindAfterProperty) is { } after)
+        {
+            if (askBy != AskByHttp)
+            {
+                Add("APPROVAL_REMIND", askBy == AskByTask ? "The task service reminds people itself. Set it in the task type." : "Nobody is asked, so nobody can be reminded.", RemindAfterProperty);
+            }
+            else if (ReadTime(after, now, out var remindAt) is { } wrong)
+            {
+                Add("APPROVAL_REMIND", wrong, RemindAfterProperty);
+            }
+            else if (remindAt >= deadline)
+            {
+                Add("APPROVAL_REMIND", "Asking again has to come before the deadline.", RemindAfterProperty);
+            }
         }
 
         return errors.Count == 0 ? ValidationResult.Success() : ValidationResult.Failure(errors.ToArray());
@@ -264,7 +319,7 @@ public sealed class ApprovalModule : IWorkflowModule
         string? address;
         try
         {
-            address = await approvals.OpenAsync(context.ExecutionId, context.NodeId, type, question, cancellationToken).ConfigureAwait(false);
+            address = await approvals.OpenAsync(context.ExecutionId, context.NodeId, type, question, Text(context.Properties, ReferenceProperty), cancellationToken).ConfigureAwait(false);
         }
         catch (InvalidOperationException ex)
         {
@@ -273,11 +328,11 @@ public sealed class ApprovalModule : IWorkflowModule
 
         var problem = (Text(context.Properties, AskByProperty) ?? AskNobody) switch
         {
-            AskByHttp => await this.SendAsync(context, Text(context.Properties, UrlProperty)!, MessageOf(context, type, question, deadline, address), cancellationToken).ConfigureAwait(false),
+            AskByHttp => await this.AskByHttpAsync(context, approvals, MessageOf(context, type, question, deadline, address), cancellationToken).ConfigureAwait(false),
             AskByTask when address is null =>
                 $"The task service answers at an address, but waits of the type '{type}' take no answers there, or this server doesn't know its own address (Signals:PublicUrl).",
             AskByTask => await this.SendAsync(
-                context, Text(context.Properties, UrlProperty)!.TrimEnd('/') + "/api/v1/tasks", TaskOf(context, type, question, address), cancellationToken).ConfigureAwait(false),
+                context, RequestOf(context, Text(context.Properties, UrlProperty)!.TrimEnd('/') + "/api/v1/tasks", TaskOf(context, type, question, address)), cancellationToken).ConfigureAwait(false),
             _ => null,
         };
         return problem is null ? ModuleResult.WithWait(new WaitRequest(deadline)) : ModuleResult.Fail(problem);
@@ -290,6 +345,7 @@ public sealed class ApprovalModule : IWorkflowModule
         {
             ["id"] = ReferenceOf(context),
             ["type"] = type,
+            ["reference"] = Text(context.Properties, ReferenceProperty) ?? ReferenceOf(context),
             ["executionId"] = context.ExecutionId,
             ["nodeId"] = context.NodeId,
             ["question"] = question.Text,
@@ -310,7 +366,7 @@ public sealed class ApprovalModule : IWorkflowModule
         {
             ["type"] = Text(context.Properties, TaskTypeProperty) ?? type,
             ["key"] = ReferenceOf(context),
-            ["correlationId"] = context.ExecutionId,
+            ["correlationId"] = Text(context.Properties, ReferenceProperty) ?? context.ExecutionId.ToString(),
             ["answerTo"] = address,
             ["values"] = question.Values ?? new Dictionary<string, object?>(),
         };
@@ -322,15 +378,51 @@ public sealed class ApprovalModule : IWorkflowModule
         return task;
     }
 
+    /// <summary>Asks once more. For the host, when a reminder is due.</summary>
+    /// <param name="services">The host's services.</param>
+    /// <param name="logger">The logger.</param>
+    /// <param name="executionId">The run.</param>
+    /// <param name="nodeId">The approval.</param>
+    /// <param name="request">What <see cref="IApprovals.RemindAsync"/> was given, as JSON.</param>
+    /// <param name="cancellationToken">Cancels the call.</param>
+    /// <returns>What went wrong; <c>null</c>: it was taken.</returns>
+    public Task<string?> AskAgainAsync(
+        IServiceProvider services, ILogger logger, Guid executionId, string nodeId, JsonElement request, CancellationToken cancellationToken = default)
+        => this.SendAsync(
+            new ModuleExecutionContext
+            {
+                Inputs = new Dictionary<string, object?>(),
+                Properties = new Dictionary<string, object?>(),
+                Variables = new Dictionary<string, object?>(),
+                Logger = logger,
+                Services = services,
+                ExecutionId = executionId,
+                NodeId = nodeId,
+            },
+            request.EnumerateObject().ToDictionary(
+                p => p.Name,
+                p => p.Value.ValueKind switch
+                {
+                    JsonValueKind.String => p.Value.GetString(),
+                    JsonValueKind.Object when p.Name == HeadersProperty => p.Value.EnumerateObject().ToDictionary(h => h.Name, h => (object?)h.Value.ToString()),
+                    _ => (object?)p.Value,
+                }),
+            cancellationToken);
+
+    private static string? ReadTime(string text, DateTimeOffset now, out DateTimeOffset? time)
+        => WaitModule.ReadDeadline(new Dictionary<string, object?> { [WaitModule.DeadlineProperty] = text }, now, out time) is null
+            ? null
+            : $"'{text}' is not a time to ask again. Use a duration such as 12h or 1d, or a time with its time zone.";
+
     private static string ReferenceOf(ModuleExecutionContext context) => $"{context.ExecutionId}/{context.NodeId}";
 
     private static string? Text(IReadOnlyDictionary<string, object?> settings, string name)
         => Convert.ToString(settings.GetValueOrDefault(name), CultureInfo.InvariantCulture)?.Trim() is { Length: > 0 } text ? text : null;
 
-    // What went wrong; null: it was taken. Sent by the HTTP step, so the same rules count for where a workflow may send something.
-    private async Task<string?> SendAsync(ModuleExecutionContext context, string url, Dictionary<string, object?> body, CancellationToken cancellationToken)
+    // The settings of an HTTP request. Sent by the HTTP step, so the same rules count for where a workflow may send something.
+    private static Dictionary<string, object?> RequestOf(ModuleExecutionContext context, string url, Dictionary<string, object?> body)
     {
-        var request = new Dictionary<string, object?> { [UrlProperty] = url, ["method"] = "POST", ["body"] = body };
+        var request = new Dictionary<string, object?> { [UrlProperty] = url, ["method"] = "POST", [BodyProperty] = body };
         if (context.Properties.GetValueOrDefault(HeadersProperty) is { } headers)
         {
             request[HeadersProperty] = headers;
@@ -342,6 +434,26 @@ public sealed class ApprovalModule : IWorkflowModule
             request[TokenProperty] = token;
         }
 
+        return request;
+    }
+
+    private async Task<string?> AskByHttpAsync(ModuleExecutionContext context, IApprovals approvals, Dictionary<string, object?> message, CancellationToken cancellationToken)
+    {
+        var url = Text(context.Properties, UrlProperty)!;
+        var problem = await this.SendAsync(context, RequestOf(context, url, message), cancellationToken).ConfigureAwait(false);
+        if (problem is null && Text(context.Properties, RemindAfterProperty) is { } after)
+        {
+            ReadTime(after, DateTimeOffset.UtcNow, out var at);
+            var again = RequestOf(context, url, new Dictionary<string, object?>(message) { ["reminder"] = true });
+            await approvals.RemindAsync(context.ExecutionId, context.NodeId, at!.Value, again, cancellationToken).ConfigureAwait(false);
+        }
+
+        return problem;
+    }
+
+    // What went wrong; null: it was taken.
+    private async Task<string?> SendAsync(ModuleExecutionContext context, Dictionary<string, object?> request, CancellationToken cancellationToken)
+    {
         var sent = await this.http.ExecuteAsync(context with { Properties = request }, cancellationToken).ConfigureAwait(false);
         if (!sent.Success)
         {
@@ -355,7 +467,7 @@ public sealed class ApprovalModule : IWorkflowModule
 
     private static string Shorten(object? body)
     {
-        var text = body as string ?? (body is null ? string.Empty : System.Text.Json.JsonSerializer.Serialize(body));
+        var text = body as string ?? (body is null ? string.Empty : JsonSerializer.Serialize(body));
         return text.Length <= 500 ? text : text[..500] + "…";
     }
 }

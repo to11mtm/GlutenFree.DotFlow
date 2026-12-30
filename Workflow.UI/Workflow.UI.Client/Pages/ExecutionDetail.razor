@@ -28,6 +28,10 @@
             <span class="df-execdetail__wf" data-testid="detail-workflow">@d.WorkflowId.ToString()[..8]…</span>
             <span class="df-execdetail__wf" data-testid="detail-revision">@(d.WorkflowRevision is { } r ? $"revision {r}" : "revision not recorded")</span>
             <span class="df-execdetail__state df-execdetail__state--@d.State.ToLowerInvariant()" data-testid="detail-state">@d.State</span>
+            @if (Workflow.UI.Client.Designer.State.Approvals.Describe(d.Decision) is { } decision)
+            {
+                <span class="df-token-badge" title="How its last approval ended" data-testid="detail-decision">@decision</span>
+            }
             <span class="df-execdetail__dur">@DurationText(d)</span>
             @if (IsRunning)
             {

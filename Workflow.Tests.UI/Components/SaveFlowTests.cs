@@ -120,6 +120,24 @@ public sealed class SaveFlowTests : UiTestContext
         });
     }
 
+    [Theory]
+    [InlineData(0, "Workflow saved")]
+    [InlineData(1, "Workflow saved. Its runs have 1 open wait: they go on with the revision they started with.")]
+    [InlineData(3, "Workflow saved. Its runs have 3 open waits: they go on with the revision they started with.")]
+    public void Save_SaysWhenRunsWaitWithTheOldRevision(int waiting, string expected)
+    {
+        this.Setup("builtin.http.request");
+        var waits = FakeHttpMessageHandler.Json($$"""{"items":[],"totalCount":{{waiting}}}""");
+        this.Services.AddSingleton(new WaitsClient(waits.CreateClient()));
+        var cut = this.Render<Designer>(p => p.Add(x => x.Id, WfId.ToString()));
+        cut.WaitForAssertion(() => cut.FindAll("[data-testid=save]").Should().NotBeEmpty());
+
+        cut.Find("[data-testid=save]").Click();
+
+        cut.WaitForAssertion(() => cut.Markup.Should().Contain(expected));
+        waits.Requests.Should().Contain(r => r.RequestUri!.PathAndQuery == $"/api/v1/waits?workflowId={WfId}&pageSize=1");
+    }
+
     [Fact]
     public void Save_ClientValidatorError_BlocksWithDialog_NoPut()
     {

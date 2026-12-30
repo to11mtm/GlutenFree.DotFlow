@@ -55,6 +55,7 @@ public sealed class ApprovalApiTests : IAsyncLifetime
             ["Http:Outbound:Default:Mode"] = "Unrestricted",
             ["Waits:Types:refund:Roles:0"] = "RefundApprover",
             ["Waits:Types:import:DisplayName"] = "Imports",
+            ["Waits:Types:order:Replaces"] = "true",
         });
         this.admin = this.server.As("root");
         this.ann = this.server.As("ann");
@@ -170,6 +171,98 @@ public sealed class ApprovalApiTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task ASecondRunWithTheSameReference_FailsBeforeAnybodyIsAsked_AndSaysWhatIsDifferent()
+    {
+        object Approval(int amount) => new { type = "import", question = "Import?", values = new { amount, order = "A-1" }, reference = "order {{first.output}}", askBy = "http", url = this.other.Urls.Single(), deadline = "3d" };
+        var first = await this.StartAsync(Approval(120));
+        (await this.OpenAsync(this.server.As("rita"), first)).GetProperty("reference").GetString().Should().Be("order 120");
+        this.asked.Single().Body.GetProperty("reference").GetString().Should().Be("order 120");
+
+        var second = await this.StartAsync(Approval(150));
+
+        await this.StateAsync(second, "Failed");
+        var error = (await this.admin.GetFromJsonAsync<JsonElement>($"/api/v1/executions/{second}/detail")).GetProperty("error").GetString();
+        error.Should().Contain(first.ToString()).And.Contain("'order 120'").And.Contain("Different there: amount.").And.NotContain("150");
+        this.asked.Should().ContainSingle("nobody was asked a second time");
+        (await this.OpenAsync(this.server.As("rita"), first)).GetProperty("mayAnswer").GetBoolean().Should().BeTrue();
+        (await this.admin.GetFromJsonAsync<JsonElement>("/api/v1/waits?reference=order%20120")).GetProperty("totalCount").GetInt32().Should().Be(1);
+        (await this.admin.GetFromJsonAsync<JsonElement>("/api/v1/waits?reference=order%20121")).GetProperty("totalCount").GetInt32().Should().Be(0);
+    }
+
+    [Fact]
+    public async Task IfTheTypeSaysSo_TheNewerApprovalReplacesTheOlder_WhoseRunGoesOnItsOwnWay()
+    {
+        var approval = new { type = "order", question = "Ship?", reference = "order 1", deadline = "3d" };
+        var older = await this.StartAsync(approval);
+        await this.OpenAsync(this.admin, older);
+        await this.StateAsync(older, "Waiting");
+
+        var newer = await this.StartAsync(approval);
+
+        await this.StateAsync(older, "Completed");
+        var ended = (await this.NodesAsync(older))["approve"].GetProperty("outputs");
+        ended.GetProperty("replaced").GetProperty("executionId").GetGuid().Should().Be(newer);
+        (await this.NodesAsync(older)).Keys.Should().NotContain(new[] { "yes", "no", "late" });
+        (await this.DecisionAsync(older)).Should().Be("replaced");
+        await this.OpenAsync(this.admin, newer);
+        (await AnswerAsync(this.admin, older, new { approved = true })).StatusCode.Should().Be(HttpStatusCode.Gone);
+        (await this.ByReferenceAsync(this.admin, "order", "order 1", new { approved = true })).StatusCode.Should().Be(HttpStatusCode.Accepted);
+        await this.StateAsync(newer, "Completed");
+        (await this.NodesAsync(newer)).Keys.Should().Contain("yes");
+    }
+
+    [Fact]
+    public async Task AnApprovalCanBeAnsweredByItsReference_WhetherOwnOrDotFlows()
+    {
+        var own = await this.StartAsync(new { type = "refund", question = "Refund?", reference = "order 7", deadline = "3d" });
+        var given = await this.StartAsync(new { type = "refund", question = "Refund?", deadline = "3d" });
+        await this.OpenAsync(this.ann, own);
+        await this.OpenAsync(this.ann, given);
+
+        (await this.ByReferenceAsync(this.server.As("rita"), "refund", "order 7", new { approved = true })).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        foreach (var (type, reference) in new[] { ("import", "order 7"), ("refund", "order 8"), ("import", $"{given}/approve"), ("refund", $"{given}/first"), ("refund", $"{Guid.NewGuid()}/approve"), ("refund", "/") })
+        {
+            (await this.ByReferenceAsync(this.ann, type, reference, new { approved = true })).StatusCode.Should().Be(HttpStatusCode.NotFound, $"{type} {reference}");
+        }
+
+        foreach (var body in new object[] { new { answer = new { approved = true } }, new { type = "refund", answer = new { approved = true } }, new { type = "refund", reference = "order 7" }, new { type = "refund", reference = 7, answer = 1 } })
+        {
+            (await this.ann.PostAsJsonAsync("/api/v1/waits/answer", body)).StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        }
+
+        (await this.ByReferenceAsync(this.ann, "refund", "order 7", new { approved = false })).StatusCode.Should().Be(HttpStatusCode.Accepted);
+        (await this.ByReferenceAsync(this.ann, "refund", $"{given}/approve", new { approved = true })).StatusCode.Should().Be(HttpStatusCode.Accepted);
+        await this.StateAsync(own, "Completed");
+        await this.StateAsync(given, "Completed");
+        ((await this.DecisionAsync(own)), (await this.DecisionAsync(given))).Should().Be(("rejected", "approved"));
+        var workflow = (await this.admin.GetFromJsonAsync<JsonElement>($"/api/v1/executions/{own}/detail")).GetProperty("workflowId").GetGuid();
+        (await this.admin.GetFromJsonAsync<JsonElement>($"/api/v1/executions?workflowId={workflow}")).GetProperty("items")[0].GetProperty("decision").GetString().Should().Be("rejected");
+    }
+
+    [Fact]
+    public async Task WithoutAnAnswer_ItAsksOnceMore_WithTheSameId()
+    {
+        var run = await this.StartAsync(new { type = "import", question = "Import?", askBy = "http", url = this.other.Urls.Single() + "/ask", bearerToken = "s3cret", headers = new { x = "1" }, remindAfter = "1s", deadline = "3d" });
+        await EventuallyAsync(() => Task.FromResult(this.asked.Count == 2));
+
+        var both = this.asked.ToList();
+        both.Select(a => (a.Path, a.Auth)).Distinct().Should().Equal(("/ask", "Bearer s3cret"));
+        both.Select(a => a.Body.GetProperty("id").GetString()).Distinct().Should().Equal($"{run}/approve");
+        (both[0].Body.TryGetProperty("reminder", out _), both[1].Body.GetProperty("reminder").GetBoolean()).Should().Be((false, true));
+        both[1].Body.GetProperty("answerTo").GetString().Should().Be(both[0].Body.GetProperty("answerTo").GetString());
+        await Task.Delay(TimeSpan.FromSeconds(6));
+        this.asked.Should().HaveCount(2, "once is enough");
+        (await this.OpenAsync(this.server.As("rita"), run)).GetProperty("mayAnswer").GetBoolean().Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task AReferenceThatComesOutEmpty_IsNoReference_AndTheRunFails()
+    {
+        var run = await this.StartAsync(new { type = "import", question = "Import?", reference = " {{Variable.nothing}} ", deadline = "3d" });
+        await this.StateAsync(run, "Failed");
+    }
+
+    [Fact]
     public async Task IfNobodyCouldBeAsked_TheRunFails_AndSaysWhy()
     {
         this.says = StatusCodes.Status422UnprocessableEntity;
@@ -205,6 +298,11 @@ public sealed class ApprovalApiTests : IAsyncLifetime
     [InlineData("""{ "type": "refund", "question": "x" }""", "Set a deadline")]
     [InlineData("""{ "type": "refund", "question": "x", "deadline": "1d", "askBy": "http" }""", "Set the address to ask")]
     [InlineData("""{ "type": "refund", "question": "x", "deadline": "1d", "askBy": "pigeon" }""", "pigeon")]
+    [InlineData("""{ "type": "refund", "question": "x", "deadline": "1d", "remindAfter": "1h" }""", "Nobody is asked")]
+    [InlineData("""{ "type": "import", "question": "x", "deadline": "1d", "askBy": "task", "url": "http://x", "remindAfter": "1h" }""", "reminds people itself")]
+    [InlineData("""{ "type": "refund", "question": "x", "deadline": "1d", "askBy": "http", "url": "http://x", "remindAfter": "2d" }""", "before the deadline")]
+    [InlineData("""{ "type": "refund", "question": "x", "deadline": "1d", "askBy": "http", "url": "http://x", "remindAfter": "soon" }""", "not a time to ask again")]
+    [InlineData("""{ "type": "refund", "question": "x", "deadline": "1d", "reference": " " }""", "reference is empty")]
     public async Task WhatCannotWork_IsSaidWhenItIsSaved(string properties, string says)
     {
         var response = await this.admin.PostAsJsonAsync("/api/v1/workflows", Workflow(JsonElement.Parse(properties)));
@@ -288,6 +386,12 @@ public sealed class ApprovalApiTests : IAsyncLifetime
 
     private Task StateAsync(Guid run, string state) => EventuallyAsync(async () =>
         (state == "Failed" ? await this.admin.GetFromJsonAsync<JsonElement>($"/api/v1/executions/{run}/detail") : await this.NotFailedAsync(run)).GetProperty("state").GetString() == state);
+
+    private Task<HttpResponseMessage> ByReferenceAsync(HttpClient client, string type, string reference, object answer)
+        => client.PostAsJsonAsync("/api/v1/waits/answer", new { type, reference, answer });
+
+    private async Task<string?> DecisionAsync(Guid run)
+        => (await this.admin.GetFromJsonAsync<JsonElement>($"/api/v1/executions/{run}/detail")).GetProperty("decision").GetString();
 
     private async Task<Dictionary<string, JsonElement>> NodesAsync(Guid run)
         => (await this.admin.GetFromJsonAsync<JsonElement>($"/api/v1/executions/{run}/nodes")).EnumerateArray()

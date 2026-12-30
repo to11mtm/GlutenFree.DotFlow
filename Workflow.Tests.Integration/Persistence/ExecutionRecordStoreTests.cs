@@ -91,6 +91,15 @@ public sealed class PostgresExecutionRecordTests : ExecutionRecordContract, ICla
             (await this.History.GetNodeExecutionsAsync(id)).Single().Error.Should().Be(error);
         }
 
+        // Read with SQL: the store reads columns that the old schema doesn't have.
+        async Task<string?> OldErrorAsync(string table, string column, Guid id)
+        {
+            await using var source = NpgsqlDataSource.Create(connection);
+            await using var command = source.CreateCommand($"SELECT error FROM {table} WHERE {column} = $1");
+            command.Parameters.AddWithValue(id);
+            return (string?)await command.ExecuteScalarAsync();
+        }
+
         async Task<long> NewestMigrationAsync()
         {
             await using var source = NpgsqlDataSource.Create(connection);
@@ -99,22 +108,26 @@ public sealed class PostgresExecutionRecordTests : ExecutionRecordContract, ICla
         }
 
         var longRun = await FailAsync(new string('x', 5000));
+        var shortRun = await FailAsync("broken");
         while (await NewestMigrationAsync() >= 15)
         {
             await PostgresMigrationRunner.RollbackLastMigrationAsync(connection);
         }
 
-        Guid shortRun;
         try
         {
-            await ErrorsAre(longRun, new string('x', 4000));
-            shortRun = await FailAsync("broken");
+            foreach (var (id, error) in new[] { (longRun, new string('x', 4000)), (shortRun, "broken") })
+            {
+                (await OldErrorAsync("executions", "id", id)).Should().Be(error);
+                (await OldErrorAsync("execution_nodes", "execution_id", id)).Should().Be(error);
+            }
         }
         finally
         {
             await PostgresMigrationRunner.RunMigrationsAsync(connection);
         }
 
+        await ErrorsAre(longRun, new string('x', 4000));
         await ErrorsAre(shortRun, "broken");
         await ErrorsAre(await FailAsync(new string('y', 5000)), new string('y', 5000));
     }

@@ -94,10 +94,13 @@ public sealed class ApprovalModuleTests
 
         public List<(string Type, ApprovalQuestion Question)> All { get; } = new();
 
-        public Task<string?> OpenAsync(Guid executionId, string nodeId, string type, ApprovalQuestion question, CancellationToken cancellationToken = default)
+        public Task<string?> OpenAsync(Guid executionId, string nodeId, string type, ApprovalQuestion question, string? reference = null, CancellationToken cancellationToken = default)
         {
             this.All.Add((type, question));
             return this.Error is null ? Task.FromResult<string?>(null) : throw new InvalidOperationException(this.Error);
         }
+
+        public Task RemindAsync(Guid executionId, string nodeId, DateTimeOffset at, IReadOnlyDictionary<string, object?> request, CancellationToken cancellationToken = default)
+            => Task.CompletedTask;
     }
 }

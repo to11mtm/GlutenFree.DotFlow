@@ -171,7 +171,12 @@ public partial class WorkflowExecutor
     {
         Dictionary<string, object?> outputs;
         string[] ports;
-        if (outcome.State == WaitState.TimedOut)
+        if (outcome.State == WaitState.Replaced)
+        {
+            outputs = new() { [WaitRequest.ReplacedPort] = new Dictionary<string, object?> { ["executionId"] = outcome.ReplacedBy?.ToString() }, [WaitRequest.AnsweredAtPort] = outcome.At };
+            ports = new[] { WaitRequest.ReplacedPort, WaitRequest.AnsweredAtPort };
+        }
+        else if (outcome.State == WaitState.TimedOut)
         {
             outputs = new() { [WaitRequest.TimedOutPort] = outcome.At };
             ports = new[] { WaitRequest.TimedOutPort };

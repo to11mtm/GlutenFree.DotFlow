@@ -36,6 +36,14 @@ public sealed class WaitsClient
         return response.StatusCode == System.Net.HttpStatusCode.Accepted;
     }
 
+    /// <summary>Counts the open waits of a workflow's runs.</summary>
+    /// <param name="workflowId">The workflow.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns>How many.</returns>
+    public async Task<int> CountAsync(Guid workflowId, CancellationToken ct = default)
+        => (await ApiHttp.SendAsync<JsonElement>(this.http, new HttpRequestMessage(HttpMethod.Get, $"api/v1/waits?workflowId={workflowId}&pageSize=1"), ct).ConfigureAwait(false))
+            .GetProperty("totalCount").GetInt32();
+
     /// <summary>Lists the types of waits.</summary>
     /// <param name="ct">Cancellation token.</param>
     /// <returns>The types, by name.</returns>
@@ -76,11 +84,13 @@ public sealed class WaitsClient
 /// <param name="Ways">The ways an answer can come: <c>api</c>, <c>address</c>.</param>
 /// <param name="Locked">Whether the server's settings define it.</param>
 /// <param name="OpenWaits">How many waits use it now.</param>
-public sealed record WaitTypeDto(string Id, string? DisplayName, List<string> Roles, List<string> Callers, List<string> Ways, bool Locked, int OpenWaits);
+/// <param name="Replaces">Whether a new approval replaces an older one with the same own reference.</param>
+public sealed record WaitTypeDto(string Id, string? DisplayName, List<string> Roles, List<string> Callers, List<string> Ways, bool Locked, int OpenWaits, bool Replaces = false);
 
 /// <summary>The rules of a type, as entered.</summary>
 /// <param name="DisplayName">What people see.</param>
 /// <param name="Roles">The roles that may answer.</param>
 /// <param name="Callers">The callers that may answer.</param>
 /// <param name="Ways">The ways an answer can come.</param>
-public sealed record WaitTypeInputDto(string? DisplayName, List<string> Roles, List<string> Callers, List<string> Ways);
+/// <param name="Replaces">Whether a new approval replaces an older one with the same own reference.</param>
+public sealed record WaitTypeInputDto(string? DisplayName, List<string> Roles, List<string> Callers, List<string> Ways, bool Replaces = false);
