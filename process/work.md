@@ -36,13 +36,13 @@ X-Processes-Message-Id: 01a2ba06116b7fc5b1d4ddcda0d0e944
 
 - **It arrives at least once, so it can arrive twice:** if the server dies after sending and before noting it. The id in the header stays the same. DotFlow takes the first and answers
   `200` to the second.
-- **What came of it is in the task's history** (`caller-told`). What was given up is kept for an administrator; there is no page for it yet.
+- **What came of it is in the task's history** (`caller-told`). What was given up is on the page [What needs help](pages.md), where an administrator can try it again.
 - **`Answers:Allowed` is checked again when sending**, so an address that was removed there gets nothing, not even for older tasks.
 
 ### With DotFlow
 
 Three nodes: *Signal Address* for the wait, an *HTTP Request* to `POST /api/v1/tasks` with `"answerTo": "{{address.address}}"`, and the *Wait*. What comes out of `received` is the
-answer above. A complete workflow is in [WholeWayTests.cs](Processes.Tests.DotFlow/WholeWayTests.cs).
+answer above. Two complete workflows are in [examples/dotflow](examples/dotflow).
 
 **One gap is on DotFlow's side.** If a single DotFlow server is killed while it is going on with an answer, the run is `Failed`, as any run that was in the middle of something
 ([plan 14](../docs/architecture/plans/14-durable-wait.md#when-a-server-dies)). The task shows the answer as delivered. In a cluster, "resume on failover" prevents that.
@@ -62,7 +62,7 @@ answer above. A complete workflow is in [WholeWayTests.cs](Processes.Tests.DotFl
 - At most 1,000 people get a mail about one task. The log says when there are more.
 - **A mail can arrive twice** if the server dies right after sending it.
 
-The link leads to `{PublicUrl}/tasks/{id}`. That page comes with step S7.
+The link leads to the [page](pages.md) of the task, `{PublicUrl}/tasks/{id}`.
 
 ### Whom the server knows
 

@@ -35,7 +35,8 @@ internal static class SignInRoutes
     /// <summary>The limit for everything where somebody could guess.</summary>
     public const string Limit = "sign-in";
 
-    private const string Wrong = "This name and password don't belong together, or there were too many tries. Then wait a little.";
+    /// <summary>What is said about a wrong name or password.</summary>
+    public const string Wrong = "This name and password don't belong together, or there were too many tries. Then wait a little.";
 
     public static void MapSignInRoutes(this IEndpointRouteBuilder app, SignInSettings signIn)
     {
@@ -57,8 +58,9 @@ internal static class SignInRoutes
             open.MapPost("/password", async (PasswordRequest request, HttpContext http, Passwords passwords, Sessions sessions, CancellationToken ct)
                 => await EnterAsync(http, await passwords.CheckAsync(request.Name, request.Password, null, ct) is { } person ? await sessions.StartAsync(person, SignInSettings.PasswordWay, true, ct) : null, Wrong)).RequireRateLimiting(Limit);
             open.MapPost("/invitation", async (InvitationRequest request, SignInStore store, TimeProvider time, CancellationToken ct)
-                => await store.InvitationAsync(request.Token, time.GetUtcNow(), ct) is { } invitation ? Results.Ok(new { account = invitation.Id, isFirst = invitation.Id is null }) : Problems.NotFound("This link was used, or is too old.")).RequireRateLimiting(Limit);
-            open.MapPost("/invitation/accept", AcceptAsync).RequireRateLimiting(Limit);
+                => await store.InvitationAsync(request.Token, time.GetUtcNow(), ct) is { } invitation ? Results.Ok(new { account = invitation.Id, isFirst = invitation.Id is null }) : Problems.Of(Passwords.UsedLink)).RequireRateLimiting(Limit);
+            open.MapPost("/invitation/accept", async (AcceptRequest request, HttpContext http, Passwords passwords, Sessions sessions, CancellationToken ct)
+                => await passwords.AcceptAsync(request, ct) switch { { Refused: { } refused } => Problems.Of(refused), var (person, _) => await EnterAsync(http, await sessions.StartAsync(person!, SignInSettings.PasswordWay, true, ct), Wrong) }).RequireRateLimiting(Limit);
         }
 
         foreach (var sso in signIn.Sso)
@@ -80,7 +82,8 @@ internal static class SignInRoutes
         me.MapPost("/sign-out-elsewhere", async (HttpContext http, Sessions sessions) => Results.Ok(new { ended = await sessions.EndOthersAsync(http) }));
         if (signIn.Accounts)
         {
-            me.MapPost("/password", ChangePasswordAsync).RequireRateLimiting(Limit);
+            me.MapPost("/password", async (NewPasswordRequest request, HttpContext http, Passwords passwords, CancellationToken ct)
+                => await passwords.ChangeAsync(http, request.Old, request.New, ct) is { } refused ? Problems.Of(refused) : Results.NoContent()).RequireRateLimiting(Limit);
         }
     }
 
@@ -90,7 +93,10 @@ internal static class SignInRoutes
     public static string Local(string? to)
         => to is ['/', ..] && to is not ['/', '/' or '\\', ..] && !to.Any(char.IsControl) ? to : "/";
 
-    private static IEnumerable<WayToSignIn> Ways(SignInSettings signIn)
+    /// <summary>Says how people can sign in.</summary>
+    /// <param name="signIn">The settings.</param>
+    /// <returns>The ways.</returns>
+    public static IEnumerable<WayToSignIn> Ways(SignInSettings signIn)
     {
         const string Root = "/api/v1/sign-in/";
         if (signIn.None)
@@ -125,70 +131,11 @@ internal static class SignInRoutes
         return Results.NoContent();
     }
 
-    private static async Task<IResult> AcceptAsync(AcceptRequest request, HttpContext http, SignInStore store, Passwords passwords, Sessions sessions, SignInSettings signIn, TimeProvider time, CancellationToken ct)
-    {
-        var now = time.GetUtcNow();
-        if (await store.InvitationAsync(request.Token, now, ct) is not { } invitation)
-        {
-            return Problems.NotFound("This link was used, or is too old.");
-        }
-
-        KnownPerson? first = null;
-        var account = invitation.Id ?? request.Account?.Trim().ToLowerInvariant() ?? string.Empty;
-        if (invitation.Id is null)
-        {
-            if (!Passwords.IsName(account))
-            {
-                return Problems.Unusable("invalid", "account has to be a name such as anna, with small letters, digits and . _ @ -");
-            }
-
-            if (request.Email is not null && !MimeKit.MailboxAddress.TryParse(request.Email, out _))
-            {
-                return Problems.Unusable("invalid", "email has to be an address.");
-            }
-
-            var group = signIn.Administrators.FirstOrDefault(g => g.Provider == SignInStore.Local);
-            first = new KnownPerson(new Seat(new PersonRef(SignInStore.Local, account), group is null ? [] : [group]), string.IsNullOrWhiteSpace(request.Name) ? account : request.Name.Trim(), request.Email);
-        }
-
-        if (Passwords.ProblemOf(account, request.Password) is { } problem)
-        {
-            return Problems.Unusable("weakPassword", problem);
-        }
-
-        return await store.AcceptAsync(request.Token, first, passwords.Hash(request.Password), now, ct) is { } person
-            ? await EnterAsync(http, await sessions.StartAsync(person, SignInSettings.PasswordWay, true, ct), Wrong)
-            : Problems.Conflict("notPossible", "This link was used, or there is somebody with this name.");
-    }
-
-    private static async Task<IResult> ChangePasswordAsync(NewPasswordRequest request, HttpContext http, Passwords passwords, Sessions sessions, CancellationToken ct)
-    {
-        var person = http.User.Actor().Person;
-        if (person.Provider != SignInStore.Local || http.User.FindFirst(Access.WayClaim)?.Value != SignInSettings.PasswordWay)
-        {
-            return Problems.Unusable("invalid", "You don't sign in with a password here.");
-        }
-
-        if (Passwords.ProblemOf(person.Id, request.New) is { } problem)
-        {
-            return Problems.Unusable("weakPassword", problem);
-        }
-
-        if (await passwords.CheckAsync(person.Id, request.Old, request.New, ct) is null)
-        {
-            return Problems.Unusable("wrongPassword", "The old password isn't right, or there were too many tries.");
-        }
-
-        // Whoever knew the old one could still be signed in.
-        await sessions.EndOthersAsync(http);
-        return Results.NoContent();
-    }
-
     private static async Task<IResult> WindowsAsync(string? returnTo, HttpContext http, Sessions sessions, CancellationToken ct)
     {
         if (!OperatingSystem.IsWindows() || http.User.Identity is not WindowsIdentity { IsAuthenticated: true, IsAnonymous: false, IsGuest: false, User: { } id } user)
         {
-            return Problems.SignInFailed("Windows didn't say who you are.");
+            return Results.LocalRedirect(SignInProblems.Page(SignInProblems.Failed));
         }
 
         var groups = new List<GroupRef>();
@@ -200,7 +147,7 @@ internal static class SignInRoutes
         var person = new KnownPerson(new Seat(new PersonRef(SignInSettings.WindowsProvider, id.Value), groups), user.Name, null);
         if (await sessions.StartAsync(person, true, SignInSettings.WindowsWay, ct) is not { } session)
         {
-            return Problems.SignInFailed("You can't sign in here any more. Ask an administrator.");
+            return Results.LocalRedirect(SignInProblems.Page(SignInProblems.Off));
         }
 
         await http.SignInAsync(Sessions.Scheme, session);

@@ -2,7 +2,7 @@
 
 Systems ask for decisions, people decide. The rules are in [Processes.Core](README.md), how it is stored in [store.md](store.md).
 
-There are no pages yet; they come with step S7 of the [task service](../docs/architecture/plans/12c-task-service.md). How people sign in is in [sign-in.md](sign-in.md). How answers, mails and reminders are sent is in [work.md](work.md).
+People use the [pages](pages.md), which go through the same rules. How they sign in is in [sign-in.md](sign-in.md). How answers, mails and reminders are sent is in [work.md](work.md).
 
 ```mermaid
 sequenceDiagram
@@ -20,6 +20,8 @@ sequenceDiagram
 ```
 
 ## Try it
+
+The quickest way is `demo`: [Start here](start.md). By hand:
 
 ```powershell
 $env:Types__Folder = "$PWD/process/examples/types"
@@ -87,6 +89,14 @@ its own tasks. `system add` with the same name makes a new key, and the old one 
 - Lists have at most 200 tasks. `next` of one is `after` of the following.
 - Somebody who isn't asked, didn't ask and had no part gets `404`: not even that there is a task.
 
+## Administrators
+
+| Route | What |
+| --- | --- |
+| `GET /api/v1/admin/stuck` | Tasks that nobody can decide |
+| `GET /api/v1/admin/undelivered`, `POST /api/v1/admin/undelivered/{id}/again` | Answers and mails that were given up; tries one again, as long as a new one |
+| `/api/v1/admin/people` | [People](sign-in.md#routes) |
+
 ## When something is refused
 
 Always the same form (RFC 9457) with a `code` for programs and a `detail` for people:
@@ -149,6 +159,7 @@ types/
 | `Database:Kind` | `sqlite` (default) or `postgres` |
 | `Database:File`, `Database:ConnectionString` | Where. A relative file belongs to the program's folder, for the server and the command line alike |
 | `Types:Folder` | Task types to publish at the start |
+| `Systems:<name>:Key` | Makes sure that a system can ask with this key, for containers. At least 40 characters, with `prk_` in front |
 | `Answers:Allowed:0`, `:1`, … | Where answers may go, such as `https://dotflow.example/api/v1/signals/`. Without it: nowhere |
 | `PublicUrl`, `Mail:…`, `Work:…` | See [work.md](work.md#settings) |
 | `SignIn:…`, `Groups:…`, `Access:…`, `Proxy:Trusted` | See [sign-in.md](sign-in.md) |

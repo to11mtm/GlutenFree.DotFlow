@@ -1,0 +1,12 @@
+﻿<div class="tabs" role="group" aria-label="Administration">
+    <a class="button" href="/admin" aria-current="@On("work")">What needs help</a>
+    <a class="button" href="/admin/people" aria-current="@On("people")">People</a>
+    <a class="button" href="/admin/types" aria-current="@On("types")">Task types</a>
+</div>
+
+@code {
+    [Parameter, EditorRequired]
+    public string Page { get; set; } = string.Empty;
+
+    private string? On(string page) => page == Page ? "page" : null;
+}

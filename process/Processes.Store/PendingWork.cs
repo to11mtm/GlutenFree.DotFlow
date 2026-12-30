@@ -143,6 +143,20 @@ public sealed class PendingWork(ProcessesDatabase database)
         return database.WriteAsync(db => db.Tasks.Where(t => t.Id == id && t.NextAt != null).Set(t => t.NextAt, next).UpdateAsync(ct), ct);
     }
 
+    /// <summary>Tries something again that was given up.</summary>
+    /// <param name="tenant">Whose.</param>
+    /// <param name="message">The message.</param>
+    /// <param name="now">The time. It is tried as long as a new one.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns><c>false</c>: there is no such message, or it isn't given up.</returns>
+    public Task<bool> AgainAsync(string tenant, Guid message, DateTimeOffset now, CancellationToken ct = default)
+    {
+        var (id, at) = (TaskStore.Text(message), now.ToUnixTimeMilliseconds());
+        return database.WriteAsync(
+            async db => await db.Outbox.Where(m => m.Id == id && m.Tenant == tenant && m.NextAt == null).Set(m => m.NextAt, at).Set(m => m.CreatedAt, at).Set(m => m.Attempts, 0).UpdateAsync(ct).ConfigureAwait(false) == 1,
+            ct);
+    }
+
     /// <summary>Notes that a message couldn't be sent.</summary>
     /// <param name="id">The message.</param>
     /// <param name="error">Why. Without secrets: administrators see it.</param>

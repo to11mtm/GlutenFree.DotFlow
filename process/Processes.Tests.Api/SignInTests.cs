@@ -182,6 +182,24 @@ public sealed class SignInTests : IAsyncLifetime
         (await this.CookieAsync("anna", secure)).Should().StartWith("__Host-processes=").And.ContainEquivalentOf("; secure").And.NotContainEquivalentOf("domain=");
     }
 
+    [Fact]
+    public async Task BehindAProxyThatTakesHttps_PagesWork_AlsoIfItDoesntSaySo()
+    {
+        await this.AccountAsync("anna");
+        await using var behind = this.Start(("PublicUrl", "https://approvals.example"));
+        var proxy = behind.CreateClient(new WebApplicationFactoryClientOptions { HandleCookies = false });
+        using var page = await proxy.GetAsync("/sign-in");
+        page.EnsureSuccessStatusCode();
+        page.Headers.GetValues("Set-Cookie").Should().OnlyContain(c => c.StartsWith("__Host-", StringComparison.Ordinal) && c.Contains("; secure", StringComparison.OrdinalIgnoreCase));
+        var secret = Regex.Match(await page.Content.ReadAsStringAsync(), "name=\"__RequestVerificationToken\" value=\"([^\"]+)\"").Groups[1].Value;
+        using var form = new HttpRequestMessage(HttpMethod.Post, "/sign-in") { Content = new FormUrlEncodedContent([new("_handler", "password"), new("__RequestVerificationToken", secret), new("Name", "anna"), new("Password", Good)]) };
+        form.Headers.Add("Cookie", page.Headers.GetValues("Set-Cookie").Select(c => c.Split(';')[0]));
+        form.Headers.Add("Origin", "https://approvals.example");
+        using var entered = await proxy.SendAsync(form);
+        entered.StatusCode.Should().Be(System.Net.HttpStatusCode.OK, "it leads to the inbox, and from there to the sign-in page again: this client keeps no cookies");
+        entered.RequestMessage!.RequestUri!.PathAndQuery.Should().Be("/sign-in");
+    }
+
     [Theory]
     [InlineData("Origin", "https://evil.example", 403)]
     [InlineData("Origin", "null", 403)]
@@ -298,12 +316,12 @@ public sealed class SignInTests : IAsyncLifetime
         (await admin.SendAsync(HttpMethod.Delete, "/api/v1/admin/people/local:root")).Body.Text("code").Should().Be("yourself");
         (await admin.Put("/api/v1/admin/people/local:root", new { name = "Root" })).Body.Text("code").Should().Be("yourself");
         this.server.Time.Now += TimeSpan.FromSeconds(1);
-        (await admin.SendAsync(HttpMethod.Delete, "/api/v1/admin/people/local:anna")).Status.Should().Be(204);
+        (await admin.SendAsync(HttpMethod.Delete, "/api/v1/admin/people/local:anna")).Status.Should().Be(200);
         (await admin.Put("/api/v1/admin/people/local:anna", new { name = "Another Anna" })).Body.Text("code").Should().Be("erased", "she would get the history of the first one");
         (await admin.Get("/api/v1/admin/people")).Body.Each("people", "person").Should().BeEquivalentTo("local:root", "local:eve");
 
         var log = (await admin.Get("/api/v1/admin/people/log")).Body;
-        log.Each("lines", "what").First().Should().Be("erased");
+        log.Each("lines", "what").Take(2).Should().BeEquivalentTo("erased", "switched off");
         log.ToString().Should().NotContain("Anna", "names can be erased, and the log can't");
     }
 
@@ -323,6 +341,29 @@ public sealed class SignInTests : IAsyncLifetime
         await ci.Put("/api/v1/types/one", Type("local:tom"));
         (await admin.Post("/api/v1/admin/people/local:anna/switch-off")).Body.GetProperty("stillNamedBy").GetArrayLength().Should().Be(0);
         (await this.server.Person("local:tom").Get("/api/v1/me/inbox")).Body.Each("tasks", "id").Should().Equal(id);
+    }
+
+    [Fact]
+    public async Task ErasingSomebody_LooksAfterTheirTasksToo()
+    {
+        await this.AccountAsync("root", admin: true);
+        await this.People.SaveAsync(Known("anna"), DateTimeOffset.UtcNow);
+        var ci = await this.server.SystemAsync("ci", mayPublish: true);
+        object Type(string name, string who) => new { definition = new { name, title = "T", who = new { people = new[] { who } }, within = "9d", answers = new[] { new { key = "ok", text = "OK", agrees = true } } }, page = "text x" };
+        var ids = new List<string>();
+        foreach (var name in new[] { "one", "two" })
+        {
+            await ci.Put($"/api/v1/types/{name}", Type(name, "local:anna"));
+            ids.Add(await ci.AskAsync(new { type = name, key = name, values = new { } }));
+        }
+
+        await ci.Put("/api/v1/types/one", Type("one", "local:tom"));
+        var admin = await this.SignInAsync("root");
+        var (status, body) = await admin.SendAsync(HttpMethod.Delete, "/api/v1/admin/people/local:anna");
+        status.Should().Be(200);
+        body.GetProperty("stillNamedBy").EnumerateArray().Select(e => e.GetString()).Should().Equal(ids[1]);
+        (await this.server.Person("local:tom").Get("/api/v1/me/inbox")).Body.Each("tasks", "id").Should().Equal(ids[0]);
+        (await admin.SendAsync(HttpMethod.Delete, "/api/v1/admin/people/local:anna")).Status.Should().Be(404);
     }
 
     [Theory]
@@ -359,8 +400,8 @@ public sealed class SignInTests : IAsyncLifetime
         (Names.Of(person!.Seat.Person), person.Name, person.Email).Should().Be(("company:42", "Anna", "anna@example.com"));
         person.Seat.Groups.Select(Names.Of).Should().Equal("company:a", "company:b");
         Read(("sub", "42"), ("email", "boss@example.com"), ("email_verified", "false")).Person!.Email.Should().BeNull("nobody checked that it is theirs");
-        Read(("name", "Anna")).Problem.Should().Contain("sub");
-        Read(("sub", "42"), ("_claim_names", "{\"groups\":\"src1\"}")).Problem.Should().Contain("too many groups");
+        Read(("name", "Anna")).Problem.Should().Be(SignInProblems.Unknown);
+        Read(("sub", "42"), ("_claim_names", "{\"groups\":\"src1\"}")).Problem.Should().Be(SignInProblems.Groups);
     }
 
     [Fact]

@@ -1,0 +1,6 @@
+﻿<time datetime="@At.ToUniversalTime().ToString("O")">@Words.Utc(At)</time>
+
+@code {
+    [Parameter, EditorRequired]
+    public DateTimeOffset At { get; set; }
+}

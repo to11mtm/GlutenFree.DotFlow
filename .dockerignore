@@ -1,0 +1,16 @@
+# What an image doesn't need. Without this, every build would send the worktrees and all build output.
+**/bin
+**/obj
+**/node_modules
+**/TestResults
+**/*.db
+**/*.db-shm
+**/*.db-wal
+.git
+.claude
+.idea
+.vs
+benchmarks
+docs
+phases
+agents
