@@ -19,6 +19,7 @@ internal static class Commands
     private const string Help = """
         Without a command, the server starts.
 
+          demo [--again] [--port 5080]                      Starts with sample people and tasks, to try it out
           system add <name> [--types a,b] [--may-publish]   Lets a system ask, and shows its key once. An old key stops working
           system remove <name>                              Switches a system off
           system list                                       Lists the systems
@@ -129,6 +130,11 @@ internal static class Commands
             case "erase":
                 var there = await people.EraseAsync(person!, TimeProvider.System.GetUtcNow());
                 await output.WriteLineAsync(there ? "Erased." : "There is nobody with this id.");
+                if (there && await new TaskStore(database, settings.Tenant).NamingAsync(person!, 1000) is { Count: > 0 } tasks)
+                {
+                    await output.WriteLineAsync($"{tasks.Count} open tasks still name them. Look up again who decides, on the page of each: {string.Join(' ', tasks.Take(20))}");
+                }
+
                 return there ? 0 : 1;
             default:
                 if (await people.SaveAsync(

@@ -99,7 +99,7 @@ Neither may decide a task unless they are asked. An administrator can put themse
 | | What happens |
 | --- | --- |
 | **Switched off** | Sessions end. For open tasks that name them, it is looked up again who decides. The answer lists the tasks that still name them, because their type does |
-| **Erased** | Name, address, groups and account are gone. What they decided stays, with their id. **The id is never used again:** whoever got it would get the history too |
+| **Erased** | The same as switched off, and then name, address, groups and account are gone. What they decided stays, with their id. **The id is never used again:** whoever got it would get the history too |
 
 ## Routes
 
@@ -116,7 +116,7 @@ Neither may decide a task unless they are asked. An administrator can put themse
 
 ## Behind a proxy
 
-Set `PublicUrl`, and `Proxy:Trusted` to the proxy's address. Without the second, all people share one limit for wrong passwords. With an `https` address the cookie is only sent encrypted and
+Set `PublicUrl`: if it is an https address, everything goes by that, also when the proxy passes on http. And set `Proxy:Trusted` to the proxy's address. Without the second, all people share one limit for wrong passwords. With an `https` address the cookie is only sent encrypted and
 only to this host.
 
 **Other sites can't act for somebody who is signed in:** the cookie isn't sent along (`SameSite`), and changes from a page of another site are refused.

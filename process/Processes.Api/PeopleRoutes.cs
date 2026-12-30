@@ -60,7 +60,7 @@ internal static class PeopleRoutes
         admin.MapPut("/{person}", async (string person, PersonRequest request, ClaimsPrincipal user, PeopleDesk desk, CancellationToken ct)
             => await desk.SaveAsync(user, person, request, ct) switch { { Refused: { } refused } => Problems.Of(refused), var (saved, _) => Results.Ok(PersonView.Of(saved!)) });
         admin.MapPost("/{person}/switch-off", async (string person, ClaimsPrincipal user, PeopleDesk desk, CancellationToken ct)
-            => await desk.SwitchOffAsync(user, person, ct) switch { { Refused: { } refused } => Problems.Of(refused), var (tasks, _) => Results.Ok(new { stillNamedBy = tasks }) });
+            => Say(await desk.SwitchOffAsync(user, person, ct)));
         admin.MapPost("/{person}/switch-on", async (string person, ClaimsPrincipal user, PeopleDesk desk, CancellationToken ct) => Say(await desk.SwitchOnAsync(user, person, ct)));
         admin.MapDelete("/{person}", async (string person, ClaimsPrincipal user, PeopleDesk desk, CancellationToken ct) => Say(await desk.EraseAsync(user, person, ct)));
         admin.MapPut("/{person}/absence", (string person, AbsenceRequest request, ClaimsPrincipal user, PeopleDesk desk, CancellationToken ct)
@@ -84,6 +84,8 @@ internal static class PeopleRoutes
     /// <param name="http">The request.</param>
     /// <returns>The address.</returns>
     public static Uri Here(this HttpContext http) => new($"{http.Request.Scheme}://{http.Request.Host}/");
+
+    private static IResult Say((IReadOnlyList<Guid> StillNamedBy, Refused? Refused) done) => done.Refused is { } refused ? Problems.Of(refused) : Results.Ok(new { stillNamedBy = done.StillNamedBy });
 
     private static IResult Say(Refused? refused) => refused is null ? Results.NoContent() : Problems.Of(refused);
 

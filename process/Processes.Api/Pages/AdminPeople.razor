@@ -4,6 +4,13 @@
 
 <PageTitle>People</PageTitle>
 <div class="top"><h1>People</h1><AdminMenu Page="people" /></div>
+@if (named.Count > 0)
+{
+    <div class="note" role="status">
+        <p>Erased. These open tasks still name that person, because their type does. Publish a new version of the type, then look up again who decides:</p>
+        <ul>@foreach (var t in named) {<li><a href="/tasks/@t">@t</a></li>}</ul>
+    </div>
+}
 <section class="card">
     <form method="get" action="/admin/people" class="row" role="search">
         <label>Name<input name="search" value="@Search" autocomplete="off" /></label>
@@ -36,6 +43,7 @@
 
     private List<PersonView> people = [];
     private List<PeopleLogLine> log = [];
+    private List<Guid> named = [];
 
     [CascadingParameter]
     private HttpContext Http { get; set; } = null!;
@@ -43,8 +51,12 @@
     [SupplyParameterFromQuery(Name = "search")]
     private string? Search { get; set; }
 
+    [SupplyParameterFromQuery(Name = "named")]
+    private string? Named { get; set; }
+
     protected override async Task OnInitializedAsync()
     {
+        named = [.. (Named ?? string.Empty).Split(',').Select(t => Guid.TryParse(t, out var id) ? id : Guid.Empty).Where(t => t != Guid.Empty)];
         var store = People.Store(Http.User);
         people = (await store.ListAsync(Most, string.IsNullOrWhiteSpace(Search) ? null : Search.Trim(), true, Http.RequestAborted)).ConvertAll(PersonView.Of);
         log = await store.LogAsync(30, Http.RequestAborted);

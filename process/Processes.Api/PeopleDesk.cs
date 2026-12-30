@@ -149,10 +149,16 @@ internal sealed class PeopleDesk(SignInStore signInStore, SignInSettings signIn,
     public async Task<Refused?> SwitchOnAsync(ClaimsPrincipal user, string person, CancellationToken ct)
         => Names.TryPerson(person, out var who) && await this.Store(user).SwitchAsync(who, false, time.GetUtcNow(), By(user), ct) ? null : Refused.Nobody;
 
-    public async Task<Refused?> EraseAsync(ClaimsPrincipal user, string person, CancellationToken ct)
-        => !Names.TryPerson(person, out var who) ? Refused.Nobody
-            : who == user.Actor().Person ? Refused.Yourself
-            : await this.Store(user).EraseAsync(who, time.GetUtcNow(), By(user), ct) ? null : Refused.Nobody;
+    /// <summary>Erases somebody. They are switched off first, so that their open tasks don't wait for nobody.</summary>
+    /// <param name="user">Who does it.</param>
+    /// <param name="person">Whom.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns>As for switching off.</returns>
+    public async Task<(IReadOnlyList<Guid> StillNamedBy, Refused? Refused)> EraseAsync(ClaimsPrincipal user, string person, CancellationToken ct)
+    {
+        var (stillNamed, refused) = await this.SwitchOffAsync(user, person, ct);
+        return refused is null && Names.TryPerson(person, out var who) && !await this.Store(user).EraseAsync(who, time.GetUtcNow(), By(user), ct) ? ([], Refused.Nobody) : (stillNamed, refused);
+    }
 
     /// <summary>Makes a link with which somebody chooses a password.</summary>
     /// <param name="user">Who invites.</param>

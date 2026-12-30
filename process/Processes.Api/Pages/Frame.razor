@@ -1,6 +1,7 @@
 ﻿@inherits LayoutComponentBase
 @inject TaskDesk Desk
 @inject PeopleDesk People
+@inject IServiceProvider Services
 
 <a class="skip" href="@(Here)#content">To the content</a>
 <header>
@@ -10,6 +11,10 @@
         {
             <nav aria-label="Pages">
                 <a href="/" aria-current="@Current("/", "/tasks")">Inbox @if (count > 0) {<i>@count<span class="hidden"> waiting</span></i>}</a>
+                @if (Services.GetService<Processes.Api.Demo.DemoCaller>() is not null)
+                {
+                    <a href="/demo" aria-current="@Current("/demo")">The other system</a>
+                }
                 <a href="/away" aria-current="@Current("/away")">Being away</a>
                 @if (User.IsAdministrator())
                 {
@@ -25,7 +30,7 @@
                 {
                     <span>@User.FindFirstValue(Access.NameClaim)</span>
                 }
-                <button>Sign out</button>
+                <button>@(User.HasClaim(Access.WayClaim, SignInSettings.NoneWay) ? "Be somebody else" : "Sign out")</button>
             </form>
         }
     </div>

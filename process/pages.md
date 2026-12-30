@@ -14,19 +14,7 @@ What people see: in `Processes.Api/Pages`, after the [mock-up](../docs/architect
 
 ## Try it
 
-```powershell
-$env:Types__Folder = "$PWD/process/examples/types"; $env:SignIn__None__Enabled = "true"
-```
-
-```powershell
-dotnet run --project process/Processes.Api -- person set local:anna --name "Anna Berg" --groups local:data-owners,local:release-approvers,local:administrators
-```
-
-```powershell
-dotnet run --project process/Processes.Api -- --urls http://localhost:5080
-```
-
-Then open <http://localhost:5080>. With this setting nobody has to [sign in](sign-in.md#none-signinnone).
+`dotnet run --project process/Processes.Api -- demo`, as in [Start here](start.md).
 
 ## How they work
 
