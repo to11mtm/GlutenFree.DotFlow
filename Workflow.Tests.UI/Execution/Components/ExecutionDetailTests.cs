@@ -31,6 +31,7 @@ public sealed class ExecutionDetailTests : UiTestContext
         this.JSInterop.Mode = JSRuntimeMode.Loose;
         this.Services.AddSingleton(new AuthState());
         this.Services.AddSingleton(new ToastService());
+        this.Services.AddSingleton(new WaitsClient(FakeHttpMessageHandler.Json("{}").CreateClient()));
         this.Services.AddSingleton(new ApiClientOptions { BaseUrl = "http://localhost" });
         this.Services.AddSingleton(sp => new RealTimeClient(sp.GetRequiredService<ApiClientOptions>(), TestSession.For(sp.GetRequiredService<AuthState>())));
     }

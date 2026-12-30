@@ -1,0 +1,263 @@
+﻿@page "/settings/wait-types"
+@namespace Workflow.UI.Client.Pages
+@rendermode RenderModes.InteractiveWasm
+@inject WaitsClient Client
+@inject Workflow.UI.Client.Services.ToastService Toasts
+@using Workflow.UI.Client.Api
+
+@* Plan 15, T1: the types of waits, which say who may answer. Those from the server's settings (Waits:Types) are locked; the rest are
+   editable by an Admin. Every change is in the audit log. *@
+
+<PageTitle>Wait types · DotFlow</PageTitle>
+
+<TopBar />
+<ToastHost />
+
+<div class="df-page" style="max-width: 860px;">
+    <h1>Wait types</h1>
+    <p class="df-field-help">
+        A <strong>Wait for an answer</strong> step can name a type, such as <code>refund-approval</code>. The type says who may answer.
+        If it names nobody, everybody with the role <code>Responder</code> or <code>Admin</code> may. If it names somebody, <strong>only they</strong> may,
+        and an administrator who isn't named can't. A change counts at once, also for runs that wait already.
+    </p>
+
+    @if (loadError is not null)
+    {
+        <div class="df-field-error" data-testid="wt-load-error">⚠ @loadError</div>
+    }
+    else if (types is null)
+    {
+        <div class="df-empty">Loading…</div>
+    }
+    else
+    {
+        @if (types.Count == 0)
+        {
+            <div class="df-empty" data-testid="wt-empty">No types yet.</div>
+        }
+
+        @foreach (var type in types)
+        {
+            <div class="df-card df-field" data-testid="wt-@type.Id" @key="type.Id">
+                <div class="df-row" style="align-items:flex-start;">
+                    <div style="flex:1">
+                        <strong>@(type.DisplayName ?? type.Id)</strong>
+                        @if (type.DisplayName is not null)
+                        {
+                            <code>@type.Id</code>
+                        }
+                        @if (type.Locked)
+                        {
+                            <span class="df-token-badge" data-testid="wt-locked-@type.Id">🔒 set by the server's configuration</span>
+                        }
+                        <div class="df-field-help" data-testid="wt-rules-@type.Id">@Describe(type)</div>
+                        @if (type.OpenWaits > 0)
+                        {
+                            <div class="df-field-help" data-testid="wt-open-@type.Id">⏳ @Waits(type.OpenWaits) now</div>
+                        }
+                    </div>
+                    @if (!type.Locked && editing != type.Id)
+                    {
+                        <button class="df-btn df-btn--small" data-testid="wt-edit-@type.Id" @onclick="() => Edit(type)">Edit</button>
+                        <button class="df-btn df-btn--danger df-btn--small" data-testid="wt-delete-@type.Id" @onclick="() => DeleteAsync(type.Id, false)">Delete</button>
+                    }
+                </div>
+                @if (editing == type.Id)
+                {
+                    @Form
+                }
+                @if (asking is { } ask && ask.Id == type.Id)
+                {
+                    @Confirmation(ask)
+                }
+            </div>
+        }
+
+        @if (editing == string.Empty)
+        {
+            <div class="df-card df-field" data-testid="wt-new">
+                <h2 style="margin-top:0">New type</h2>
+                @Form
+                @if (asking is { } ask)
+                {
+                    @Confirmation(ask)
+                }
+            </div>
+        }
+        else if (editing is null)
+        {
+            <button class="df-btn df-btn--primary" data-testid="wt-add" @onclick="() => Edit(null)">Add a type</button>
+        }
+        @if (error is not null && editing is null)
+        {
+            <div class="df-field-error" data-testid="wt-error">⚠ @error</div>
+        }
+    }
+</div>
+
+@code {
+    private List<WaitTypeDto>? types;
+    private string? loadError;
+    private string? error;
+
+    // The type whose form is open; empty: a new one; null: none.
+    private string? editing;
+    private string id = string.Empty;
+    private string displayName = string.Empty;
+    private string roles = string.Empty;
+    private string callers = string.Empty;
+    private bool byApi = true;
+    private bool byAddress;
+    private Question? asking;
+
+    private RenderFragment Form => @<div data-testid="wt-form">
+        @if (editing == string.Empty)
+        {
+            <label class="df-label" for="wt-id">Name in workflows</label>
+            <input class="df-input" id="wt-id" placeholder="refund-approval" data-testid="wt-id" @bind="id" />
+        }
+        <label class="df-label" for="wt-name">Shown as (optional)</label>
+        <input class="df-input" id="wt-name" data-testid="wt-name" @bind="displayName" />
+        <label class="df-label" for="wt-roles">Roles that may answer, one per line</label>
+        <textarea class="df-textarea" id="wt-roles" rows="2" data-testid="wt-roles" @bind="roles"></textarea>
+        <label class="df-label" for="wt-callers">Callers that may answer (the id of an API key or user), one per line</label>
+        <textarea class="df-textarea" id="wt-callers" rows="2" data-testid="wt-callers" @bind="callers"></textarea>
+        <label class="df-label"><input type="checkbox" data-testid="wt-api" @bind="byApi" /> They can answer here and through the API, signed in</label>
+        <label class="df-label"><input type="checkbox" data-testid="wt-address" @bind="byAddress" /> Whoever has the wait's secret address can answer</label>
+        @if (byAddress && Lines(roles).Concat(Lines(callers)).Any())
+        {
+            <div class="df-field-help" data-testid="wt-address-hint">⚠ The address works for everybody who gets it, not only for those named above.</div>
+        }
+        @if (error is not null)
+        {
+            <div class="df-field-error" data-testid="wt-error">⚠ @error</div>
+        }
+        <div class="df-row">
+            <button class="df-btn df-btn--primary" data-testid="wt-save" @onclick="() => SaveAsync(false)">Save</button>
+            <button class="df-btn" data-testid="wt-cancel" @onclick="Close">Cancel</button>
+        </div>
+    </div>;
+
+    private RenderFragment Confirmation(Question ask) => @<div class="df-field-error" role="alertdialog" data-testid="wt-confirm">
+        <div>⚠ @Waits(ask.OpenWaits) now. @(ask.Delete ? "If you delete the type, nobody can answer them any more; they wait until their deadline." : "Only those whom the type names from now on can answer them.")</div>
+        <div class="df-row">
+            <button class="df-btn df-btn--danger" data-testid="wt-confirm-yes" @onclick="() => ask.Delete ? DeleteAsync(ask.Id, true) : SaveAsync(true)">@(ask.Delete ? "Delete anyway" : "Change anyway")</button>
+            <button class="df-btn" data-testid="wt-confirm-no" @onclick="() => asking = null">Keep it as it is</button>
+        </div>
+    </div>;
+
+    /// <inheritdoc/>
+    protected override Task OnInitializedAsync() => this.LoadAsync();
+
+    private static string Waits(int count) => count == 1 ? "1 open wait uses this type" : $"{count} open waits use this type";
+
+    private static string Describe(WaitTypeDto type)
+    {
+        var named = type.Roles.Select(r => $"role {r}").Concat(type.Callers.Select(c => $"caller {c}")).ToList();
+        var ways = new List<string>();
+        if (type.Ways.Contains("api"))
+        {
+            ways.Add((named.Count == 0 ? "everybody with the role Responder or Admin" : string.Join(", ", named)) + ", signed in");
+        }
+
+        if (type.Ways.Contains("address"))
+        {
+            ways.Add("whoever has the secret address");
+        }
+
+        return "May answer: " + string.Join("; ", ways);
+    }
+
+    private static List<string> Lines(string text) => text.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).Distinct().ToList();
+
+    private async Task LoadAsync()
+    {
+        try
+        {
+            this.types = await this.Client.ListTypesAsync();
+            this.loadError = null;
+        }
+        catch (ApiException ex)
+        {
+            this.loadError = ex.Error.Summarize();
+        }
+    }
+
+    private void Edit(WaitTypeDto? type)
+    {
+        this.Close();
+        this.editing = type?.Id ?? string.Empty;
+        this.id = type?.Id ?? string.Empty;
+        this.displayName = type?.DisplayName ?? string.Empty;
+        this.roles = string.Join('\n', type?.Roles ?? new());
+        this.callers = string.Join('\n', type?.Callers ?? new());
+        this.byApi = type?.Ways.Contains("api") ?? true;
+        this.byAddress = type?.Ways.Contains("address") ?? false;
+    }
+
+    private void Close()
+    {
+        this.editing = null;
+        this.asking = null;
+        this.error = null;
+    }
+
+    private async Task SaveAsync(bool confirmed)
+    {
+        var name = this.id.Trim();
+        if (this.editing == string.Empty && this.types!.Any(t => t.Id == name))
+        {
+            this.error = $"There already is a type '{name}'.";
+            return;
+        }
+
+        if (name.Length == 0)
+        {
+            this.error = "Give the type a name.";
+            return;
+        }
+
+        var ways = new List<string>();
+        if (this.byApi)
+        {
+            ways.Add("api");
+        }
+
+        if (this.byAddress)
+        {
+            ways.Add("address");
+        }
+
+        var input = new WaitTypeInputDto(string.IsNullOrWhiteSpace(this.displayName) ? null : this.displayName.Trim(), Lines(this.roles), Lines(this.callers), ways);
+        await this.ChangeAsync(new Question(name, 0, Delete: false), () => this.Client.SaveTypeAsync(name, input, confirmed), $"Saved '{name}'");
+    }
+
+    private Task DeleteAsync(string type, bool confirmed)
+        => this.ChangeAsync(new Question(type, 0, Delete: true), () => this.Client.DeleteTypeAsync(type, confirmed), $"Deleted '{type}'");
+
+    private async Task ChangeAsync(Question question, Func<Task> change, string done)
+    {
+        this.error = null;
+        this.asking = null;
+        try
+        {
+            await change();
+        }
+        catch (ApiException ex) when (ex.Error.OpenWaits is { } open)
+        {
+            this.asking = question with { OpenWaits = open };
+            return;
+        }
+        catch (ApiException ex)
+        {
+            this.error = ex.Error.Summarize();
+            return;
+        }
+
+        this.Close();
+        this.Toasts.Success(done);
+        await this.LoadAsync();
+    }
+
+    private sealed record Question(string Id, int OpenWaits, bool Delete);
+}
