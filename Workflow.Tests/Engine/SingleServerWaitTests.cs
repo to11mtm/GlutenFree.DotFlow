@@ -217,7 +217,7 @@ public sealed class SingleServerWaitTests : TestKit, IAsyncLifetime
         var supervisor = this.Supervisor();
         var run = await this.ParkedAsync(supervisor, Approval("2d"));
 
-        await this.store.RunWaits!.SignalAsync(run, "wait", new ReversingProtector().Protect(Encoding.UTF8.GetBytes(answer)), DateTimeOffset.UtcNow);
+        await this.store.RunWaits!.SignalAsync(run, "wait", new ReversingProtector().Protect(Encoding.UTF8.GetBytes(answer)), Answerer.ByAddress, DateTimeOffset.UtcNow);
 
         await this.StateAsync(run, ExecutionState.Failed);
         (await this.History.GetExecutionAsync(run))!.Error.Should().Contain("is not JSON that a run can use");
@@ -358,7 +358,7 @@ public sealed class SingleServerWaitTests : TestKit, IAsyncLifetime
     }
 
     private Task<SignalResult> AnswerAsync(Guid run)
-        => this.store.RunWaits!.SignalAsync(run, "wait", new ReversingProtector().Protect(Encoding.UTF8.GetBytes("\"yes\"")), DateTimeOffset.UtcNow);
+        => this.store.RunWaits!.SignalAsync(run, "wait", new ReversingProtector().Protect(Encoding.UTF8.GetBytes("\"yes\"")), Answerer.ByAddress, DateTimeOffset.UtcNow);
 
     private Task StateAsync(Guid run, ExecutionState expected)
         => this.EventuallyAsync(async () => (await this.History.GetExecutionAsync(run))?.State == expected, $"{run} should be {expected}");
@@ -405,11 +405,17 @@ public sealed class SingleServerWaitTests : TestKit, IAsyncLifetime
             return result;
         }
 
-        public Task<SignalResult> SignalAsync(Guid executionId, string nodeId, byte[] payload, DateTimeOffset at, CancellationToken ct = default)
-            => inner().SignalAsync(executionId, nodeId, payload, at, ct);
+        public Task<bool> AnnounceAsync(Guid executionId, string nodeId, string type, CancellationToken ct = default) => inner().AnnounceAsync(executionId, nodeId, type, ct);
 
-        public Task<WaitOutcome?> SettleAsync(Guid executionId, string owner, string nodeId, bool timeOut, DateTimeOffset now, CancellationToken ct = default)
-            => inner().SettleAsync(executionId, owner, nodeId, timeOut, now, ct);
+        public Task<string?> GetTypeAsync(Guid executionId, string nodeId, CancellationToken ct = default) => inner().GetTypeAsync(executionId, nodeId, ct);
+
+        public Task<PagedResult<OpenWait>> ListAsync(WaitFilter filter, Pagination pagination, CancellationToken ct = default) => inner().ListAsync(filter, pagination, ct);
+
+        public Task<SignalResult> SignalAsync(Guid executionId, string nodeId, byte[] payload, Answerer by, DateTimeOffset at, CancellationToken ct = default)
+            => inner().SignalAsync(executionId, nodeId, payload, by, at, ct);
+
+        public Task<WaitOutcome?> SettleAsync(Guid executionId, string owner, string nodeId, bool timeOut, DateTimeOffset now, WaitStart? start = null, CancellationToken ct = default)
+            => inner().SettleAsync(executionId, owner, nodeId, timeOut, now, start, ct);
 
         public async Task<bool> TryWakeAsync(Guid executionId, string owner, CancellationToken ct = default)
         {

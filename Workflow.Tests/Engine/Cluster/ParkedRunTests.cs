@@ -410,7 +410,7 @@ public sealed class ParkedRunTests : IAsyncLifetime
 
     private async Task<SignalResult> AnswerAsync(Guid run, string node, TestNode? tell)
     {
-        var result = await this.harness.Waits.SignalAsync(run, node, new ReversingProtector().Protect(Encoding.UTF8.GetBytes("\"yes\"")), DateTimeOffset.UtcNow);
+        var result = await this.harness.Waits.SignalAsync(run, node, new ReversingProtector().Protect(Encoding.UTF8.GetBytes("\"yes\"")), Answerer.ByAddress, DateTimeOffset.UtcNow);
         tell?.Supervisor.Tell(new WaitAnswered(run, node));
         return result;
     }

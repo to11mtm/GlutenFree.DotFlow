@@ -100,7 +100,7 @@ public abstract class SqlServerSpecificTests<T>(T database) : IClassFixture<T>
             () => variables.SetVariablesAsync(scope, new Dictionary<string, object?> { ["b"] = 1, ["a "] = 2 }),
             () => blobs.PutAsync("a ", new MemoryStream()),
             () => webhooks.RegisterAsync(WebhookRegistration.Create("a ", Guid.NewGuid())),
-            () => this.Provider.RunWaits!.SignalAsync(Guid.NewGuid(), "a ", new byte[] { 1 }, DateTimeOffset.UtcNow),
+            () => this.Provider.RunWaits!.SignalAsync(Guid.NewGuid(), "a ", new byte[] { 1 }, Answerer.ByAddress, DateTimeOffset.UtcNow),
         })
         {
             await write.Should().ThrowAsync<ArgumentException>().WithMessage("*ends with a space*");

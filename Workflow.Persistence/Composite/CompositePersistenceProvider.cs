@@ -98,6 +98,10 @@ public sealed class CompositePersistenceProvider : IPersistenceProvider
     public IRunWaitStore? RunWaits => _executionHistoryProvider.RunWaits;
 
     /// <inheritdoc />
+    /// <remarks>Routed with the waits, which check them in the same transaction.</remarks>
+    public IWaitTypeStore? WaitTypes => _executionHistoryProvider.WaitTypes;
+
+    /// <inheritdoc />
     /// <remarks>Routed with execution history: ownership rows describe unfinished executions.</remarks>
     public IExecutionOwnershipStore? ExecutionOwnership => _executionHistoryProvider.ExecutionOwnership;
 

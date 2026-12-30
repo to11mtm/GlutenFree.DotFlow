@@ -456,16 +456,22 @@ public sealed class GuardedWaits(IRunWaitStore inner, TestNode node) : IRunWaitS
         return result;
     }
 
-    public Task<SignalResult> SignalAsync(Guid executionId, string nodeId, byte[] payload, DateTimeOffset at, CancellationToken ct = default)
+    public Task<bool> AnnounceAsync(Guid executionId, string nodeId, string type, CancellationToken ct = default) => inner.AnnounceAsync(executionId, nodeId, type, ct);
+
+    public Task<string?> GetTypeAsync(Guid executionId, string nodeId, CancellationToken ct = default) => inner.GetTypeAsync(executionId, nodeId, ct);
+
+    public Task<PagedResult<OpenWait>> ListAsync(WaitFilter filter, Pagination pagination, CancellationToken ct = default) => inner.ListAsync(filter, pagination, ct);
+
+    public Task<SignalResult> SignalAsync(Guid executionId, string nodeId, byte[] payload, Answerer by, DateTimeOffset at, CancellationToken ct = default)
     {
         this.Guard();
-        return inner.SignalAsync(executionId, nodeId, payload, at, ct);
+        return inner.SignalAsync(executionId, nodeId, payload, by, at, ct);
     }
 
-    public Task<WaitOutcome?> SettleAsync(Guid executionId, string owner, string nodeId, bool timeOut, DateTimeOffset now, CancellationToken ct = default)
+    public Task<WaitOutcome?> SettleAsync(Guid executionId, string owner, string nodeId, bool timeOut, DateTimeOffset now, WaitStart? start = null, CancellationToken ct = default)
     {
         this.Guard();
-        return inner.SettleAsync(executionId, owner, nodeId, timeOut, now, ct);
+        return inner.SettleAsync(executionId, owner, nodeId, timeOut, now, start, ct);
     }
 
     public async Task<bool> TryWakeAsync(Guid executionId, string owner, CancellationToken ct = default)

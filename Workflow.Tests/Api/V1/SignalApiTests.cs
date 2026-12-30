@@ -26,6 +26,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Workflow.Api.Auth;
+using Workflow.Api.Execution;
 using Workflow.Api.RealTime;
 using Workflow.Api.V1;
 using Workflow.Engine.Messages;
@@ -188,7 +189,7 @@ public sealed class SignalApiTests : IAsyncLifetime
             (await this.AnswerAsync(address, bad)).Status.Should().Be(HttpStatusCode.BadRequest, bad);
         }
 
-        (await this.AnswerAsync(address, '"' + new string('x', SignalEndpoints.MaxAnswerBytes) + '"')).Status.Should().Be(HttpStatusCode.RequestEntityTooLarge);
+        (await this.AnswerAsync(address, '"' + new string('x', WaitAnswerService.MaxAnswerBytes) + '"')).Status.Should().Be(HttpStatusCode.RequestEntityTooLarge);
         (await this.GetAsync($"/api/v1/executions/{run}")).GetProperty("state").GetString().Should().Be("Waiting");
 
         (await this.AnswerAsync(address, string.Empty)).Status.Should().Be(HttpStatusCode.Accepted, "a system that has nothing to say can answer too");
@@ -270,7 +271,7 @@ public sealed class SignalApiTests : IAsyncLifetime
     }
 
     private string AddressOf(Guid run)
-        => new Uri(this.server.Services.GetRequiredService<ISignalAddresses>().Create(run, "wait")).AbsolutePath.Replace("/dotflow", string.Empty, StringComparison.Ordinal);
+        => new Uri(this.server.Services.GetRequiredService<ISignalAddresses>().CreateAsync(run, "wait", null).GetAwaiter().GetResult()).AbsolutePath.Replace("/dotflow", string.Empty, StringComparison.Ordinal);
 
     private async Task<Guid> StartAsync(string deadline, bool ask = false, int slowBefore = 0, int slowAfter = 0, int slowLate = 0, bool askInBody = false)
     {

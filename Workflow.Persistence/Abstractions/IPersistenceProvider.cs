@@ -71,6 +71,9 @@ public interface IPersistenceProvider : IAsyncDisposable
     /// </summary>
     IRunWaitStore? RunWaits => null;
 
+    /// <summary>Gets the types of waits; <c>null</c> exactly when <see cref="RunWaits"/> is.</summary>
+    IWaitTypeStore? WaitTypes => null;
+
     /// <summary>
     /// Initializes the provider: runs migrations, creates buckets, verifies connectivity~ .
     /// Must be called before using any repository.

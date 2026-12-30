@@ -51,4 +51,14 @@ public class RunWaitEntity
     [Column("timed_out_at")]
     [Nullable]
     public DateTimeOffset? TimedOutAt { get; set; }
+
+    /// <summary>Gets or sets the wait's type, which says who may answer.</summary>
+    [Column("wait_type")]
+    [Nullable]
+    public string? WaitType { get; set; }
+
+    /// <summary>Gets or sets who answered, as a JSON object.</summary>
+    [Column("answered_by")]
+    [Nullable]
+    public string? AnsweredBy { get; set; }
 }

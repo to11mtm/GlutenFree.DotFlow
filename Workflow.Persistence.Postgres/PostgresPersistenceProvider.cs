@@ -44,6 +44,7 @@ public sealed class PostgresPersistenceProvider : IPersistenceProvider, ISharedD
         Webhooks = new PostgresWebhookRegistrationRepository(_factory);
         Locks = new PostgresDistributedLock(_factory);
         RunWaits = new PostgresRunWaitStore(_factory);
+        WaitTypes = new PostgresWaitTypeStore(_factory);
         ExecutionOwnership = new PostgresExecutionOwnershipStore(_factory);
     }
 
@@ -79,6 +80,9 @@ public sealed class PostgresPersistenceProvider : IPersistenceProvider, ISharedD
 
     /// <inheritdoc/>
     public IRunWaitStore? RunWaits { get; }
+
+    /// <inheritdoc/>
+    public IWaitTypeStore? WaitTypes { get; }
 
     /// <inheritdoc />
     public IExecutionOwnershipStore? ExecutionOwnership { get; }

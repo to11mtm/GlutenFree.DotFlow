@@ -36,6 +36,16 @@ public sealed class SignalAddressModuleTests
     }
 
     [Fact]
+    public async Task TheAddressIsMade_WithTheTypeOfItsWait()
+    {
+        var types = new Dictionary<string, string> { ["approval"] = "refund", ["other"] = "payment" };
+
+        var result = await RunAsync(Guid.Empty, "approval", s => s.AddSingleton<ISignalAddresses>(new Addresses()), types);
+
+        result.Outputs![SignalAddressModule.AddressPort].Should().Be($"https://flow/{Guid.Empty}/approvalrefund");
+    }
+
+    [Fact]
     public async Task WhatIsMissing_IsSaid()
     {
         (await RunAsync(Guid.NewGuid(), "approval", _ => { })).ErrorMessage.Should().Contain("SQLite or Postgres");
@@ -61,6 +71,18 @@ public sealed class SignalAddressModuleTests
     }
 
     [Fact]
+    public void AnAddressThatNamesNoWaitYet_CanBeChecked()
+    {
+        var workflow = FindingDefs.Definition(new[]
+        {
+            FindingDefs.Node("unset", SignalAddressModule.Id),
+            FindingDefs.Node("cleared", SignalAddressModule.Id, new[] { (SignalAddressModule.ForProperty, (object?)null) }),
+        });
+
+        SignalAddressChecker.Check(workflow).Should().BeEmpty("the module itself says that the setting is missing");
+    }
+
+    [Fact]
     public void AddressesAreHidden_WhereverTheyAre_InAWorkflowThatMakesThem()
     {
         var secrets = SecretRedactor.For(Workflow("wait"), null);
@@ -81,7 +103,7 @@ public sealed class SignalAddressModuleTests
         FindingDefs.Node("other", "x"),
     });
 
-    private static Task<ModuleResult> RunAsync(Guid run, string target, Action<IServiceCollection> configure)
+    private static Task<ModuleResult> RunAsync(Guid run, string target, Action<IServiceCollection> configure, IReadOnlyDictionary<string, string>? types = null)
     {
         var services = new ServiceCollection();
         configure(services);
@@ -94,12 +116,16 @@ public sealed class SignalAddressModuleTests
             Services = services.BuildServiceProvider(),
             ExecutionId = run,
             NodeId = "address",
+            WaitTypes = types,
         });
     }
 
     private sealed class Addresses : ISignalAddresses
     {
-        public string Create(Guid executionId, string waitNodeId)
-            => waitNodeId == "unset" ? throw new InvalidOperationException("no address") : $"https://flow/{executionId}/{waitNodeId}";
+        public async Task<string> CreateAsync(Guid executionId, string waitNodeId, string? waitType, System.Threading.CancellationToken cancellationToken = default)
+        {
+            await Task.Yield();
+            return waitNodeId == "unset" ? throw new InvalidOperationException("no address") : $"https://flow/{executionId}/{waitNodeId}{waitType}";
+        }
     }
 }

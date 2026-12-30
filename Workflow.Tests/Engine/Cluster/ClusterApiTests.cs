@@ -109,7 +109,7 @@ public sealed class ClusterApiTests
 
         var services = host.Server.Services;
         var answer = services.GetRequiredService<IExecutionCheckpointProtector>().Protect("\"yes\""u8.ToArray());
-        await services.GetRequiredService<IPersistenceProvider>().RunWaits!.SignalAsync(run, "approval", answer, DateTimeOffset.UtcNow);
+        await services.GetRequiredService<IPersistenceProvider>().RunWaits!.SignalAsync(run, "approval", answer, Answerer.ByAddress, DateTimeOffset.UtcNow);
         services.GetRequiredService<Workflow.Api.Webhooks.WorkflowSupervisorActorRef>().ActorRef.Tell(new WaitAnswered(run, "approval"));
 
         await ClusterHarness.Eventually(() => Is("Completed"));

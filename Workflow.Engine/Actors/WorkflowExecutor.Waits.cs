@@ -18,6 +18,7 @@ using Workflow.Engine.Messages;
 using Workflow.Engine.Models;
 using Workflow.Engine.Serialization;
 using Workflow.Engine.Services;
+using Workflow.Modules.Builtin.Flow;
 using Workflow.Persistence.Abstractions;
 
 /// <summary>
@@ -94,13 +95,16 @@ public partial class WorkflowExecutor
         wait.Asking = true;
         var waits = _runWaits!;
         var timeOut = wait.Deadline <= DateTimeOffset.UtcNow;
+
+        // Until the store has answered once: then it knows since when this waits, for how long and for what, and others can see it.
+        var start = wait.Stored ? null : new WaitStart(wait.Since, wait.Deadline, _definition.Nodes.Where(n => n.Id == nodeId).Select(WaitModule.TypeOf).FirstOrDefault());
         var token = _executionCts.Token;
         Task.Run(
             async () =>
             {
                 try
                 {
-                    return new WaitAsked(nodeId, await waits.SettleAsync(nodeId, timeOut, token).ConfigureAwait(false), null);
+                    return new WaitAsked(nodeId, await waits.SettleAsync(nodeId, timeOut, start, token).ConfigureAwait(false), null);
                 }
                 catch (Exception ex)
                 {
@@ -136,6 +140,7 @@ public partial class WorkflowExecutor
 
         var outcome = message.Outcome!;
         wait.Failures = 0;
+        wait.Stored = true;
         wait.KnownOpen = outcome.State == WaitState.Open;
         wait.Since = outcome.Since ?? wait.Since;
         if (outcome.State == WaitState.Open)
@@ -174,10 +179,16 @@ public partial class WorkflowExecutor
         else
         {
             object? answer;
+            object? by = null;
             try
             {
                 using var json = JsonDocument.Parse(outcome.Payload!);
                 answer = NodeExecutor.ConvertJsonElement(json.RootElement);
+                if (outcome.AnsweredBy is not null)
+                {
+                    using var answeredBy = JsonDocument.Parse(outcome.AnsweredBy);
+                    by = NodeExecutor.ConvertJsonElement(answeredBy.RootElement);
+                }
             }
             catch (Exception ex) when (ex is JsonException or InvalidOperationException or ArgumentException)
             {
@@ -186,8 +197,8 @@ public partial class WorkflowExecutor
                 return;
             }
 
-            outputs = new() { [WaitRequest.ReceivedPort] = answer, [WaitRequest.ReceivedAtPort] = outcome.At };
-            ports = new[] { WaitRequest.ReceivedPort, WaitRequest.ReceivedAtPort };
+            outputs = new() { [WaitRequest.ReceivedPort] = answer, [WaitRequest.ReceivedAtPort] = outcome.At, [WaitRequest.AnsweredByPort] = by };
+            ports = new[] { WaitRequest.ReceivedPort, WaitRequest.ReceivedAtPort, WaitRequest.AnsweredByPort };
         }
 
         _log.Info("⌛ The wait of node {NodeId} is over: {State}", nodeId, outcome.State);
@@ -393,6 +404,9 @@ public partial class WorkflowExecutor
         public DateTimeOffset Since { get; set; } = DateTimeOffset.UtcNow;
 
         public ICancelable? Timer { get; set; }
+
+        /// <summary>Whether the store knows that it has begun.</summary>
+        public bool Stored { get; set; }
 
         public bool Asking { get; set; }
 
