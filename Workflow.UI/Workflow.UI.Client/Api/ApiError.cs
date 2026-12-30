@@ -27,6 +27,9 @@ public sealed record ApiError(
     string? Detail = null,
     IReadOnlyDictionary<string, string[]>? Errors = null)
 {
+    /// <summary>Gets how many open waits a change would affect, when the server wants it confirmed; <c>null</c> for any other error.</summary>
+    public int? OpenWaits { get; init; }
+
     /// <summary>Renders a single-line summary for toasts/dialogs~ 📝.</summary>
     /// <returns>The summary text.</returns>
     public string Summarize()
@@ -134,7 +137,12 @@ public static class ApiHttp
                 errors = map;
             }
 
-            return new ApiError(status, title, detail, errors);
+            return new ApiError(status, title, detail, errors)
+            {
+                OpenWaits = doc.TryGetProperty("needsConfirmation", out var ask) && ask.ValueKind == JsonValueKind.True && doc.TryGetProperty("openWaits", out var open)
+                    ? open.GetInt32()
+                    : null,
+            };
         }
         catch (Exception)
         {
