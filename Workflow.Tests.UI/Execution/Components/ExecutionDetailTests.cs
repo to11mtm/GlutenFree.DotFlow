@@ -8,6 +8,7 @@ using System;
 using System.Collections.Generic;
 using System.Net;
 using System.Net.Http;
+using System.Threading.Tasks;
 using System.Text.Json;
 using Bunit;
 using FluentAssertions;
@@ -142,6 +143,52 @@ public sealed class ExecutionDetailTests : UiTestContext
         var cut = this.Render<ExecutionDetail>(p => p.Add(x => x.ExecutionId, id.ToString()));
 
         cut.WaitForAssertion(() => cut.Find("[data-testid=detail-cancel]").Should().NotBeNull());
+    }
+
+    // A run that was answered often ends at once, while the page still asks how it stands.
+    [Fact]
+    public void ARunThatEnds_WhileThePageAsksHowItGoesOn_IsShownAsEnded()
+    {
+        var id = Guid.NewGuid();
+        var slow = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var client = new HttpClient(new SlowDetail(DetailJson(id, Guid.NewGuid(), "Running"), slow.Task)) { BaseAddress = new Uri("http://localhost/") };
+        this.Services.AddSingleton(new ExecutionsClient(client));
+        var cut = this.Render<ExecutionDetail>(p => p.Add(x => x.ExecutionId, id.ToString()));
+        cut.WaitForAssertion(() => cut.Find("[data-testid=detail-state]").TextContent.Should().Be("Running"));
+        var realTime = this.Services.GetRequiredService<RealTimeClient>();
+
+        Raise(realTime, nameof(RealTimeClient.ExecutionContinued), new ExecutionContinuedEvent(id, null, DateTimeOffset.UtcNow));
+        Raise(realTime, nameof(RealTimeClient.ExecutionCompleted), new ExecutionCompletedEvent(id, null, 5, DateTimeOffset.UtcNow));
+        cut.WaitForAssertion(() => cut.Find("[data-testid=detail-state]").TextContent.Should().Be("Completed"));
+        var renders = cut.RenderCount;
+        slow.SetResult();
+
+        cut.WaitForAssertion(() => cut.RenderCount.Should().BeGreaterThan(renders));
+        cut.Find("[data-testid=detail-state]").TextContent.Should().Be("Completed");
+    }
+
+    private static void Raise<T>(RealTimeClient client, string name, T value)
+        => ((Action<T>?)typeof(RealTimeClient).GetField(name, System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(client))?.Invoke(value);
+
+    // Answers the first question about the run at once, and the next when it is told to.
+    private sealed class SlowDetail(string detail, Task release) : HttpMessageHandler
+    {
+        private int asked;
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, System.Threading.CancellationToken cancellationToken)
+        {
+            if (request.RequestUri!.AbsolutePath.EndsWith("/nodes"))
+            {
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(NodesJson) };
+            }
+
+            if (System.Threading.Interlocked.Increment(ref this.asked) > 1)
+            {
+                await release;
+            }
+
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(detail) };
+        }
     }
 
     [Fact]

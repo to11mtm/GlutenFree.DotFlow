@@ -93,6 +93,9 @@
     private string? loadError;
     private bool disposed;
 
+    // How it ended, once an event said so. What was asked before that and answered later is out of date.
+    private string? ended;
+
     /// <summary>The execution id (from the route).</summary>
     [Parameter]
     public string ExecutionId { get; set; } = string.Empty;
@@ -247,10 +250,14 @@
         try
         {
             this.detail = await this.Executions.GetDetailAsync(id) ?? this.detail;
+            if (this.ended is { } end && this.detail is not null)
+            {
+                this.detail = this.detail with { State = end, Waits = null };
+            }
         }
         catch (Workflow.UI.Client.Api.ApiException)
         {
-            this.detail = this.detail is null ? null : this.detail with { State = state, Waits = null };
+            this.detail = this.detail is null ? null : this.detail with { State = this.ended ?? state, Waits = null };
         }
 
         await this.LoadNodesAsync(id);
@@ -309,6 +316,8 @@
 
     private async Task RefreshTerminalAsync(string state)
     {
+        this.ended = state;
+
         // On terminal transition, fetch the final node records (with I/O the live events didn't carry).
         if (this.detail is not null)
         {

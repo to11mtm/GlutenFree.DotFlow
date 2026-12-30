@@ -11,7 +11,7 @@
     ⏳ <strong>@Wait.NodeId</strong>
     @if (Wait.Type is not null)
     {
-        <span class="df-token-badge" data-testid="wait-type-@Wait.NodeId">@Wait.Type</span>
+        <span class="df-token-badge" style="margin-left: 6px;" data-testid="wait-type-@Wait.NodeId">@Wait.Type</span>
     }
     since @Wait.Since.ToLocalTime().ToString("g") ·
     @(Wait.Deadline is { } deadline ? $"until {deadline.ToLocalTime():g} at the latest" : "no deadline")
