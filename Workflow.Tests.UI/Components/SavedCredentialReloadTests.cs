@@ -187,6 +187,33 @@ public sealed class SavedCredentialReloadTests : UiTestContext
         await retry.ContinueWith(_ => { }, TaskScheduler.Default);
     }
 
+    // Two parts of a page can ask at once. The second must not be satisfied with an attempt that is about to fail.
+    [Fact]
+    public async Task WhoAsksWhileAnotherAttemptIsFailing_TriesAgain()
+    {
+        using var hub = new TcpListener(IPAddress.Loopback, 0);
+        hub.Start();
+        this.UsePageServices($"http://127.0.0.1:{((IPEndPoint)hub.LocalEndpoint).Port}");
+        this.storage.Store["dotflow.token"] = "jwt-abc";
+        await this.StartAppAsync();
+        var client = this.Services.GetRequiredService<RealTimeClient>();
+        var asked = new TaskCompletionSource();
+        var firstRequest = ReadHeadersAsync(hub, asked.Task);
+
+        var first = client.SubscribeToAllAsync();
+        await Task.Delay(200); // the first attempt waits for its reply now
+        var second = client.SubscribeToAllAsync();
+        var secondRequest = Task.Run(async () =>
+        {
+            await firstRequest;
+            return await ReadHeadersAsync(hub);
+        });
+        asked.SetResult();
+
+        (await secondRequest.WaitAsync(TimeSpan.FromSeconds(10))).Should().Contain("/negotiate");
+        await Task.WhenAll(first.ContinueWith(_ => { }, TaskScheduler.Default), second.ContinueWith(_ => { }, TaskScheduler.Default));
+    }
+
     [Fact]
     public async Task BlockedStorage_StartsTheAppWithoutACredential()
     {
@@ -210,7 +237,7 @@ public sealed class SavedCredentialReloadTests : UiTestContext
         => Path.GetFullPath(Path.Combine(Path.GetDirectoryName(path)!, "..", ".."));
 
     /// <summary>Reads the first request's headers and refuses it, like a hub that wants a sign-in.</summary>
-    private static async Task<string> ReadHeadersAsync(TcpListener listener)
+    private static async Task<string> ReadHeadersAsync(TcpListener listener, Task? before = null)
     {
         using var connection = await listener.AcceptTcpClientAsync();
         var stream = connection.GetStream();
@@ -221,6 +248,7 @@ public sealed class SavedCredentialReloadTests : UiTestContext
             headers.AppendLine(line);
         }
 
+        await (before ?? Task.CompletedTask);
         await stream.WriteAsync("HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"u8.ToArray());
         return headers.ToString();
     }

@@ -19,6 +19,9 @@ public sealed class RealTimeClient : IAsyncDisposable
 {
     private readonly ApiClientOptions options;
     private readonly SessionClient session;
+
+    // One attempt at a time: whoever asks during an attempt that fails must make its own, not rely on that one.
+    private readonly SemaphoreSlim connecting = new(1, 1);
     private HubConnection? connection;
     private Guid? subscribedExecution;
     private bool subscribedAll;
@@ -85,49 +88,15 @@ public sealed class RealTimeClient : IAsyncDisposable
     /// <returns>A task.</returns>
     public async Task ConnectAsync(CancellationToken ct = default)
     {
-        if (this.connection is not null)
+        await this.connecting.WaitAsync(ct).ConfigureAwait(false);
+        try
         {
-            if (this.connection.State == HubConnectionState.Disconnected)
-            {
-                await this.connection.StartAsync(ct).ConfigureAwait(false);
-            }
-
-            return;
+            await this.ConnectOnceAsync(ct).ConfigureAwait(false);
         }
-
-        var builder = new HubConnectionBuilder()
-            .WithUrl(this.options.HubUrl, o =>
-            {
-                // SignalR asks again for every connect and reconnect, so an expired token is renewed by then.
-                o.AccessTokenProvider = () => this.session.GetTokenAsync();
-            })
-            .WithAutomaticReconnect();
-
-        this.connection = builder.Build();
-        this.RegisterHandlers(this.connection);
-
-        this.connection.Reconnecting += _ =>
+        finally
         {
-            this.Reconnecting?.Invoke();
-            return Task.CompletedTask;
-        };
-        this.connection.Reconnected += async _ =>
-        {
-            // Re-subscribe: the server holds no durable per-connection state across reconnects (3.2 D9)~
-            if (this.subscribedExecution is Guid execId)
-            {
-                await this.connection!.InvokeAsync("SubscribeToExecution", execId).ConfigureAwait(false);
-            }
-
-            if (this.subscribedAll)
-            {
-                await this.connection!.InvokeAsync("SubscribeToAll").ConfigureAwait(false);
-            }
-
-            this.Reconnected?.Invoke();
-        };
-
-        await this.connection.StartAsync(ct).ConfigureAwait(false);
+            this.connecting.Release();
+        }
     }
 
     /// <summary>Subscribes to a specific execution's events~ ⚡.</summary>
@@ -189,6 +158,53 @@ public sealed class RealTimeClient : IAsyncDisposable
             await this.connection.DisposeAsync().ConfigureAwait(false);
             this.connection = null;
         }
+    }
+
+    private async Task ConnectOnceAsync(CancellationToken ct)
+    {
+        if (this.connection is not null)
+        {
+            if (this.connection.State == HubConnectionState.Disconnected)
+            {
+                await this.connection.StartAsync(ct).ConfigureAwait(false);
+            }
+
+            return;
+        }
+
+        var builder = new HubConnectionBuilder()
+            .WithUrl(this.options.HubUrl, o =>
+            {
+                // SignalR asks again for every connect and reconnect, so an expired token is renewed by then.
+                o.AccessTokenProvider = () => this.session.GetTokenAsync();
+            })
+            .WithAutomaticReconnect();
+
+        this.connection = builder.Build();
+        this.RegisterHandlers(this.connection);
+
+        this.connection.Reconnecting += _ =>
+        {
+            this.Reconnecting?.Invoke();
+            return Task.CompletedTask;
+        };
+        this.connection.Reconnected += async _ =>
+        {
+            // Re-subscribe: the server holds no durable per-connection state across reconnects (3.2 D9)~
+            if (this.subscribedExecution is Guid execId)
+            {
+                await this.connection!.InvokeAsync("SubscribeToExecution", execId).ConfigureAwait(false);
+            }
+
+            if (this.subscribedAll)
+            {
+                await this.connection!.InvokeAsync("SubscribeToAll").ConfigureAwait(false);
+            }
+
+            this.Reconnected?.Invoke();
+        };
+
+        await this.connection.StartAsync(ct).ConfigureAwait(false);
     }
 
     private void RegisterHandlers(HubConnection conn)
