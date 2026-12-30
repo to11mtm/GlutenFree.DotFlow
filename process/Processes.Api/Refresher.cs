@@ -32,15 +32,17 @@ internal static class Refresher
     {
         var (type, version) = await catalog.CurrentAsync(tenant, task.Task.Type, ct) ?? throw new TypeException("This type isn't there any more.");
         var rules = type.RulesFor(values ?? JsonElement.Parse(task.Content));
-        var known = new Dictionary<PersonRef, Seat>();
+        var known = new Dictionary<PersonRef, KnownPerson>();
         if (rules.RecheckAnswers && task.Task.Answers.Count > 0)
         {
             var who = Audience.Of([.. task.Task.Answers.Select(a => a.For).Distinct()]);
-            known = (await new PeopleStore(database, tenant).OfAsync(who, 1000, ct)).ToDictionary(p => p.Seat.Person, p => p.Seat);
+            known = (await new PeopleStore(database, tenant).OfAsync(who, 1000, true, ct)).ToDictionary(p => p.Seat.Person);
         }
 
         // Somebody whose groups aren't known keeps their answer as long as groups are asked: it isn't known that they left one.
-        bool IsStillAsked(PersonRef person) => rules.First.Who.People.Contains(person) || (known.TryGetValue(person, out var seat) ? rules.First.Who.Includes(seat) : rules.First.Who.Groups.Count > 0);
+        bool IsStillAsked(PersonRef person) => known.TryGetValue(person, out var them)
+            ? !them.SwitchedOff && rules.First.Who.Includes(them.Seat)
+            : rules.First.Who.People.Contains(person) || rules.First.Who.Groups.Count > 0;
         return await new TaskStore(database, tenant).ChangeAsync(task.Id, t => TaskDecisions.Refresh(t, rules, version, reason, by, IsStillAsked, now), now, ct);
     }
 }

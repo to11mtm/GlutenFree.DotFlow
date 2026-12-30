@@ -1,0 +1,144 @@
+{
+  "name": "Release a build",
+  "description": "Two people who didn't ask for it decide whether a build goes live. A newer build takes the place of one that still waits.",
+  "version": "1.0.0",
+  "nodes": [
+    {
+      "id": "read",
+      "moduleId": "builtin.script",
+      "name": "A build is ready",
+      "properties": {
+        "language": "javascript",
+        "code": "// Instead of a build server.\nconst now = Date.now();\nreturn {\n  id: 'release-' + now, order: now,\n  values: {\n    build: '1.8.' + (Math.floor(now / 1000) % 1000), passed: 3812, failed: 0, live: '18:00',\n    changes: [{ what: 'Faster search', by: 'Sam' }, { what: 'New price list', by: 'Priya' }]\n  }\n};"
+      },
+      "position": {
+        "x": 100,
+        "y": 300
+      }
+    },
+    {
+      "id": "address",
+      "moduleId": "builtin.signal-address",
+      "name": "Where the answer goes",
+      "properties": {
+        "for": "wait"
+      },
+      "position": {
+        "x": 460,
+        "y": 180
+      }
+    },
+    {
+      "id": "ask",
+      "moduleId": "builtin.http.request",
+      "name": "Ask for a decision",
+      "properties": {
+        "url": "{{Variable.approvalsUrl}}/api/v1/tasks",
+        "method": "POST",
+        "headers": {
+          "Authorization": "Bearer {{Variable.approvalsKey}}"
+        },
+        "body": {
+          "type": "release-approval",
+          "key": "{{read.result.id}}",
+          "subject": "web shop",
+          "order": "{{read.result.order}}",
+          "askedBy": "local:sam",
+          "correlationId": "{{read.result.id}}",
+          "answerTo": "{{address.address}}",
+          "values": "{{read.result.values}}"
+        }
+      },
+      "position": {
+        "x": 820,
+        "y": 300
+      }
+    },
+    {
+      "id": "wait",
+      "moduleId": "builtin.wait",
+      "name": "Wait for the answer",
+      "properties": {
+        "deadline": "3d"
+      },
+      "position": {
+        "x": 1180,
+        "y": 300
+      }
+    },
+    {
+      "id": "live",
+      "moduleId": "builtin.log",
+      "name": "Go live",
+      "properties": {
+        "message": "The build goes live.",
+        "level": "Information"
+      },
+      "position": {
+        "x": 1540,
+        "y": 200
+      }
+    },
+    {
+      "id": "stop",
+      "moduleId": "builtin.log",
+      "name": "Not this one",
+      "properties": {
+        "message": "The build doesn't go live.",
+        "level": "Warning"
+      },
+      "position": {
+        "x": 1540,
+        "y": 440
+      }
+    }
+  ],
+  "connections": [
+    {
+      "sourceNodeId": "read",
+      "sourcePortName": "result",
+      "targetNodeId": "address",
+      "targetPortName": "",
+      "kind": "RunAfter"
+    },
+    {
+      "sourceNodeId": "read",
+      "sourcePortName": "result",
+      "targetNodeId": "ask",
+      "targetPortName": "input"
+    },
+    {
+      "sourceNodeId": "address",
+      "sourcePortName": "address",
+      "targetNodeId": "ask",
+      "targetPortName": "input"
+    },
+    {
+      "sourceNodeId": "ask",
+      "sourcePortName": "statusCode",
+      "targetNodeId": "wait",
+      "targetPortName": "input"
+    },
+    {
+      "sourceNodeId": "wait",
+      "sourcePortName": "received",
+      "targetNodeId": "live",
+      "targetPortName": "input",
+      "condition": "value.agreed"
+    },
+    {
+      "sourceNodeId": "wait",
+      "sourcePortName": "received",
+      "targetNodeId": "stop",
+      "targetPortName": "input",
+      "condition": "!value.agreed"
+    },
+    {
+      "sourceNodeId": "wait",
+      "sourcePortName": "timedOut",
+      "targetNodeId": "stop",
+      "targetPortName": "input"
+    }
+  ],
+  "variables": {}
+}

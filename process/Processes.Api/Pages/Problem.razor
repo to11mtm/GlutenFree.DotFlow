@@ -1,0 +1,30 @@
+﻿@page "/problem/{Code:int}"
+@attribute [AllowAnonymous]
+
+<PageTitle>@title</PageTitle>
+<h1>@title</h1>
+<p class="text">@text</p>
+<p><a class="button" href="/">To the inbox</a></p>
+
+@code {
+    private string title = string.Empty;
+    private string text = string.Empty;
+
+    [CascadingParameter]
+    private HttpContext Http { get; set; } = null!;
+
+    private bool WasTask => Http.Features.Get<Microsoft.AspNetCore.Diagnostics.IStatusCodeReExecuteFeature>()?.OriginalPath.StartsWith("/tasks/", StringComparison.OrdinalIgnoreCase) == true;
+
+    [Parameter]
+    public int Code { get; set; }
+
+    protected override void OnInitialized() => (title, text) = Code switch
+    {
+        403 => ("You can't do this", "It is for somebody else, or it came from a page of another site. If you need it, ask an administrator."),
+        404 when WasTask => ("There is no such task", "Or it isn't one of yours. If you followed a link in a mail, somebody else may have decided it, or somebody else is asked now."),
+        404 => ("There is no such page", "The address may be cut off, or old."),
+        400 => ("This page was open too long", "Go back, load it again, and try once more."),
+        429 => ("Too many tries", "Wait a minute, and try again."),
+        _ => ("This didn't work", "It isn't your fault. Try again. If it stays, tell an administrator what you did and when: the log of the server has more."),
+    };
+}
