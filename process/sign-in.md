@@ -1,7 +1,5 @@
 # Signing in, and who stands in for whom
 
-There are no pages yet (step S7). Everything here works through the [API](api.md), and is what the pages will use.
-
 ```mermaid
 flowchart LR
     B[Browser] --> W{Which way?}
@@ -23,12 +21,6 @@ There is no password that everybody knows. As long as nobody has an account, the
 
 ```text
 There is no administrator yet. Whoever opens this link first becomes it, within a day: https://approvals.example.com/welcome#…
-```
-
-Until the page exists, use the part after `#`:
-
-```powershell
-Invoke-RestMethod http://localhost:5080/api/v1/sign-in/invitation/accept -Method Post -ContentType application/json -Body '{ "token": "…", "account": "anna", "name": "Anna Berg", "password": "…" }' -SessionVariable me
 ```
 
 If the administrator is gone: `person set local:anna --name "Anna Berg" --groups local:administrators` and `person invite local:anna` on the server make a new one.
@@ -107,7 +99,7 @@ Neither may decide a task unless they are asked. An administrator can put themse
 | | What happens |
 | --- | --- |
 | **Switched off** | Sessions end. For open tasks that name them, it is looked up again who decides. The answer lists the tasks that still name them, because their type does |
-| **Erased** | Name, address, groups and account are gone. What they decided stays, with their id. **The id is never used again:** whoever got it would get the history too |
+| **Erased** | The same as switched off, and then name, address, groups and account are gone. What they decided stays, with their id. **The id is never used again:** whoever got it would get the history too |
 
 ## Routes
 
@@ -124,14 +116,13 @@ Neither may decide a task unless they are asked. An administrator can put themse
 
 ## Behind a proxy
 
-Set `PublicUrl`, and `Proxy:Trusted` to the proxy's address. Without the second, all people share one limit for wrong passwords. With an `https` address the cookie is only sent encrypted and
+Set `PublicUrl`: if it is an https address, everything goes by that, also when the proxy passes on http. And set `Proxy:Trusted` to the proxy's address. Without the second, all people share one limit for wrong passwords. With an `https` address the cookie is only sent encrypted and
 only to this host.
 
 **Other sites can't act for somebody who is signed in:** the cookie isn't sent along (`SameSite`), and changes from a page of another site are refused.
 
 ## Not there yet
 
-- Pages (S7).
 - Connecting two ways to sign in of one person, for example when they move from an account to single sign-on. Until then they are two people. Hand over their open tasks.
 - Signing in again to decide, for strict audit.
 - A second factor for accounts here. With single sign-on, the sign-in server does that.

@@ -1,0 +1,75 @@
+﻿@inherits LayoutComponentBase
+@inject TaskDesk Desk
+@inject PeopleDesk People
+@inject IServiceProvider Services
+
+<a class="skip" href="@(Here)#content">To the content</a>
+<header>
+    <div>
+        <b>Approvals</b>
+        @if (User.HasClaim(c => c.Type == Access.PersonClaim))
+        {
+            <nav aria-label="Pages">
+                <a href="/" aria-current="@Current("/", "/tasks")">Inbox @if (count > 0) {<i>@count<span class="hidden"> waiting</span></i>}</a>
+                @if (Services.GetService<Processes.Api.Demo.DemoCaller>() is not null)
+                {
+                    <a href="/demo" aria-current="@Current("/demo")">The other system</a>
+                }
+                <a href="/away" aria-current="@Current("/away")">Being away</a>
+                @if (User.IsAdministrator())
+                {
+                    <a href="/admin" aria-current="@Current("/admin")">Administration</a>
+                }
+            </nav>
+            <form method="post" action="/sign-out">
+                @if (User.HasClaim(Access.WayClaim, SignInSettings.PasswordWay))
+                {
+                    <a href="/password">@User.FindFirstValue(Access.NameClaim)</a>
+                }
+                else
+                {
+                    <span>@User.FindFirstValue(Access.NameClaim)</span>
+                }
+                <button>@(User.HasClaim(Access.WayClaim, SignInSettings.NoneWay) ? "Be somebody else" : "Sign out")</button>
+            </form>
+        }
+    </div>
+</header>
+@if (User.HasClaim(Access.VerifiedClaim, "false"))
+{
+    <p class="strip"><strong>Nobody has to sign in here.</strong> Answers are kept as not verified. This is for trying it out.</p>
+}
+@if (away.Count > 0)
+{
+    <p class="strip">You stand in for @string.Join(" and ", away).</p>
+}
+<main id="content" tabindex="-1">
+    @Body
+</main>
+
+@code {
+    private readonly List<string> away = [];
+    private int count;
+
+    [CascadingParameter]
+    private HttpContext Http { get; set; } = null!;
+
+    private ClaimsPrincipal User => Http.User;
+
+    private string Here => Http.Request.Path + Http.Request.QueryString;
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!User.HasClaim(c => c.Type == Access.PersonClaim))
+        {
+            return;
+        }
+
+        var actor = User.Actor();
+        count = await Desk.Tasks(User).InboxCountAsync(actor, Http.RequestAborted);
+        var name = await Words.NamesAsync(People.Store(User), actor.StandsInFor.Select(s => Names.Of(s.Person)), Http.RequestAborted);
+        away.AddRange(actor.StandsInFor.Select(s => name(Names.Of(s.Person))));
+    }
+
+    private string? Current(params string[] pages) => pages.Any(p => p == "/" ? Http.Request.Path == "/" : Http.Request.Path.StartsWithSegments(p)) ? "page" : null;
+}

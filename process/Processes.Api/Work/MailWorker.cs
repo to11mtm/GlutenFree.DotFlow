@@ -170,12 +170,13 @@ internal sealed class MailWorker(ProcessesDatabase database, Settings settings, 
 
     private static string OneLine(string text) => string.Join(' ', text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
 
-    // Null: it was sent, or isn't needed any more.
+    // Null: it was sent, or isn't needed any more. While the mail server was down, somebody can have decided.
     private async Task<(string Text, bool Final)?> SendAsync(SmtpClient client, OutgoingMessage message, CancellationToken ct)
     {
         var to = TaskMessages.Read<MailToMessage>(message.Json);
         var person = new PersonRef(to.Provider, to.Id);
         if (await new TaskStore(database, message.Tenant).ReadAsync(message.Task, ct) is not { Task.HasEnded: false } task
+            || task.Task.HasAnswered(person)
             || await new PeopleStore(database, message.Tenant).OfAsync(Audience.Of(person), 1, ct: ct) is not [{ Email: not null } known]
             || await catalog.GetAsync(message.Tenant, task.Task.Type, task.Task.TypeVersion, ct) is not { } type)
         {

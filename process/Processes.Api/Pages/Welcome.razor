@@ -1,0 +1,115 @@
+﻿@page "/welcome"
+@attribute [AllowAnonymous]
+@attribute [Microsoft.AspNetCore.RateLimiting.EnableRateLimiting(SignInRoutes.Limit)]
+@inject SignInSettings Settings
+@inject SignInStore Store
+@inject Sessions Sessions
+@inject Passwords Passwords
+@inject TimeProvider Time
+@inject NavigationManager Nav
+
+<PageTitle>Welcome</PageTitle>
+<div class="card narrow">
+    <h1>Welcome</h1>
+    <Wrong Text="@wrong" />
+    @if (!Settings.Accounts)
+    {
+        <p class="text">There are no accounts with a password here. <a href="/sign-in">Sign in another way.</a></p>
+    }
+    else if (invitation is null)
+    {
+        <form method="post" @formname="accept" @onsubmit="AcceptAsync" hidden></form>
+        <form method="post" @formname="look" @onsubmit="LookAsync" class="fields sec">
+            <AntiforgeryToken />
+            <label>The part of your link behind the #<input name="Token" autocomplete="off" required data-token /></label>
+            <button class="go">Go on</button>
+        </form>
+    }
+    else
+    {
+        <form method="post" @formname="look" @onsubmit="LookAsync" hidden></form>
+        <form method="post" @formname="accept" @onsubmit="AcceptAsync" class="fields sec">
+            <AntiforgeryToken />
+            <input type="hidden" name="Secret" value="@secret" />
+            @if (invitation.Id is null)
+            {
+                <p class="text">You become the first administrator.</p>
+                <label>Name of your account, such as anna<input name="Account" value="@Account" autocomplete="username" autocapitalize="none" spellcheck="false" required /></label>
+                <label>What people call you<input name="FullName" value="@FullName" autocomplete="name" /></label>
+                <label>Mail address, if you want to hear about tasks<input type="email" name="Email" value="@Email" autocomplete="email" /></label>
+            }
+            else
+            {
+                <p class="text">Choose a password for your account <strong>@invitation.Id</strong>.</p>
+                <input class="hidden" name="username" value="@invitation.Id" autocomplete="username" tabindex="-1" aria-hidden="true" />
+            }
+            <label>Password, at least @Passwords.Shortest characters<input type="password" name="Password" minlength="@Passwords.Shortest" maxlength="@Passwords.Longest" autocomplete="new-password" required /></label>
+            <label>The same again<input type="password" name="Again" autocomplete="new-password" required /></label>
+            <button class="go">Save and sign in</button>
+        </form>
+    }
+</div>
+
+@code {
+    private Invitation? invitation;
+    private string? secret;
+    private string? wrong;
+
+    [CascadingParameter]
+    private HttpContext Http { get; set; } = null!;
+
+    [SupplyParameterFromForm(FormName = "look")]
+    private string? Token { get; set; }
+
+    [SupplyParameterFromForm(FormName = "accept")]
+    private string? Secret { get; set; }
+
+    [SupplyParameterFromForm(FormName = "accept")]
+    private string? Account { get; set; }
+
+    [SupplyParameterFromForm(FormName = "accept")]
+    private string? FullName { get; set; }
+
+    [SupplyParameterFromForm(FormName = "accept")]
+    private string? Email { get; set; }
+
+    [SupplyParameterFromForm(FormName = "accept")]
+    private string? Password { get; set; }
+
+    [SupplyParameterFromForm(FormName = "accept")]
+    private string? Again { get; set; }
+
+    private async Task LookAsync()
+    {
+        // Somebody may have copied the whole link.
+        secret = Token?.Trim().Split('#')[^1] ?? string.Empty;
+        invitation = Settings.Accounts ? await Store.InvitationAsync(secret, Time.GetUtcNow(), Http.RequestAborted) : null;
+        wrong = invitation is null ? Passwords.UsedLink.Text : null;
+    }
+
+    private async Task AcceptAsync()
+    {
+        Token = Secret;
+        await LookAsync();
+        if (invitation is null)
+        {
+            return;
+        }
+
+        if (Password != Again)
+        {
+            wrong = "The two passwords aren't the same.";
+            return;
+        }
+
+        var (person, refused) = await Passwords.AcceptAsync(new AcceptRequest(secret!, Password ?? string.Empty, Account, FullName, string.IsNullOrWhiteSpace(Email) ? null : Email), Http.RequestAborted);
+        if (person is null || await Sessions.StartAsync(person, SignInSettings.PasswordWay, true, Http.RequestAborted) is not { } session)
+        {
+            wrong = refused?.Text ?? Passwords.UsedLink.Text;
+            return;
+        }
+
+        await Microsoft.AspNetCore.Authentication.AuthenticationHttpContextExtensions.SignInAsync(Http, Sessions.Scheme, session);
+        Nav.NavigateTo("/");
+    }
+}

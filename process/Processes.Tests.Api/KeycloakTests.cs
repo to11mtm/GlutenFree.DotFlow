@@ -97,11 +97,11 @@ public sealed class KeycloakTests : IAsyncLifetime
 
         // Somebody else has a link that was meant for her browser.
         using var thief = this.Browser();
-        (await thief.GetAsync(callback)).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        (await thief.GetAsync(callback)).Headers.Location!.OriginalString.Should().Be("/sign-in?problem=failed");
         (await thief.Get("api/v1/me")).Status.Should().Be(401);
         using (var twice = await anna.GetAsync(callback))
         {
-            twice.StatusCode.Should().Be(HttpStatusCode.Unauthorized, "and it works once");
+            twice.Headers.Location!.OriginalString.Should().Be("/sign-in?problem=failed", "and it works once");
         }
 
         using var eve = this.Browser();

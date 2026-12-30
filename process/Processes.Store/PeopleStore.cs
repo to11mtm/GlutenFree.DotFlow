@@ -180,6 +180,13 @@ public sealed class PeopleStore(ProcessesDatabase database, string tenant)
         return await WithGroupsAsync(db, tenant, [.. found.Values.Take(limit)], ct).ConfigureAwait(false);
     });
 
+    /// <summary>Lists the groups that an administrator gave to somebody.</summary>
+    /// <param name="person">Who.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns>The groups.</returns>
+    public Task<List<GroupRef>> GivenGroupsAsync(PersonRef person, CancellationToken ct = default) => database.ReadAsync(async db =>
+        (await db.PersonGroups.Where(g => g.Tenant == tenant && g.Provider == person.Provider && g.Id == person.Id && g.Given).OrderBy(g => g.GroupId).ToListAsync(ct).ConfigureAwait(false)).ConvertAll(g => new GroupRef(g.GroupProvider, g.GroupId)));
+
     /// <summary>Finds those who stand in for some people now.</summary>
     /// <param name="absent">The people.</param>
     /// <param name="now">The time.</param>

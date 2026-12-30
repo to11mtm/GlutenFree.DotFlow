@@ -56,6 +56,11 @@ public sealed class TestServer : WebApplicationFactory<Program>
     /// <summary>Gets the clock of the server.</summary>
     internal TestTime Time { get; } = new();
 
+    /// <summary>Gets a setting that it was started with.</summary>
+    /// <param name="name">The setting.</param>
+    /// <returns>The value.</returns>
+    internal string Setting(string name) => this.settings[name];
+
     internal ProcessesDatabase Database => this.Services.GetRequiredService<ProcessesDatabase>();
 
     /// <summary>Signs in as a system.</summary>
@@ -114,7 +119,7 @@ public sealed class TestServer : WebApplicationFactory<Program>
         {
             if (this.IsEnabled(logLevel))
             {
-                (logLevel == LogLevel.Warning ? warnings : errors).Enqueue(formatter(state, exception));
+                (logLevel == LogLevel.Warning ? warnings : errors).Enqueue($"{formatter(state, exception)} {exception}");
             }
         }
 

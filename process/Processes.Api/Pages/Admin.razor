@@ -1,0 +1,71 @@
+﻿@page "/admin"
+@attribute [Authorize(Policy = Access.Administrator)]
+@inject TaskDesk Desk
+@inject PendingWork Work
+@inject TimeProvider Time
+@inject NavigationManager Nav
+
+<PageTitle>What needs help</PageTitle>
+<div class="top"><h1>@(stuck.Tasks.Count + given.Count == 0 ? "Nothing needs help" : "What needs help")</h1><AdminMenu Page="work" /></div>
+<section class="card">
+    <h2>Nobody can decide these</h2>
+    <p class="s">Everybody who was asked left, or isn't asked any more. Open one, and look up again who decides. If its type still names the wrong people, publish a new version first.</p>
+    @if (stuck.Tasks.Count == 0) {<p class="empty">There are none.</p>}
+    <TaskLines Tasks="stuck.Tasks" />
+</section>
+<section class="card">
+    <h2>These couldn't be sent</h2>
+    <p class="s">Answers to systems and mails to people that were tried long enough, or where trying again doesn't help. Find the reason first.</p>
+    @if (given.Count == 0)
+    {
+        <p class="empty">There are none.</p>
+        <form method="post" @formname="again" @onsubmit="AgainAsync" hidden></form>
+    }
+    else
+    {
+        <form method="post" @formname="again" @onsubmit="AgainAsync">
+            <AntiforgeryToken />
+            <div class="scroll" tabindex="0" role="region" aria-label="What couldn't be sent">
+                <table>
+                    <thead><tr><th scope="col">Task</th><th scope="col">What</th><th scope="col">Why not</th><th scope="col">Since</th><th scope="col">Tries</th><th scope="col"><span class="hidden">Again</span></th></tr></thead>
+                    <tbody>
+                        @foreach (var (message, error) in given)
+                        {
+                            <tr>
+                                <td><a href="/tasks/@message.Task">Open</a></td>
+                                <td>@(message.Json.Contains("\"outcome\"", StringComparison.OrdinalIgnoreCase) ? "Answer" : "Mail")</td>
+                                <td>@error</td><td><When At="message.CreatedAt" /></td><td>@message.Attempt</td>
+                                <td><button name="Message" value="@message.Id">Try again</button></td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </form>
+    }
+</section>
+
+@code {
+    private TaskList stuck = new([], null);
+    private List<(OutgoingMessage Message, string? Error)> given = [];
+
+    [CascadingParameter]
+    private HttpContext Http { get; set; } = null!;
+
+    [SupplyParameterFromForm(FormName = "again")]
+    private Guid Message { get; set; }
+
+    private string Tenant => Http.User.FindFirstValue(Access.TenantClaim)!;
+
+    protected override async Task OnInitializedAsync()
+    {
+        stuck = TaskList.Of(await Desk.Tasks(Http.User).StuckAsync(200, null, Http.RequestAborted));
+        given = await Work.GivenUpAsync(Tenant, 200, Http.RequestAborted);
+    }
+
+    private async Task AgainAsync()
+    {
+        await Work.AgainAsync(Tenant, Message, Time.GetUtcNow(), Http.RequestAborted);
+        Nav.NavigateTo("/admin");
+    }
+}

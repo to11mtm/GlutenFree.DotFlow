@@ -4,19 +4,24 @@
 
 namespace Processes.Api.SignIn;
 
+using System.Linq;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.Options;
 using Processes.Core;
 using Processes.Store;
 
 /// <summary>Accounts with a password, for those without another way to sign in.</summary>
-internal sealed partial class Passwords(SignInStore store, Settings settings, TimeProvider time)
+internal sealed partial class Passwords(SignInStore store, Sessions sessions, Settings settings, SignInSettings signIn, TimeProvider time)
 {
     public const int Shortest = 12;
     public const int Longest = 200;
+
+    /// <summary>What is said about a link that doesn't work any more.</summary>
+    public static readonly Refused UsedLink = new(404, "notFound", "This link was used, or is too old. Ask for a new one.");
 
     // PBKDF2 with SHA-512; the number of rounds is what OWASP recommends for it.
     private readonly PasswordHasher<object> hasher = new(Options.Create(new PasswordHasherOptions { IterationCount = 210_000 }));
@@ -60,6 +65,69 @@ internal sealed partial class Passwords(SignInStore store, Settings settings, Ti
 
         var better = replaceWith is not null ? this.Hash(replaceWith) : result == PasswordVerificationResult.SuccessRehashNeeded ? this.Hash(password) : null;
         return await store.PasswordWasRightAsync(settings.Tenant, id, hash, better, ct) ? new PersonRef(SignInStore.Local, id) : null;
+    }
+
+    /// <summary>Uses an invitation: somebody chooses their password.</summary>
+    /// <param name="request">What they chose.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns>Who they are, or why it isn't possible.</returns>
+    public async Task<(PersonRef? Person, Refused? Refused)> AcceptAsync(AcceptRequest request, CancellationToken ct)
+    {
+        var now = time.GetUtcNow();
+        if (await store.InvitationAsync(request.Token, now, ct) is not { } invitation)
+        {
+            return (null, UsedLink);
+        }
+
+        KnownPerson? first = null;
+        var account = invitation.Id ?? request.Account?.Trim().ToLowerInvariant() ?? string.Empty;
+        if (invitation.Id is null)
+        {
+            if (!IsName(account))
+            {
+                return (null, Refused.Invalid("The name of the account can have small letters, digits and . _ @ -, such as anna."));
+            }
+
+            if (request.Email is not null && !MimeKit.MailboxAddress.TryParse(request.Email, out _))
+            {
+                return (null, Refused.Invalid("The mail address isn't one."));
+            }
+
+            var group = signIn.Administrators.FirstOrDefault(g => g.Provider == SignInStore.Local);
+            first = new KnownPerson(new Seat(new PersonRef(SignInStore.Local, account), group is null ? [] : [group]), string.IsNullOrWhiteSpace(request.Name) ? account : request.Name.Trim(), request.Email);
+        }
+
+        return ProblemOf(account, request.Password) is { } problem ? (null, new Refused(422, "weakPassword", problem))
+            : await store.AcceptAsync(request.Token, first, this.Hash(request.Password), now, ct) is { } person ? (person, null)
+            : (null, new Refused(409, "notPossible", "This link was used, or there is somebody with this name."));
+    }
+
+    /// <summary>Changes the password of whoever is signed in, and ends their other sessions: whoever knew the old one could still be signed in.</summary>
+    /// <param name="http">The request.</param>
+    /// <param name="old">The old password.</param>
+    /// <param name="replacement">The new one.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns>Why not; <c>null</c>: it is done.</returns>
+    public async Task<Refused?> ChangeAsync(HttpContext http, string old, string replacement, CancellationToken ct)
+    {
+        var person = http.User.Actor().Person;
+        if (!http.User.HasClaim(Access.WayClaim, SignInSettings.PasswordWay))
+        {
+            return Refused.Invalid("You don't sign in with a password here.");
+        }
+
+        if (ProblemOf(person.Id, replacement) is { } problem)
+        {
+            return new Refused(422, "weakPassword", problem);
+        }
+
+        if (await this.CheckAsync(person.Id, old, replacement, ct) is null)
+        {
+            return new Refused(422, "wrongPassword", "The old password isn't right, or there were too many tries.");
+        }
+
+        await sessions.EndOthersAsync(http);
+        return null;
     }
 
     [GeneratedRegex(@"\A[a-z0-9][a-z0-9._@-]{0,99}\z", RegexOptions.CultureInvariant)]

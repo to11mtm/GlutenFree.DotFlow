@@ -56,11 +56,12 @@ internal static class Sso
                 return Task.CompletedTask;
             },
             OnTicketReceived = c => ReceivedAsync(c, sso),
-            OnRemoteFailure = async c =>
+            OnRemoteFailure = c =>
             {
                 c.HttpContext.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(Sso)).LogWarning(c.Failure, "Signing in with {Provider} failed", sso.Name);
                 c.HandleResponse();
-                await Problems.SignInFailed("Signing in didn't work. Try again; the log of the server says why.").ExecuteAsync(c.HttpContext);
+                c.Response.Redirect(SignInProblems.Page(SignInProblems.Failed));
+                return Task.CompletedTask;
             },
         };
     });
@@ -73,13 +74,13 @@ internal static class Sso
     {
         if (user.FindFirstValue(sso.IdClaim) is not { Length: > 0 and < 200 } id)
         {
-            return (null, false, $"The sign-in server didn't send \"{sso.IdClaim}\".");
+            return (null, false, SignInProblems.Unknown);
         }
 
         // Entra ID sends a pointer instead of the groups when there are too many. Going on would look as if they were in none.
         if (user.FindFirst("_claim_names")?.Value.Contains($"\"{sso.GroupsClaim}\"", StringComparison.Ordinal) == true || user.HasClaim(c => c.Type == "hasgroups"))
         {
-            return (null, false, "You are in too many groups for the sign-in server to send them. An administrator can limit them to those of this application.");
+            return (null, false, SignInProblems.Groups);
         }
 
         var groups = user.FindAll(sso.GroupsClaim).Select(c => c.Value).Where(g => g.Length is > 0 and < 200).Distinct().Select(g => new GroupRef(sso.Name, g)).ToList();
@@ -101,6 +102,6 @@ internal static class Sso
         }
 
         context.HandleResponse();
-        await Problems.SignInFailed(problem ?? "You can't sign in here any more. Ask an administrator.").ExecuteAsync(context.HttpContext);
+        context.Response.Redirect(SignInProblems.Page(problem ?? SignInProblems.Off));
     }
 }
