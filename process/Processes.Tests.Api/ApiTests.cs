@@ -40,13 +40,22 @@ public sealed class ApiTests : IAsyncDisposable
     [Fact]
     public async Task EveryRoute_HasARule_AndRefusesStrangers()
     {
-        string[] open = ["/health/live", "/health/ready"];
-        var client = this.server.CreateClient();
+        string[] open =
+        [
+            "/health/live", "/health/ready", "/api/v1/sign-in", "/api/v1/sign-in/password", "/api/v1/sign-in/invitation", "/api/v1/sign-in/invitation/accept",
+            "/sign-in", "/welcome", "/problem/{Code:int}", Processes.Api.Pages.Site.CssPath, Processes.Api.Pages.Site.JsPath,
+        ];
+        var client = this.server.CreateClient(new() { AllowAutoRedirect = false });
         var routes = this.server.Services.GetRequiredService<EndpointDataSource>().Endpoints.OfType<RouteEndpoint>().ToList();
-        routes.Should().HaveCountGreaterThan(18);
+        routes.Should().HaveCountGreaterThan(55);
         foreach (var route in routes)
         {
             var path = "/" + route.RoutePattern.RawText!.Trim('/');
+            if (path == "/_framework/opaque-redirect")
+            {
+                continue; // Blazor's own. It only goes to addresses that this server encrypted.
+            }
+
             var anonymous = route.Metadata.GetMetadata<IAllowAnonymous>() is not null;
             anonymous.Should().Be(open.Contains(path), $"{path} is open on purpose or not at all");
             if (anonymous)
@@ -56,7 +65,15 @@ public sealed class ApiTests : IAsyncDisposable
 
             route.Metadata.GetOrderedMetadata<IAuthorizeData>().Should().Contain(a => a.Policy != null, $"{path} needs a rule");
             var method = route.Metadata.GetMetadata<HttpMethodMetadata>()!.HttpMethods[0];
-            var (status, _) = await client.SendAsync(new HttpMethod(method), path.Replace("{id:guid}", Guid.NewGuid().ToString(), StringComparison.Ordinal).Replace("{name}", "x", StringComparison.Ordinal), method == "GET" ? null : new { });
+            path = path.Replace("{id:guid}", Guid.NewGuid().ToString(), StringComparison.OrdinalIgnoreCase);
+            if (!path.StartsWith("/api/", StringComparison.Ordinal))
+            {
+                using var page = await client.SendAsync(new HttpRequestMessage(new HttpMethod(method), path));
+                ((int)page.StatusCode, page.Headers.Location?.OriginalString.Split('?')[0]).Should().Be((302, "/sign-in"), $"{method} {path}");
+                continue;
+            }
+
+            var (status, _) = await client.SendAsync(new HttpMethod(method), path.Replace("{name}", "x", StringComparison.Ordinal).Replace("{person}", "local:x", StringComparison.Ordinal), method == "GET" ? null : new { });
             status.Should().Be(401, $"{method} {path}");
         }
     }

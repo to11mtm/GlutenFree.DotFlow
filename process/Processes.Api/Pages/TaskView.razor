@@ -1,0 +1,228 @@
+﻿@page "/tasks/{Id:guid}"
+@attribute [Authorize(Policy = Access.Person)]
+@inject TaskDesk Desk
+@inject TimeProvider Time
+@inject NavigationManager Nav
+
+@if (task is null)
+{
+    @* The page for 404 says it. *@
+    return;
+}
+
+<PageTitle>@task.Title</PageTitle>
+<div class="two">
+    <aside aria-label="Waiting for you"><TaskLines Tasks="others" Shown="Id" /></aside>
+    <article class="card">
+        <p class="s">@task.TypeTitle</p>
+        <h1>@task.Title</h1>
+        <p class="s">
+            @if (task.Status == "open" && task.DueAt is { } due)
+            {
+                var (text, late) = Words.Due(due, Time.GetUtcNow());
+                <span class="@(late ? "late" : null)">@text</span><text> · </text>
+            }
+            else
+            {
+                <text>@Words.Status(task.Status)@(task.Outcome is null ? null : ": " + Answer(task.Outcome)) · </text>
+            }
+            @if (task.AskedBy is not null) {<text>@name(task.AskedBy) asked </text>} else {<text>asked </text>}<When At="task.CreatedAt" />
+            @if (task.Need > 1) {<text> · @task.Agreed of @task.Need agreed</text>}
+        </p>
+        <Blocks Parts="task.Page" />
+        @if (task.Values is { } values)
+        {
+            <section class="sec">
+                <h2>Not everything could be shown</h2>
+                <p class="s">This is what was sent. It counts too.</p>
+                <pre>@System.Text.Json.JsonSerializer.Serialize(values, Pretty)</pre>
+            </section>
+        }
+
+        @* The forms lead here, so that a message about them is seen, also on a phone. *@
+        <section class="decide" id="answer" aria-label="Your answer">
+            <Wrong Text="@wrong" />
+            @if (Said is "same" or "refreshed") {<p class="note" role="status">@(Said == "same" ? "It was looked up. The same people decide." : "It was looked up, and others decide now.")</p>}
+            @if (task.Answers.Count > 0)
+            {
+                <form method="post" action="@(Http.Request.Path + Http.Request.QueryString)#answer" @formname="answer" @onsubmit="AnswerAsync">
+                    <AntiforgeryToken />
+                    <input type="hidden" name="Content" value="@task.Content" />
+                    @if (places.Count == 1 && places[0] != Me)
+                    {
+                        <p class="note">You decide for @name(places[0]).</p>
+                        <input type="hidden" name="For" value="@places[0]" />
+                    }
+                    else if (places.Count > 1)
+                    {
+                        <label class="text">For whom do you decide?
+                            <select name="For">@foreach (var p in places) {<option value="@p" selected="@(p == For)">@(p == Me ? "Myself" : name(p))</option>}</select>
+                        </label>
+                    }
+                    <label>@(task.Answers.Any(a => a.NeedsReason) ? $"A reason, needed for: {string.Join(", ", task.Answers.Where(a => a.NeedsReason).Select(a => a.Text))}" : "A comment, if you like")
+                        <textarea name="Comment" maxlength="4000">@Comment</textarea>
+                    </label>
+                    <div class="row">
+                        @foreach (var a in task.Answers) {<button name="Outcome" value="@a.Key" class="@(a.Agrees ? "go" : "no")">@a.Text</button>}
+                    </div>
+                </form>
+            }
+            else
+            {
+                @* Somebody may still have the page with the buttons open. Without a form of this name, their answer would only be an error. *@
+                <form method="post" @formname="answer" @onsubmit="AnswerAsync" hidden></form>
+                <form method="post" @formname="hand" @onsubmit="HandOverAsync" hidden></form>
+                @if (task.Status == "open" && task.WhyNot is not null)
+                {
+                    <p class="text">@task.WhyNot</p>
+                }
+            }
+
+            @if (task.Answers.Count > 0)
+            {
+                <details open="@(Find is not null)">
+                    <summary>Hand it to somebody else</summary>
+                    <form method="get" action="/tasks/@(Id)#answer" class="row" role="search">
+                        <label>Name<input name="find" value="@Find" minlength="2" required autocomplete="off" /></label>
+                        <button>Search</button>
+                    </form>
+                    @if (Find is not null)
+                    {
+                        <form method="post" action="@(Http.Request.Path + Http.Request.QueryString)#answer" @formname="hand" @onsubmit="HandOverAsync">
+                            <AntiforgeryToken />
+                            @if (found.Count == 0) {<p class="s" role="status">Nobody has this name.</p>}
+                            <div class="row">@foreach (var p in found) {<button name="To" value="@Names.Of(p.Seat.Person)">Hand it to @p.Name <small>@p.Seat.Person.Id</small></button>}</div>
+                        </form>
+                    }
+                </details>
+            }
+            <details>
+                <summary>Write something without deciding</summary>
+                <form method="post" action="@(Http.Request.Path + Http.Request.QueryString)#answer" @formname="comment" @onsubmit="CommentAsync">
+                    <AntiforgeryToken />
+                    <label>Everybody who sees this task can read it<textarea name="Text" maxlength="4000" required>@Text</textarea></label>
+                    <div class="row"><button>Save</button></div>
+                </form>
+            </details>
+            @if (mayRefresh)
+            {
+                <details>
+                    <summary>The wrong people are asked</summary>
+                    <form method="post" action="@(Http.Request.Path + Http.Request.QueryString)#answer" @formname="refresh" @onsubmit="RefreshAsync">
+                        <AntiforgeryToken />
+                        <p class="text">It is looked up again who decides, with the newest rules. What is decided stays the same.</p>
+                        <button>Look up again who decides</button>
+                    </form>
+                </details>
+            }
+        </section>
+
+        <section class="sec">
+            <h2>What happened</h2>
+            <ol class="log">
+                @foreach (var line in task.History.Reverse())
+                {
+                    <li><When At="line.At" /><div>@Words.History(line, name, Answer)@if (line.Text is not null && line.What is not "people-refreshed") {<q>@line.Text</q>}</div></li>
+                }
+            </ol>
+        </section>
+    </article>
+</div>
+
+@code {
+    private static readonly System.Text.Json.JsonSerializerOptions Pretty = new() { WriteIndented = true };
+
+    private TaskForPerson? task;
+    private IReadOnlyList<TaskSummary> others = [];
+    private IReadOnlyList<string> places = [];
+    private List<KnownPerson> found = [];
+    private Dictionary<string, string> answers = [];
+    private Func<string?, string> name = i => i ?? string.Empty;
+    private bool mayRefresh;
+    private string? wrong;
+
+    [CascadingParameter]
+    private HttpContext Http { get; set; } = null!;
+
+    [Parameter]
+    public Guid Id { get; set; }
+
+    [SupplyParameterFromQuery(Name = "find")]
+    private string? Find { get; set; }
+
+    [SupplyParameterFromQuery(Name = "said")]
+    private string? Said { get; set; }
+
+    [SupplyParameterFromForm(FormName = "answer")]
+    private string? Outcome { get; set; }
+
+    [SupplyParameterFromForm(FormName = "answer")]
+    private string? Content { get; set; }
+
+    [SupplyParameterFromForm(FormName = "answer")]
+    private string? Comment { get; set; }
+
+    [SupplyParameterFromForm(FormName = "answer")]
+    private string? For { get; set; }
+
+    [SupplyParameterFromForm(FormName = "hand")]
+    private string? To { get; set; }
+
+    [SupplyParameterFromForm(FormName = "comment")]
+    private string? Text { get; set; }
+
+    private string Me => Names.Of(Http.User.Actor().Person);
+
+    protected override Task OnInitializedAsync() => LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        var (user, ct) = (Http.User, Http.RequestAborted);
+        if (await Desk.FindAsync(user, Id, ct) is not { } stored)
+        {
+            task = null;
+            Http.Response.StatusCode = StatusCodes.Status404NotFound;
+            return;
+        }
+
+        task = await Desk.ShowAsync(user, stored, ct);
+        answers = await Desk.AnswersAsync(user, stored, ct);
+        places = [.. Desk.Places(user, stored).Select(Names.Of)];
+        mayRefresh = task.Status == "open" && TaskDesk.MayRefresh(user, stored);
+        others = TaskList.Of(await Desk.Tasks(user).InboxAsync(user.Actor(), 20, null, ct)).Tasks;
+        name = await Words.NamesAsync(Desk.People(user), task.History.SelectMany(h => new[] { h.By, h.For }).Append(task.AskedBy).Concat(places), ct);
+        if (Find?.Trim() is { Length: >= 2 } part)
+        {
+            found = await Desk.People(user).ListAsync(20, part, false, ct);
+            found.RemoveAll(p => p.Seat.Person == user.Actor().Person);
+        }
+    }
+
+    private string Answer(string? key) => key is null ? string.Empty : answers.GetValueOrDefault(key, key);
+
+    private async Task AnswerAsync() => await AfterAsync(await Desk.AnswerAsync(Http.User, Id, new AnswerRequest(Outcome ?? string.Empty, Content ?? string.Empty, string.IsNullOrWhiteSpace(Comment) ? null : Comment, string.IsNullOrEmpty(For) ? null : For), Http.RequestAborted), "/?said=answered");
+
+    private async Task HandOverAsync() => await AfterAsync(await Desk.HandOverAsync(Http.User, Id, To ?? string.Empty, Http.RequestAborted), "/?said=handed-over");
+
+    private async Task CommentAsync() => await AfterAsync(await Desk.CommentAsync(Http.User, Id, Text ?? string.Empty, Http.RequestAborted), $"/tasks/{Id}");
+
+    private async Task RefreshAsync()
+    {
+        var done = await Desk.RefreshAsync(Http.User, Id, Http.RequestAborted);
+        await AfterAsync(done, $"/tasks/{Id}?said={(done.Task?.History.Count == task?.History.Count ? "same" : "refreshed")}");
+    }
+
+    // Afterwards the browser loads a page anew, so that loading it again doesn't send the answer again.
+    private async Task AfterAsync(Done done, string to)
+    {
+        if (done.Task is not null)
+        {
+            Nav.NavigateTo(to);
+            return;
+        }
+
+        // Somebody else may have been faster: show it as it is now, and keep what was typed.
+        wrong = done.Refused?.Text;
+        await LoadAsync();
+    }
+}

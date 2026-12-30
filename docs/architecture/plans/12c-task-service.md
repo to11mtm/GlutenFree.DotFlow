@@ -1,6 +1,6 @@
 # Plan 12, milestone 1: the task service
 
-**Status:** accepted with changes by the owner, 2026-12-27 (see [Decisions](#decisions)). S1 (templates), S2 (rules), S3 (store) and S4 (API) are built. It proves [cases 1 and 2](12a-cases-and-products.md#the-cases), import and
+**Status:** accepted with changes by the owner, 2026-12-27 (see [Decisions](#decisions)). S1 (templates), S2 (rules), S3 (store), S4 (API), S5 (workers), S6 (sign-in), S7 (pages) and S8 (start with one command) are built. It proves [cases 1 and 2](12a-cases-and-products.md#the-cases), import and
 release approval, with DotFlow unchanged. Decisions D1 to D10 of [plan 12](12-process-engine-solution.md#architecture) apply.
 
 ## Goal
@@ -184,7 +184,7 @@ erDiagram
     }
     outbox {
         uuid id
-        text kind "answer or mail"
+        text kind "answer, mail or mail-to"
         timestamptz next_at
         int attempts
     }
@@ -218,8 +218,8 @@ of migrations, and one class knows which database it is. The log says at the sta
 | --- | --- |
 | `202` or `200` | Delivered |
 | `410` | The run is over: noted on the task, "nobody was waiting any more" |
-| `404`, `400` | Given up, shown to administrators |
-| Anything else, or nothing | Again after 5 seconds, then twice as long each time up to an hour, for 7 days. Then as above |
+| `404`, `400`, any other `3xx` or `4xx` | Given up, shown to administrators |
+| `408`, `429`, `5xx`, or nothing | Again after 5 seconds, then twice as long each time up to an hour, for 7 days. Then as above |
 
 - **Only to allowed addresses.** The administrator lists the beginnings that may be used. Otherwise a caller could make the server call anything.
 - The address is a secret: stored encrypted, never shown, not in events or logs.
@@ -237,7 +237,7 @@ of migrations, and one class knows which database it is. The log says at the sta
 
 ### Sign-in
 
-All of these, and several at the same time:
+All of these, and several at the same time, except "none" beside another one. How it was built: [sign-in.md](../../../process/sign-in.md)
 
 | Kind | How | Groups |
 | --- | --- | --- |
@@ -250,7 +250,7 @@ All of these, and several at the same time:
 - **None is for trying it out and closed test networks.** It has to be switched on by name, is never the default, and shows a banner. Every answer is
   stored as *not verified*, and strict mode can't be switched on with it. Unless it is allowed explicitly, it only answers on the computer itself.
 - Whether somebody was verified is part of each answer, so a later change of the sign-in doesn't make old answers look better than they were.
-- People keep their identity as provider and id. Somebody who moves from a built-in account to SSO is linked by an administrator, which is an event too.
+- People keep their identity as provider and id. Somebody who moves from a built-in account to SSO is linked by an administrator, which is an event too. *(Not built yet.)*
 
 ## Pages
 
@@ -279,12 +279,12 @@ phone. The e-mail has the summary and a link; deciding needs signing in.
 | **S2** ✅ | Core: commands, events and all rules above ([Processes.Core](../../../process/README.md)). No database | 10,000 random tasks keep every promise; breaking any of 16 rules is noticed; stored events are read |
 | **S3** ✅ | Store: events, lists, outbox, timers, on Postgres and SQLite ([how it works](../../../process/store.md)) | The same contract tests on both; 20 people answer at once and exactly the right number counts; killed between any two steps, nothing is lost |
 | **S4** ✅ | API: tasks, types, refresh, keys for systems, and what people do ([how to use it](../../../process/api.md)) | No route without a rule, checked by a test. A second call with the same key makes no second task |
-| S5 | Workers: answers, mails, reminders | DotFlow in a test gets each answer, also when either side is killed |
-| S6 | Sign-in, and who stands in for whom: none, built-in accounts, OpenID Connect; then Active Directory | No route without a rule, checked by a test as in DotFlow |
-| S7 | Pages | The mock-up's tasks 1, 2 and 6 can be done, by keyboard too |
-| S8 | One command without Docker (SQLite) and one with it (Postgres), with cases 1 and 2 as examples; user docs | Somebody new approves an import within ten minutes |
+| **S5** ✅ | Workers: answers, mails, reminders ([how they work](../../../process/work.md)) | DotFlow in a test gets each answer, also when either side is killed |
+| **S6** ✅ | [Sign-in](../../../process/sign-in.md), and who stands in for whom: none, built-in accounts, OpenID Connect; then Active Directory | No route without a rule, checked by a test as in DotFlow |
+| **S7** ✅ | [Pages](../../../process/pages.md) | The mock-up's tasks 1, 2 and 6 can be done, by keyboard too |
+| **S8** ✅ | [One command](../../../process/start.md) without Docker (SQLite) and one with it (Postgres), with cases 1 and 2 as examples; user docs | Somebody new approves an import within ten minutes |
 
-After S6 it can be used without pages, through the API. Each step is a pull request of its own.
+Each step is a pull request of its own.
 
 ## Not in this milestone
 

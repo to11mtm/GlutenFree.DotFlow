@@ -36,6 +36,10 @@ public sealed class TestServer : WebApplicationFactory<Program>
         {
             ["Types:Folder"] = Path.Combine(AppContext.BaseDirectory, "types"),
             ["Answers:Allowed:0"] = "https://dotflow.example/api/v1/signals/",
+
+            // A test says when work is done. Otherwise it would wait, and sometimes not long enough.
+            ["Work:Enabled"] = "false",
+            ["SignIn:TriesPerMinute"] = "100000",
         };
         foreach (var (name, value) in settings)
         {
@@ -45,6 +49,17 @@ public sealed class TestServer : WebApplicationFactory<Program>
 
     /// <summary>Gets what the server logged as an error.</summary>
     internal ConcurrentQueue<string> Errors { get; } = new();
+
+    /// <summary>Gets what the server warned about.</summary>
+    internal ConcurrentQueue<string> Warnings { get; } = new();
+
+    /// <summary>Gets the clock of the server.</summary>
+    internal TestTime Time { get; } = new();
+
+    /// <summary>Gets a setting that it was started with.</summary>
+    /// <param name="name">The setting.</param>
+    /// <returns>The value.</returns>
+    internal string Setting(string name) => this.settings[name];
 
     internal ProcessesDatabase Database => this.Services.GetRequiredService<ProcessesDatabase>();
 
@@ -61,7 +76,7 @@ public sealed class TestServer : WebApplicationFactory<Program>
         return client;
     }
 
-    /// <summary>Signs in as a person. The real ways to sign in come with step S6.</summary>
+    /// <summary>Is a person, without signing in. <see cref="SignInTests"/> has the real ways.</summary>
     /// <param name="person">The person.</param>
     /// <param name="groups">Their groups.</param>
     /// <returns>A client.</returns>
@@ -83,27 +98,28 @@ public sealed class TestServer : WebApplicationFactory<Program>
 
         builder.ConfigureTestServices(services =>
         {
-            services.AddSingleton<ILoggerProvider>(new ErrorLog(this.Errors));
+            services.AddSingleton<ILoggerProvider>(new ErrorLog(this.Errors, this.Warnings));
+            services.AddSingleton<TimeProvider>(this.Time);
             services.AddAuthentication("Either")
-                .AddPolicyScheme("Either", null, o => o.ForwardDefaultSelector = http => http.Request.Headers.ContainsKey("X-Test-Person") ? "TestPerson" : Access.SystemScheme)
+                .AddPolicyScheme("Either", null, o => o.ForwardDefaultSelector = http => http.Request.Headers.ContainsKey("X-Test-Person") ? "TestPerson" : Access.AnyScheme)
                 .AddScheme<AuthenticationSchemeOptions, TestPersonHandler>("TestPerson", null);
         });
     }
 
-    private sealed class ErrorLog(ConcurrentQueue<string> errors) : ILoggerProvider, ILogger
+    private sealed class ErrorLog(ConcurrentQueue<string> errors, ConcurrentQueue<string> warnings) : ILoggerProvider, ILogger
     {
         public ILogger CreateLogger(string categoryName) => this;
 
         public IDisposable? BeginScope<TState>(TState state)
             where TState : notnull => null;
 
-        public bool IsEnabled(LogLevel logLevel) => logLevel >= LogLevel.Error;
+        public bool IsEnabled(LogLevel logLevel) => logLevel >= LogLevel.Warning;
 
         public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
         {
             if (this.IsEnabled(logLevel))
             {
-                errors.Enqueue(formatter(state, exception));
+                (logLevel == LogLevel.Warning ? warnings : errors).Enqueue($"{formatter(state, exception)} {exception}");
             }
         }
 
@@ -125,6 +141,14 @@ public sealed class TestServer : WebApplicationFactory<Program>
     }
 }
 
+/// <summary>A clock that a test sets.</summary>
+internal sealed class TestTime : TimeProvider
+{
+    public DateTimeOffset Now { get; set; } = new(2027, 1, 14, 9, 0, 0, TimeSpan.Zero);
+
+    public override DateTimeOffset GetUtcNow() => this.Now;
+}
+
 /// <summary>Short ways to talk to the server.</summary>
 internal static class Talk
 {
@@ -144,6 +168,8 @@ internal static class Talk
         var text = await response.Content.ReadAsStringAsync();
         return ((int)response.StatusCode, text.Length == 0 ? default : JsonElement.Parse(text));
     }
+
+    public static Task<HttpResponseMessage> SendRawAsync(this HttpClient client, string path, object body) => client.PostAsJsonAsync(path, body);
 
     public static Task<(int Status, JsonElement Body)> Get(this HttpClient client, string path) => client.SendAsync(HttpMethod.Get, path);
 
