@@ -8,6 +8,7 @@ using System.IO;
 using System.Security.Cryptography;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 
@@ -45,6 +46,13 @@ internal static class Site
     /// <returns>A task.</returns>
     public static Task ProtectAsync(HttpContext http, RequestDelegate next)
     {
+        // The page about a problem is only shown. After a form it would otherwise look for that form, and say 400 to everything.
+        if (http.Request.Path.StartsWithSegments("/problem", StringComparison.OrdinalIgnoreCase)
+            && (http.Features.Get<IStatusCodeReExecuteFeature>() is not null || http.Features.Get<IExceptionHandlerPathFeature>() is not null))
+        {
+            http.Request.Method = HttpMethods.Get;
+        }
+
         var headers = http.Response.Headers;
         headers.ContentSecurityPolicy = "default-src 'none'; style-src 'self'; script-src 'self'; img-src data:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'";
         headers.XFrameOptions = "DENY";
