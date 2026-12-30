@@ -90,7 +90,19 @@ public sealed record ExecutionDetailDto(
 /// <param name="Type">The wait's type; null: none.</param>
 /// <param name="MayAnswer">Whether the user may answer it.</param>
 /// <param name="Reason">Why not.</param>
-public sealed record RunWaitDto(string NodeId, DateTimeOffset Since, DateTimeOffset? Deadline, string? Type = null, bool MayAnswer = false, string? Reason = null);
+/// <param name="Question">What an approval asks; null for a plain wait.</param>
+/// <param name="Values">What an approval shows with it.</param>
+/// <param name="IsApproval">Whether the answer has to say yes or no.</param>
+public sealed record RunWaitDto(
+    string NodeId,
+    DateTimeOffset Since,
+    DateTimeOffset? Deadline,
+    string? Type = null,
+    bool MayAnswer = false,
+    string? Reason = null,
+    string? Question = null,
+    JsonElement? Values = null,
+    bool IsApproval = false);
 
 /// <summary>🌸 Phase 3.5.0 — Persisted node-execution record (mirrors <c>NodeExecutionRecordDto</c>)~ ✨.</summary>
 /// <param name="NodeId">The node id.</param>

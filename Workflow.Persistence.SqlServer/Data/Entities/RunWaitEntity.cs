@@ -62,4 +62,9 @@ public class RunWaitEntity
     [Column("answered_by", DataType = DataType.NVarChar, Length = int.MaxValue)]
     [Nullable]
     public string? AnsweredBy { get; set; }
+
+    /// <summary>Gets or sets what an approval asks, encrypted.</summary>
+    [Column("question")]
+    [Nullable]
+    public byte[]? Question { get; set; }
 }

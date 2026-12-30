@@ -61,4 +61,9 @@ public class RunWaitEntity
     [Column("answered_by")]
     [Nullable]
     public string? AnsweredBy { get; set; }
+
+    /// <summary>Gets or sets what an approval asks, encrypted.</summary>
+    [Column("question")]
+    [Nullable]
+    public byte[]? Question { get; set; }
 }

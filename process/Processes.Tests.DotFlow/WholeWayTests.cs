@@ -22,7 +22,7 @@ public abstract class WholeWay : IAsyncLifetime
     // What DotFlow says about a run that it was working on when it was killed: single servers don't continue those (plan 14, "When a server dies").
     private const string KilledWhileRunning = "The process stopped before the result was saved. Some steps may have run.";
 
-    private static readonly Actor Anna = new(new Seat(new PersonRef("local", "anna"), [new GroupRef("local", "data-owners")]), []);
+    private protected static readonly Actor Anna = new(new Seat(new PersonRef("local", "anna"), [new GroupRef("local", "data-owners")]), []);
 
     private readonly DirectoryInfo folder = Directory.CreateTempSubdirectory("processes-dotflow-");
     private readonly HttpClient http = new();
@@ -44,6 +44,7 @@ public abstract class WholeWay : IAsyncLifetime
             ["Persistence:ConnectionString"] = $"Data Source={Path.Combine(this.folder.FullName, "dotflow.db")}",
             ["Signals:PublicUrl"] = "{url}",
             ["Http:Outbound:Default:Mode"] = "Unrestricted",
+            ["Waits:Types:import-approval:Ways:0"] = "address",
         });
         var file = Path.Combine(this.folder.FullName, "processes.db");
         this.Processes = new ServerProgram(ServerProgram.Find("process/Processes.Api", "Processes.Api"), "/api/v1/tasks/x", new Dictionary<string, string>
@@ -177,6 +178,41 @@ public sealed class OneRunTests : WholeWay
         await this.DecideAsync(task, "approve");
         await this.CompletedAsync(run, task, "approve");
         string.Concat(this.Processes.Said).Should().NotContain("/signals/", "the address is a secret");
+    }
+
+    // The approval step does by itself what takes three steps in the other tests.
+    [Theory]
+    [InlineData("approve", "yes")]
+    [InlineData("reject", "no")]
+    public async Task WithTheApprovalStep_TheRunGoesOnTheRightWay_AlsoIfDotFlowWasDownMeanwhile(string outcome, string way)
+    {
+        object Node(string id, string module, object properties) => new { id, moduleId = module, name = id, properties };
+        object Edge(string port, string target) => new { sourceNodeId = "ask", sourcePortName = port, targetNodeId = target, targetPortName = "input" };
+        var values = new { rows = 4212, added = 180, changed = 3995, removed = 37, last = 212, file = "prices.csv", sample = Array.Empty<object>() };
+        var created = await this.PostAsync("/api/v1/workflows", new
+        {
+            name = "one-step-" + outcome,
+            version = "1.0.0",
+            nodes = new[]
+            {
+                Node("ask", "builtin.approval", new { type = "import-approval", question = "Import?", values, askBy = "task", url = this.Processes.Url, bearerToken = this.Key, askedBy = "local:sam", deadline = "2d" }),
+                Node("yes", "builtin.passthrough", new { }),
+                Node("no", "builtin.passthrough", new { }),
+            },
+            connections = new[] { Edge("approved", "yes"), Edge("rejected", "no") },
+        });
+        var run = (await this.PostAsync($"/api/v1/workflows/{created.GetProperty("id").GetGuid()}/execute", new { })).GetProperty("executionId").GetGuid();
+        await this.UntilAsync(run, "Waiting");
+        var task = (await this.Tasks.InboxAsync(Anna)).Lines.Single().Id;
+        await this.DotFlow.KillAsync();
+        await this.DecideAsync(task, outcome);
+        await this.DotFlow.StartAsync();
+
+        await this.UntilAsync(run, "Completed");
+
+        var nodes = (await this.GetAsync($"/api/v1/executions/{run}/nodes")).EnumerateArray().ToDictionary(n => n.GetProperty("nodeId").GetString()!);
+        nodes.Keys.Should().BeEquivalentTo("ask", way);
+        nodes[way].GetProperty("inputs").GetProperty("input").GetProperty("comment").GetString().Should().Be("Because");
     }
 
     [Fact]

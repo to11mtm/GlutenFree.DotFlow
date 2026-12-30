@@ -7,6 +7,7 @@ namespace Workflow.Api.Contracts;
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.Json;
 using Workflow.Persistence.Abstractions;
 
 /// <summary>A wait that can be answered.</summary>
@@ -19,6 +20,9 @@ using Workflow.Persistence.Abstractions;
 /// <param name="CorrelationId">The caller's own reference to the run.</param>
 /// <param name="MayAnswer">Whether whoever asks may answer it now.</param>
 /// <param name="Reason">Why not.</param>
+/// <param name="Question">What an approval asks; null for a plain wait.</param>
+/// <param name="Values">What an approval shows with it.</param>
+/// <param name="IsApproval">Whether the answer has to say yes or no.</param>
 public sealed record WaitDto(
     Guid ExecutionId,
     Guid WorkflowId,
@@ -28,7 +32,10 @@ public sealed record WaitDto(
     DateTimeOffset? Deadline,
     string? CorrelationId,
     bool MayAnswer,
-    string? Reason);
+    string? Reason,
+    string? Question,
+    JsonElement? Values,
+    bool IsApproval);
 
 /// <summary>A type of waits.</summary>
 /// <param name="Id">Its name.</param>

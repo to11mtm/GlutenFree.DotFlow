@@ -160,6 +160,25 @@ public abstract partial class RunWaitStoreContract
     }
 
     [Fact]
+    public async Task AnApprovalsQuestion_IsKept_UntilItIsAnswered_AndListed()
+    {
+        var type = await this.TypeAsync(Role("RefundApprover"));
+        var run = await this.RunAsync();
+        (await this.Waits.GetQuestionAsync(run, Node)).Should().BeNull();
+
+        (await this.Waits.AnnounceAsync(run, Node, type, new byte[] { 1, 2 })).Should().BeTrue();
+        (await this.Waits.AnnounceAsync(run, Node, type, new byte[] { 0, 255, 7 })).Should().BeTrue("it can ask again");
+        await this.Waits.SettleAsync(run, A, Node, timeOut: false, Now, new WaitStart(Now, null, type));
+        await this.ParkAsync(run, null);
+
+        (await this.Waits.GetQuestionAsync(run, Node)).Should().Equal(0, 255, 7);
+        (await this.OpenAsync(run))!.Question.Should().Equal(0, 255, 7);
+        (await this.Waits.SignalAsync(run, Node, Yes, Approver, Now)).Should().Be(SignalResult.StoredForParked);
+        await this.Waits.AnnounceAsync(run, Node, type, new byte[] { 9 });
+        (await this.Waits.GetQuestionAsync(run, Node)).Should().Equal(new byte[] { 0, 255, 7 }, "what was answered stays");
+    }
+
+    [Fact]
     public async Task AWaitIsListedAsSoonAsItBegins_AndUntilItIsOver()
     {
         var type = await this.TypeAsync();

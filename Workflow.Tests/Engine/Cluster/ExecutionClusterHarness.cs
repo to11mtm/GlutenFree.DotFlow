@@ -456,7 +456,10 @@ public sealed class GuardedWaits(IRunWaitStore inner, TestNode node) : IRunWaitS
         return result;
     }
 
-    public Task<bool> AnnounceAsync(Guid executionId, string nodeId, string type, CancellationToken ct = default) => inner.AnnounceAsync(executionId, nodeId, type, ct);
+    public Task<bool> AnnounceAsync(Guid executionId, string nodeId, string type, byte[]? question = null, CancellationToken ct = default)
+        => inner.AnnounceAsync(executionId, nodeId, type, question, ct);
+
+    public Task<byte[]?> GetQuestionAsync(Guid executionId, string nodeId, CancellationToken ct = default) => inner.GetQuestionAsync(executionId, nodeId, ct);
 
     public Task<string?> GetTypeAsync(Guid executionId, string nodeId, CancellationToken ct = default) => inner.GetTypeAsync(executionId, nodeId, ct);
 

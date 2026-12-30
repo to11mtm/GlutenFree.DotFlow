@@ -78,8 +78,10 @@ public static class WaitEndpoints
         }
 
         var by = http.ResolveAnswerer();
+        var approvals = http.RequestServices.GetService<Approvals>();
         return waits.Select(w =>
         {
+            var asked = approvals?.Read(w.Question);
             var refusal = WaitRule.Check(w.Type, w.Type is null ? null : types.GetValueOrDefault(w.Type), by);
             return new WaitDto(
                 w.ExecutionId,
@@ -90,7 +92,10 @@ public static class WaitEndpoints
                 w.Deadline,
                 w.CorrelationId,
                 refusal is null,
-                refusal is { } why ? WaitAnswerService.Explain(why, w.Type, by.Way) : null);
+                refusal is { } why ? WaitAnswerService.Explain(why, w.Type, by.Way) : null,
+                asked?.Question,
+                asked?.Values,
+                w.Question is not null);
         }).ToList();
     }
 

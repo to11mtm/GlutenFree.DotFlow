@@ -388,7 +388,8 @@ public sealed class WaitApiTests : IAsyncLifetime
         => (await client.GetFromJsonAsync<JsonElement>($"/api/v1/executions/{run}/nodes")).EnumerateArray()
             .Single(n => n.GetProperty("nodeId").GetString() == "wait").GetProperty("outputs");
 
-    private sealed class Factory(Dictionary<string, string?> settings) : WebApplicationFactory<Program>
+    // A server where people sign in. The approval tests use it too.
+    internal sealed class Factory(Dictionary<string, string?> settings) : WebApplicationFactory<Program>
     {
         public HttpClient As(string caller)
         {

@@ -27,8 +27,11 @@ public sealed partial class WaitModule : IWorkflowModule
     /// <summary>The setting with the wait's type.</summary>
     public const string TypeProperty = "type";
 
-    private const string DeadlineProperty = "deadline";
-    private const string NoDeadlineProperty = "noDeadline";
+    /// <summary>The setting with the deadline.</summary>
+    internal const string DeadlineProperty = "deadline";
+
+    /// <summary>The setting that turns the deadline off.</summary>
+    internal const string NoDeadlineProperty = "noDeadline";
 
     /// <inheritdoc/>
     public string ModuleId => Id;
@@ -114,7 +117,7 @@ public sealed partial class WaitModule : IWorkflowModule
     {
         ArgumentNullException.ThrowIfNull(configuration);
         var errors = new List<ValidationError>();
-        if (Read(configuration, DateTimeOffset.UtcNow, out _) is { } problem)
+        if (ReadDeadline(configuration, DateTimeOffset.UtcNow, out _) is { } problem)
         {
             errors.Add(new ValidationError("WAIT_DEADLINE", problem, PropertyName: DeadlineProperty));
         }
@@ -127,6 +130,15 @@ public sealed partial class WaitModule : IWorkflowModule
         return errors.Count == 0 ? ValidationResult.Success() : ValidationResult.Failure(errors.ToArray());
     }
 
+    /// <summary>Whether a node waits for an answer: a plain wait or an approval.</summary>
+    /// <param name="node">The node.</param>
+    /// <returns>Whether it does.</returns>
+    public static bool IsWait(NodeDefinition node)
+    {
+        ArgumentNullException.ThrowIfNull(node);
+        return node.ModuleId is Id or ApprovalModule.Id;
+    }
+
     /// <summary>
     /// Reads the type of a wait. It is always read from the workflow itself, so everybody can tell it before the wait begins: the node that
     /// makes its address, the checks before a run, and a server that goes on with a stored run.
@@ -135,8 +147,7 @@ public sealed partial class WaitModule : IWorkflowModule
     /// <returns>The type; <c>null</c> when it has none, or isn't a wait.</returns>
     public static string? TypeOf(NodeDefinition node)
     {
-        ArgumentNullException.ThrowIfNull(node);
-        return node.ModuleId == Id ? SettingOf(node, TypeProperty) : null;
+        return IsWait(node) ? SettingOf(node, TypeProperty) : null;
     }
 
     /// <summary>Lists the waits of a workflow that have a type.</summary>
@@ -161,7 +172,7 @@ public sealed partial class WaitModule : IWorkflowModule
     public Task<ModuleResult> ExecuteAsync(ModuleExecutionContext context, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(context);
-        return Task.FromResult(Read(context.Properties, DateTimeOffset.UtcNow, out var deadline) is { } problem
+        return Task.FromResult(ReadDeadline(context.Properties, DateTimeOffset.UtcNow, out var deadline) is { } problem
             ? ModuleResult.Fail(problem)
             : ModuleResult.WithWait(new WaitRequest(deadline)));
     }
@@ -175,11 +186,12 @@ public sealed partial class WaitModule : IWorkflowModule
             ? TextOf(value)
             : null;
 
-    private static string? TextOf(object? value)
-        => Convert.ToString(value, CultureInfo.InvariantCulture)?.Trim() is { Length: > 0 } text ? text : null;
-
-    // The problem, or null and the deadline.
-    private static string? Read(IReadOnlyDictionary<string, object?> properties, DateTimeOffset now, out DateTimeOffset? deadline)
+    /// <summary>Reads until when to wait.</summary>
+    /// <param name="properties">The settings.</param>
+    /// <param name="now">The time.</param>
+    /// <param name="deadline">The deadline; <c>null</c>: none.</param>
+    /// <returns>What is wrong; <c>null</c>: nothing.</returns>
+    internal static string? ReadDeadline(IReadOnlyDictionary<string, object?> properties, DateTimeOffset now, out DateTimeOffset? deadline)
     {
         deadline = null;
         var text = (properties.TryGetValue(DeadlineProperty, out var value) ? Convert.ToString(value, CultureInfo.InvariantCulture) : null)?.Trim();
@@ -219,6 +231,9 @@ public sealed partial class WaitModule : IWorkflowModule
 
         return $"'{text}' is not a deadline. Use a duration such as 30m, 12h or 2d 6h, or a time with its time zone such as 2027-01-31T17:00:00+01:00.";
     }
+
+    private static string? TextOf(object? value)
+        => Convert.ToString(value, CultureInfo.InvariantCulture)?.Trim() is { Length: > 0 } text ? text : null;
 
     private static double Part(Match match, string unit)
         => match.Groups[unit] is { Success: true } group ? double.Parse(group.Value, CultureInfo.InvariantCulture) : 0;

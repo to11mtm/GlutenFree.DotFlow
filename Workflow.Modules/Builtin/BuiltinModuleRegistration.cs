@@ -64,6 +64,7 @@ public static class BuiltinModules
         new DelayModule(),
         new WaitModule(),
         new SignalAddressModule(),
+        new ApprovalModule(),
         new SetVariableModule(),
         new GetVariableModule(),
         new JsonValueModule(),

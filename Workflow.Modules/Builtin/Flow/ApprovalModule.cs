@@ -1,0 +1,361 @@
+﻿// <copyright file="ApprovalModule.cs" company="GlutenFree">
+// Copyright (c) GlutenFree. All rights reserved.
+// </copyright>
+
+namespace Workflow.Modules.Builtin.Flow;
+
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using LanguageExt;
+using Workflow.Core.Models;
+using Workflow.Modules.Abstractions;
+using Workflow.Modules.Builtin.Http;
+
+/// <summary>
+/// <c>builtin.approval</c>: asks for a decision and waits for it, for minutes or for weeks. The run goes on through <c>approved</c>,
+/// <c>rejected</c> or <c>timedOut</c> (docs/architecture/plans/15a-approvals-and-triggers.md).
+/// </summary>
+/// <remarks>
+/// The approval is stored before anybody is asked. If the server dies after asking and before the run waits, a server that goes on with
+/// the run asks again with the same id.
+/// </remarks>
+public sealed class ApprovalModule : IWorkflowModule
+{
+    /// <summary>The module's id.</summary>
+    public const string Id = "builtin.approval";
+
+    /// <summary>The setting that says how to ask.</summary>
+    public const string AskByProperty = "askBy";
+
+    /// <summary>Nobody is told: it is only listed, in the monitor and in the API.</summary>
+    public const string AskNobody = "none";
+
+    /// <summary>Asks with an HTTP request.</summary>
+    public const string AskByHttp = "http";
+
+    /// <summary>Asks the task service (the process solution).</summary>
+    public const string AskByTask = "task";
+
+    /// <summary>The longest question.</summary>
+    public const int MaxQuestion = 2000;
+
+    private const string QuestionProperty = "question";
+    private const string ValuesProperty = "values";
+    private const string UrlProperty = "url";
+    private const string TokenProperty = "bearerToken";
+    private const string HeadersProperty = "headers";
+    private const string TaskTypeProperty = "taskType";
+    private const string AskedByProperty = "askedBy";
+
+    private readonly HttpRequestModule http = new();
+
+    /// <inheritdoc/>
+    public string ModuleId => Id;
+
+    /// <inheritdoc/>
+    public string DisplayName => "Approval";
+
+    /// <inheritdoc/>
+    public string Category => "Flow Control";
+
+    /// <inheritdoc/>
+    public string Description => "Asks for a decision and waits for it, for minutes or for weeks. Goes on as approved, rejected or timed out";
+
+    /// <inheritdoc/>
+    public string Icon => "✅";
+
+    /// <inheritdoc/>
+    public Version Version => new(1, 0, 0);
+
+    /// <inheritdoc/>
+    public ModuleSchema Schema => new(
+        Inputs: Arr.create(
+            new PortDefinition(
+                Name: "input",
+                DisplayName: "Input",
+                DataType: typeof(object),
+                Description: "Optional. Connect a previous step to ask after it",
+                IsRequired: false)),
+        Outputs: Arr.create(
+            new PortDefinition(
+                Name: WaitRequest.ApprovedPort,
+                DisplayName: "Approved",
+                DataType: typeof(object),
+                Description: "Fires for a yes. Carries the answer, with its comment and further fields",
+                IsRequired: false),
+            new PortDefinition(
+                Name: WaitRequest.RejectedPort,
+                DisplayName: "Rejected",
+                DataType: typeof(object),
+                Description: "Fires for a no. Carries the answer. If nothing is connected, this way just ends",
+                IsRequired: false),
+            new PortDefinition(
+                Name: WaitRequest.TimedOutPort,
+                DisplayName: "Timed Out",
+                DataType: typeof(DateTimeOffset),
+                Description: "Fires when the deadline passed without an answer. Carries the time. It never counts as approved",
+                IsRequired: false),
+            new PortDefinition(
+                Name: WaitRequest.AnsweredByPort,
+                DisplayName: "Answered By",
+                DataType: typeof(object),
+                Description: "Who answered: 'way' (address or api), and if known 'caller', 'verified' (whether it signed in) and 'onBehalfOf'",
+                IsRequired: false),
+            new PortDefinition(
+                Name: WaitRequest.AnsweredAtPort,
+                DisplayName: "Answered At",
+                DataType: typeof(DateTimeOffset),
+                Description: "When the answer came",
+                IsRequired: false)),
+        Properties: Arr.create(
+            new ModulePropertyDefinition(
+                Name: WaitModule.TypeProperty,
+                DisplayName: "Type",
+                DataType: typeof(string),
+                Description: "What kind of approval it is, such as refund-approval. An administrator says for each type who may answer",
+                IsRequired: true),
+            new ModulePropertyDefinition(
+                Name: QuestionProperty,
+                DisplayName: "Question",
+                DataType: typeof(string),
+                Description: "What people are asked, such as: Refund {{check.amount}} € to {{check.customer}}?",
+                IsRequired: true,
+                EditorType: PropertyEditorType.MultilineText,
+                SupportsTemplates: true),
+            new ModulePropertyDefinition(
+                Name: ValuesProperty,
+                DisplayName: "Values",
+                DataType: typeof(object),
+                Description: "Optional. What they need to decide, by name, such as { \"amount\": \"{{check.amount}}\" }. Everybody who may answer sees it",
+                IsRequired: false,
+                EditorType: PropertyEditorType.Json,
+                SupportsTemplates: true),
+            new ModulePropertyDefinition(
+                Name: AskByProperty,
+                DisplayName: "Ask by",
+                DataType: typeof(string),
+                Description: "none: nobody is told, it is only listed in the monitor and the API. http: send it to an address. task: ask the task service",
+                IsRequired: false,
+                DefaultValue: AskNobody,
+                EditorType: PropertyEditorType.Dropdown,
+                AllowedValues: Arr.create<object>(AskNobody, AskByHttp, AskByTask)),
+            new ModulePropertyDefinition(
+                Name: UrlProperty,
+                DisplayName: "Address to ask",
+                DataType: typeof(string),
+                Description: "For http: where the question is sent, with POST. For task: the address of the task service, without a path",
+                IsRequired: false,
+                SupportsTemplates: true),
+            new ModulePropertyDefinition(
+                Name: TokenProperty,
+                DisplayName: "Bearer token",
+                DataType: typeof(string),
+                Description: "For http and task: the key to sign in with there. Use a secret variable: {{Variable.ApprovalsKey}}",
+                IsRequired: false,
+                SupportsTemplates: true),
+            new ModulePropertyDefinition(
+                Name: HeadersProperty,
+                DisplayName: "Headers",
+                DataType: typeof(Dictionary<string, string>),
+                Description: "For http: further headers",
+                IsRequired: false,
+                EditorType: PropertyEditorType.Json,
+                SupportsTemplates: true),
+            new ModulePropertyDefinition(
+                Name: TaskTypeProperty,
+                DisplayName: "Task type",
+                DataType: typeof(string),
+                Description: "For task: the type there, if it has another name than here",
+                IsRequired: false),
+            new ModulePropertyDefinition(
+                Name: AskedByProperty,
+                DisplayName: "Asked by",
+                DataType: typeof(string),
+                Description: "For task: the person who asks, as the task service names them, such as local:sam",
+                IsRequired: false,
+                SupportsTemplates: true),
+            new ModulePropertyDefinition(
+                Name: WaitModule.DeadlineProperty,
+                DisplayName: "Deadline",
+                DataType: typeof(string),
+                Description: "How long to wait, such as 30m, 12h or 2d 6h, or a time with its time zone, such as 2027-01-31T17:00:00+01:00",
+                IsRequired: false,
+                SupportsTemplates: true),
+            new ModulePropertyDefinition(
+                Name: WaitModule.NoDeadlineProperty,
+                DisplayName: "No deadline",
+                DataType: typeof(bool),
+                Description: "Wait for as long as it takes. A run whose answer never comes stays until somebody cancels it",
+                IsRequired: false,
+                DefaultValue: false,
+                EditorType: PropertyEditorType.Boolean)));
+
+    /// <summary>Whether an approval asks the task service, which answers at the secret address.</summary>
+    /// <param name="node">The node.</param>
+    /// <returns>Whether it does.</returns>
+    public static bool NeedsAddress(NodeDefinition node) => node.ModuleId == Id && WaitModule.SettingOf(node, AskByProperty) == AskByTask;
+
+    /// <inheritdoc/>
+    public ValidationResult ValidateConfiguration(IReadOnlyDictionary<string, object?> configuration)
+    {
+        ArgumentNullException.ThrowIfNull(configuration);
+        var errors = new List<ValidationError>();
+        void Add(string code, string message, string property) => errors.Add(new ValidationError(code, message, PropertyName: property));
+
+        if (Text(configuration, WaitModule.TypeProperty) is not { } type)
+        {
+            Add("APPROVAL_TYPE", "Choose the type of the approval. It says who may answer.", WaitModule.TypeProperty);
+        }
+        else if (!WaitTypeId.IsValid(type))
+        {
+            Add("APPROVAL_TYPE", $"'{type}' can't be a type. It needs {WaitTypeId.Rule}.", WaitModule.TypeProperty);
+        }
+
+        if (Text(configuration, QuestionProperty) is null)
+        {
+            Add("APPROVAL_QUESTION", "Write what people are asked.", QuestionProperty);
+        }
+
+        var askBy = Text(configuration, AskByProperty) ?? AskNobody;
+        if (askBy is not (AskNobody or AskByHttp or AskByTask))
+        {
+            Add("APPROVAL_ASK_BY", $"'{askBy}' isn't a way to ask. Use {AskNobody}, {AskByHttp} or {AskByTask}.", AskByProperty);
+        }
+        else if (askBy != AskNobody && Text(configuration, UrlProperty) is null)
+        {
+            Add("APPROVAL_URL", "Set the address to ask.", UrlProperty);
+        }
+
+        if (WaitModule.ReadDeadline(configuration, DateTimeOffset.UtcNow, out _) is { } problem)
+        {
+            Add("APPROVAL_DEADLINE", problem, WaitModule.DeadlineProperty);
+        }
+
+        return errors.Count == 0 ? ValidationResult.Success() : ValidationResult.Failure(errors.ToArray());
+    }
+
+    /// <inheritdoc/>
+    public async Task<ModuleResult> ExecuteAsync(ModuleExecutionContext context, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        if (this.ValidateConfiguration(context.Properties) is { IsValid: false } wrong)
+        {
+            return ModuleResult.Fail(string.Join(" ", wrong.Errors.Select(e => e.Message)));
+        }
+
+        var text = Text(context.Properties, QuestionProperty)!;
+        if (text.Length > MaxQuestion)
+        {
+            return ModuleResult.Fail($"The question has {text.Length} characters. It can have {MaxQuestion}; put the rest into the values.");
+        }
+
+        if (context.Services.GetService(typeof(IApprovals)) is not IApprovals approvals)
+        {
+            return ModuleResult.Fail("This server can't take answers. That needs SQLite, Postgres or SQL Server for the run history.");
+        }
+
+        WaitModule.ReadDeadline(context.Properties, DateTimeOffset.UtcNow, out var deadline);
+        var type = Text(context.Properties, WaitModule.TypeProperty)!;
+        var question = new ApprovalQuestion(text, context.Properties.GetValueOrDefault(ValuesProperty));
+        string? address;
+        try
+        {
+            address = await approvals.OpenAsync(context.ExecutionId, context.NodeId, type, question, cancellationToken).ConfigureAwait(false);
+        }
+        catch (InvalidOperationException ex)
+        {
+            return ModuleResult.Fail(ex.Message, ex);
+        }
+
+        var problem = (Text(context.Properties, AskByProperty) ?? AskNobody) switch
+        {
+            AskByHttp => await this.SendAsync(context, Text(context.Properties, UrlProperty)!, MessageOf(context, type, question, deadline, address), cancellationToken).ConfigureAwait(false),
+            AskByTask when address is null =>
+                $"The task service answers at an address, but waits of the type '{type}' take no answers there, or this server doesn't know its own address (Signals:PublicUrl).",
+            AskByTask => await this.SendAsync(
+                context, Text(context.Properties, UrlProperty)!.TrimEnd('/') + "/api/v1/tasks", TaskOf(context, type, question, address), cancellationToken).ConfigureAwait(false),
+            _ => null,
+        };
+        return problem is null ? ModuleResult.WithWait(new WaitRequest(deadline)) : ModuleResult.Fail(problem);
+    }
+
+    // The same for every way of asking. The id tells the receiver that a question came twice.
+    private static Dictionary<string, object?> MessageOf(ModuleExecutionContext context, string type, ApprovalQuestion question, DateTimeOffset? deadline, string? address)
+    {
+        var message = new Dictionary<string, object?>
+        {
+            ["id"] = ReferenceOf(context),
+            ["type"] = type,
+            ["executionId"] = context.ExecutionId,
+            ["nodeId"] = context.NodeId,
+            ["question"] = question.Text,
+            ["values"] = question.Values,
+            ["deadline"] = deadline,
+        };
+        if (address is not null)
+        {
+            message["answerTo"] = address;
+        }
+
+        return message;
+    }
+
+    private static Dictionary<string, object?> TaskOf(ModuleExecutionContext context, string type, ApprovalQuestion question, string address)
+    {
+        var task = new Dictionary<string, object?>
+        {
+            ["type"] = Text(context.Properties, TaskTypeProperty) ?? type,
+            ["key"] = ReferenceOf(context),
+            ["correlationId"] = context.ExecutionId,
+            ["answerTo"] = address,
+            ["values"] = question.Values ?? new Dictionary<string, object?>(),
+        };
+        if (Text(context.Properties, AskedByProperty) is { } person)
+        {
+            task["askedBy"] = person;
+        }
+
+        return task;
+    }
+
+    private static string ReferenceOf(ModuleExecutionContext context) => $"{context.ExecutionId}/{context.NodeId}";
+
+    private static string? Text(IReadOnlyDictionary<string, object?> settings, string name)
+        => Convert.ToString(settings.GetValueOrDefault(name), CultureInfo.InvariantCulture)?.Trim() is { Length: > 0 } text ? text : null;
+
+    // What went wrong; null: it was taken. Sent by the HTTP step, so the same rules count for where a workflow may send something.
+    private async Task<string?> SendAsync(ModuleExecutionContext context, string url, Dictionary<string, object?> body, CancellationToken cancellationToken)
+    {
+        var request = new Dictionary<string, object?> { [UrlProperty] = url, ["method"] = "POST", ["body"] = body };
+        if (context.Properties.GetValueOrDefault(HeadersProperty) is { } headers)
+        {
+            request[HeadersProperty] = headers;
+        }
+
+        if (Text(context.Properties, TokenProperty) is { } token)
+        {
+            request["authType"] = "bearer";
+            request[TokenProperty] = token;
+        }
+
+        var sent = await this.http.ExecuteAsync(context with { Properties = request }, cancellationToken).ConfigureAwait(false);
+        if (!sent.Success)
+        {
+            return $"The approval couldn't be asked for: {sent.ErrorMessage}";
+        }
+
+        return sent.Outputs.GetValueOrDefault("success") is true
+            ? null
+            : $"The approval couldn't be asked for: the answer was {sent.Outputs.GetValueOrDefault("statusCode")}. {Shorten(sent.Outputs.GetValueOrDefault("body"))}".TrimEnd();
+    }
+
+    private static string Shorten(object? body)
+    {
+        var text = body as string ?? (body is null ? string.Empty : System.Text.Json.JsonSerializer.Serialize(body));
+        return text.Length <= 500 ? text : text[..500] + "…";
+    }
+}
