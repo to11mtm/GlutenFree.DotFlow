@@ -80,7 +80,7 @@ public sealed class ExecutionEndpointsTests : IClassFixture<ExecutionEndpointsTe
 
         await StateAsync("Waiting");
         var answer = services.GetRequiredService<Workflow.Engine.Cluster.IExecutionCheckpointProtector>().Protect("\"yes\""u8.ToArray());
-        await services.GetRequiredService<Workflow.Persistence.Abstractions.IPersistenceProvider>().RunWaits!.SignalAsync(run, "approval", answer, DateTimeOffset.UtcNow);
+        await services.GetRequiredService<Workflow.Persistence.Abstractions.IPersistenceProvider>().RunWaits!.SignalAsync(run, "approval", answer, Workflow.Persistence.Abstractions.Answerer.ByAddress, DateTimeOffset.UtcNow);
         services.GetRequiredService<Workflow.Api.Webhooks.WorkflowSupervisorActorRef>().ActorRef.Tell(new Workflow.Engine.Messages.WaitAnswered(run, "approval"), Akka.Actor.ActorRefs.NoSender);
 
         await StateAsync("Completed");

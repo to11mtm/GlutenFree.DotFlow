@@ -79,15 +79,18 @@ public sealed record ExecutionDetailDto(
     string? TriggeredBy,
     int? WorkflowRevision = null)
 {
-    /// <summary>Gets what the run waits for, while its state is Waiting.</summary>
+    /// <summary>Gets what the run waits for now, also while other branches work.</summary>
     public List<RunWaitDto>? Waits { get; init; }
 }
 
-/// <summary>A wait of a run that is put aside.</summary>
+/// <summary>An open wait of a run.</summary>
 /// <param name="NodeId">The waiting node.</param>
 /// <param name="Since">Since when.</param>
 /// <param name="Deadline">When it ends without an answer; null: never.</param>
-public sealed record RunWaitDto(string NodeId, DateTimeOffset Since, DateTimeOffset? Deadline);
+/// <param name="Type">The wait's type; null: none.</param>
+/// <param name="MayAnswer">Whether the user may answer it.</param>
+/// <param name="Reason">Why not.</param>
+public sealed record RunWaitDto(string NodeId, DateTimeOffset Since, DateTimeOffset? Deadline, string? Type = null, bool MayAnswer = false, string? Reason = null);
 
 /// <summary>🌸 Phase 3.5.0 — Persisted node-execution record (mirrors <c>NodeExecutionRecordDto</c>)~ ✨.</summary>
 /// <param name="NodeId">The node id.</param>

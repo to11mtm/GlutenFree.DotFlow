@@ -1,6 +1,6 @@
 # Plan 15a: approvals, and messages that start or resume a workflow
 
-**Status:** design for review, 2026-12-30. Nothing here is built. It belongs to [plan 15](15-answer-triggers.md), and answers the owner's wish that
+**Status:** accepted by the owner, 2026-12-30, with the suggested answers to all questions. T1 is built, T2 is being built. It belongs to [plan 15](15-answer-triggers.md), and answers the owner's wish that
 messages (webhooks, SQS/SNS, NATS, rows in a SQL table) can start a workflow or resume it at an approval, and that this is easy to set up.
 
 ## The case it is made for
@@ -208,7 +208,7 @@ They replace T2 to T8 of plan 15's first draft.
 
 | Step | What | Then this works |
 | :-: | --- | --- |
-| T1 | Types, who may answer, API and UI. *In progress* | Own UI answers |
+| T1 | Types, who may answer, API and UI. ✅ | Own UI answers |
 | T2 | The approval step, asking by HTTP or task service; references; warnings; the template | Approvals in one step, over API and secret address |
 | T3 | Sources and rules, with webhooks: start once, and resume; *Try a message* | Other systems start and resume over HTTP |
 | T4 | NATS: listen and ask | |
@@ -217,9 +217,11 @@ They replace T2 to T8 of plan 15's first draft.
 | T6 | Overriding, with a reason | |
 | T7 | SQL table: listen and ask | Systems that only share a database |
 
-## Questions
+## Decisions
 
-| # | Question | Suggested |
+By the owner, 2026-12-30.
+
+| # | Question | Decision |
 | --- | --- | --- |
 | A1 | Nothing is connected to `rejected`. How does the run end? | As *Completed*, and the list shows "rejected". It isn't an error |
 | A2 | Should DotFlow remind before the deadline? | Optional: it asks again once, at a time that you choose. Never approve by itself |

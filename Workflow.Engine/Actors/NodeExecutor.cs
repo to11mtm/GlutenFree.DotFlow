@@ -58,6 +58,7 @@ public class NodeExecutor : ReceiveActor
     private readonly CancellationToken _parentToken;
 
     private readonly IReadOnlyList<string>? _transactionConnectionIds;
+    private readonly IReadOnlyDictionary<string, string>? _waitTypes;
 
     private HashMap<string, object?> _workflowVariables;
 
@@ -86,7 +87,8 @@ public class NodeExecutor : ReceiveActor
         Guid executionId,
         IServiceProvider serviceProvider,
         CancellationToken parentToken = default,
-        IReadOnlyList<string>? transactionConnectionIds = null)
+        IReadOnlyList<string>? transactionConnectionIds = null,
+        IReadOnlyDictionary<string, string>? waitTypes = null)
     {
         _log = Context.GetLogger();
         _nodeId = nodeId;
@@ -96,6 +98,7 @@ public class NodeExecutor : ReceiveActor
         _serviceProvider = serviceProvider;
         _parentToken = parentToken;
         _transactionConnectionIds = transactionConnectionIds;
+        _waitTypes = waitTypes;
         _lifecycleHooks = serviceProvider.GetService(typeof(IActorLifecycleHooks)) as IActorLifecycleHooks
             ?? NullActorLifecycleHooks.Instance;
 
@@ -138,6 +141,7 @@ public class NodeExecutor : ReceiveActor
     /// <param name="serviceProvider">Service provider.</param>
     /// <param name="parentToken">Parent CTS token — when cancelled the module observes it cooperatively~ 🔗🛑</param>
     /// <param name="transactionConnectionIds">Connections whose ambient transaction this node runs inside (null = none).</param>
+    /// <param name="waitTypes">The types of the workflow's waits (<see cref="ModuleExecutionContext.WaitTypes"/>).</param>
     /// <returns>Props for actor creation.</returns>
     public static Props Props(
         string nodeId,
@@ -146,10 +150,11 @@ public class NodeExecutor : ReceiveActor
         Guid executionId,
         IServiceProvider serviceProvider,
         CancellationToken parentToken,
-        IReadOnlyList<string>? transactionConnectionIds = null)
+        IReadOnlyList<string>? transactionConnectionIds = null,
+        IReadOnlyDictionary<string, string>? waitTypes = null)
     {
         return Akka.Actor.Props.Create(
-            () => new NodeExecutor(nodeId, nodeDefinition, inputs, executionId, serviceProvider, parentToken, transactionConnectionIds));
+            () => new NodeExecutor(nodeId, nodeDefinition, inputs, executionId, serviceProvider, parentToken, transactionConnectionIds, waitTypes));
     }
 
     /// <summary>
@@ -648,6 +653,7 @@ public class NodeExecutor : ReceiveActor
             ExecutionId = _executionId,
             NodeId = _nodeId,
             TransactionConnectionIds = _transactionConnectionIds,
+            WaitTypes = _waitTypes,
         };
     }
 

@@ -512,6 +512,23 @@ public sealed class PropertiesPanelTests : UiTestContext
     }
 
     [Fact]
+    public void AWait_OffersTheTypesOfTheServer_OrATextWhenThereAreNone()
+    {
+        var (doc, sel, cmd) = Setup(new ModuleSchemaDto(new(), new(), new List<ModulePropertyDefinitionDto> { Prop("type", "Text") }));
+        var wait = new DesignerNode { Id = "wait", ModuleId = "builtin.wait", Name = "Wait", Schema = doc.Nodes[0].Schema };
+        doc.Nodes.Add(wait);
+        sel.SelectNode("wait");
+        List<Workflow.UI.Client.Api.WaitTypeDto> types = [new("payment", "Payment", [], [], ["api"], true, 0), new("refund", null, [], [], ["api"], false, 0)];
+        IRenderedComponent<PropertiesPanel> Panel(List<Workflow.UI.Client.Api.WaitTypeDto>? known) => this.Render<PropertiesPanel>(p => p
+            .Add(x => x.Document, doc).Add(x => x.Selection, sel).Add(x => x.Commands, cmd).Add(x => x.WaitTypes, known));
+
+        Panel(types).FindAll("[data-testid=editor-type] option").Select(o => (o.GetAttribute("value"), o.TextContent)).Should().Equal(
+            (string.Empty, "— none —"), ("payment", "Payment (payment)"), ("refund", "refund"));
+        Panel(null).Find("[data-testid=editor-type]").TagName.Should().Be("INPUT");
+        Panel([]).Find("[data-testid=editor-type]").TagName.Should().Be("INPUT");
+    }
+
+    [Fact]
     public void Required_EmptyShowsError()
     {
         var schema = new ModuleSchemaDto(new(), new(), new List<ModulePropertyDefinitionDto> { Prop("url", "Text", required: true) });
