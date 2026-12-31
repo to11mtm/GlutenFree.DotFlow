@@ -126,24 +126,30 @@ public sealed class SqliteWaitTypeStore : IWaitTypeStore
         t.DisplayName,
         responders.Select(r => new WaitResponder(r.Kind, r.Value)).OrderBy(r => r.Kind, StringComparer.Ordinal).ThenBy(r => r.Value, StringComparer.Ordinal).ToList(),
         ways.Select(w => w.Way).Order(StringComparer.Ordinal).ToList(),
-        t.FromSettings == 1);
+        t.FromSettings == 1)
+    {
+        Replaces = t.Replaces == 1,
+    };
 
     // 0: there is none, or the settings have it and this one isn't from there.
     private static Task<int> ChangeAsync(WorkflowDataConnection db, WaitType type, CancellationToken ct)
     {
         var fromSettings = type.FromSettings ? 1 : 0;
+        var replaces = type.Replaces ? 1 : 0;
         return db.WaitTypes
             .Where(t => t.Id == type.Id && (t.FromSettings == 0 || fromSettings == 1))
             .Set(t => t.DisplayName, type.DisplayName)
             .Set(t => t.FromSettings, fromSettings)
+            .Set(t => t.Replaces, replaces)
             .UpdateAsync(token: ct);
     }
 
     private static Task<int> AddAsync(WorkflowDataConnection db, WaitType type, CancellationToken ct)
     {
         var fromSettings = type.FromSettings ? 1 : 0;
+        var replaces = type.Replaces ? 1 : 0;
         return db.WaitTypes.InsertOrUpdateAsync(
-            () => new WaitTypeEntity { Id = type.Id, DisplayName = type.DisplayName, FromSettings = fromSettings },
+            () => new WaitTypeEntity { Id = type.Id, DisplayName = type.DisplayName, FromSettings = fromSettings, Replaces = replaces },
             null,
             ct); // without an update: ON CONFLICT DO NOTHING
     }

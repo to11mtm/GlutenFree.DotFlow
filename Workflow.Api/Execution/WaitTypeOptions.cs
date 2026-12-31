@@ -52,6 +52,12 @@ public sealed class WaitTypeRules
     /// <summary>Gets or sets the ways an answer can come. Without any: <see cref="WaitType.DefaultWays"/>.</summary>
     public List<string>? Ways { get; set; }
 
+    /// <summary>
+    /// Gets or sets a value indicating whether a new approval takes the own reference of an older one, which ends as replaced. Otherwise the
+    /// new one fails.
+    /// </summary>
+    public bool Replaces { get; set; }
+
     /// <summary>Says what is wrong with a type.</summary>
     /// <param name="id">Its name.</param>
     /// <param name="rules">Its rules.</param>
@@ -113,6 +119,9 @@ public sealed class WaitTypeRules
             string.IsNullOrWhiteSpace(this.DisplayName) ? null : this.DisplayName.Trim(),
             responders,
             this.Ways?.Distinct(StringComparer.Ordinal).ToList() ?? WaitType.DefaultWays(responders.Count > 0),
-            fromSettings);
+            fromSettings)
+        {
+            Replaces = this.Replaces,
+        };
     }
 }

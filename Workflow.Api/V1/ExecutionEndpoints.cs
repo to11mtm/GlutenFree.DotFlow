@@ -1,4 +1,4 @@
-// <copyright file="ExecutionEndpoints.cs" company="GlutenFree">
+﻿// <copyright file="ExecutionEndpoints.cs" company="GlutenFree">
 // Copyright (c) GlutenFree. All rights reserved.
 // </copyright>
 
@@ -230,7 +230,7 @@ public static class ExecutionEndpoints
             if (open.Items.Count > 0 || record.State == ExecutionState.Waiting)
             {
                 var waits = await WaitEndpoints.DescribeAsync(http, open.Items, ct).ConfigureAwait(false);
-                detail = detail with { Waits = waits.Select(w => new RunWaitDto(w.NodeId, w.Since, w.Deadline, w.Type, w.MayAnswer, w.Reason)).ToList() };
+                detail = detail with { Waits = waits.Select(w => new RunWaitDto(w.NodeId, w.Since, w.Deadline, w.Type, w.MayAnswer, w.Reason, w.Question, w.Values, w.IsApproval, w.Reference)).ToList() };
             }
         }
 
@@ -305,7 +305,7 @@ public static class ExecutionEndpoints
         var paged = await history.FindExecutionsAsync(workflowId, filter, PaginationBinding.From(page, pageSize), ct).ConfigureAwait(false);
 
         var dto = new PageDto<ExecutionDto>(
-            paged.Items.Select(r => new ExecutionDto(r.ExecutionId, r.WorkflowId, r.State.ToString(), r.StartedAt, r.CompletedAt, r.TriggeredBy, r.WorkflowRevision, r.Request?.CorrelationId)).ToList(),
+            paged.Items.Select(r => new ExecutionDto(r.ExecutionId, r.WorkflowId, r.State.ToString(), r.StartedAt, r.CompletedAt, r.TriggeredBy, r.WorkflowRevision, r.Request?.CorrelationId, r.Decision)).ToList(),
             paged.TotalCount,
             paged.Page,
             paged.PageSize,

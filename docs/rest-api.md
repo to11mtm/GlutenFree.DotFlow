@@ -311,14 +311,16 @@ waits for under `waits`. More in [how waits are answered](architecture/changes/w
 
 | Method & path | Who | Description |
 | --- | --- | --- |
-| `GET /waits?workflowId=&type=&correlationId=` | signed in | Open waits of all runs (paginated), the longest waiting first |
+| `GET /waits?workflowId=&type=&correlationId=&reference=` | signed in | Open waits of all runs (paginated), the longest waiting first |
 | `POST /waits/{executionId}/{nodeId}/answer` | whoever the wait's type allows | Answer one |
+| `POST /waits/answer` | whoever the wait's type allows | Answer an approval by its `type` and `reference` |
 | `GET /wait-types` | `WorkflowRead` | The types, and how many open waits use each |
 | `PUT /wait-types/{id}?confirm=` | `Admin` | Add or change a type |
 | `DELETE /wait-types/{id}?confirm=` | `Admin` | Delete a type |
 
 **Listing:** whoever can read runs sees all waits; others see only those they may answer. Each has `executionId`, `workflowId`, `nodeId`, `type`,
 `since`, `deadline`, `correlationId`, and `mayAnswer` with a `reason` if not.
+An [approval](architecture/changes/t2-approval-step.md) has `isApproval: true`, its `question` and `values`, and takes only an answer with `"approved": true` or `false`. If it has an own `reference`, that is there too, and the list can be filtered by it.
 
 **Answering:** the answer goes into a field, so that there is room for the person it is given for:
 
@@ -338,6 +340,7 @@ administrator who isn't named can't.
 { "displayName": "Refunds", "roles": ["RefundApprover"], "callers": [], "ways": ["api"] }
 ```
 
+- **`replaces`:** a newer approval replaces an older one with the same own reference (default: it fails). [More](architecture/changes/t2-approval-step.md#two-runs-with-the-same-reference).
 - **`ways`:** `api`, `address`. Without them: `api` if somebody is named, otherwise both.
 - **A change that affects open waits gets `409`** with `needsConfirmation` and `openWaits`. Repeat it with `?confirm=true`.
 - **A type from the server's settings** (`Waits:Types`) has `locked: true` and can only be changed there (`409`).
@@ -405,8 +408,8 @@ changing one is an environment action rather than ordinary authoring. Reads stay
 (the designer's binding picker depends on them), and `workflow`/`execution` scope writes stay on
 `WorkflowWrite`. Global values are managed from **Settings → Global variables** in the designer.
 
-> 🔒 **Not for credentials yet.** Global values are stored and returned in plaintext until secret
-> support ships. See the secrets plan before putting an API key in one.
+> 🔒 **For credentials, mark the variable as secret.** Its value is then stored encrypted and never returned. Every other global value is stored
+> and returned in plaintext. See [Secrets](secrets.md).
 
 ## Scripts 📜 (`/api/v1/scripts`)
 

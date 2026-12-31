@@ -16,7 +16,7 @@
 <div class="df-page" style="max-width: 860px;">
     <h1>Wait types</h1>
     <p class="df-field-help">
-        A <strong>Wait for an answer</strong> step can name a type, such as <code>refund-approval</code>. The type says who may answer.
+        An <strong>Approval</strong> step has a type, and a <strong>Wait for an answer</strong> step can have one, such as <code>refund-approval</code>. The type says who may answer.
         If it names nobody, everybody with the role <code>Responder</code> or <code>Admin</code> may. If it names somebody, <strong>only they</strong> may,
         and an administrator who isn't named can't. A change counts at once, also for runs that wait already.
     </p>
@@ -108,6 +108,7 @@
     private string callers = string.Empty;
     private bool byApi = true;
     private bool byAddress;
+    private bool replaces;
     private Question? asking;
 
     private RenderFragment Form => @<div data-testid="wt-form">
@@ -127,6 +128,11 @@
         @if (byAddress && Lines(roles).Concat(Lines(callers)).Any())
         {
             <div class="df-field-help" data-testid="wt-address-hint">⚠ The address works for everybody who gets it, not only for those named above.</div>
+        }
+        <label class="df-label"><input type="checkbox" data-testid="wt-replaces" @bind="replaces" /> For approvals with a reference of their own: a newer one replaces an older one that is still open</label>
+        @if (replaces)
+        {
+            <div class="df-field-help" data-testid="wt-replaces-hint">⚠ A late answer to the older question can be taken for the newer one, if the other system returns only the reference.</div>
         }
         @if (error is not null)
         {
@@ -165,7 +171,7 @@
             ways.Add("whoever has the secret address");
         }
 
-        return "May answer: " + string.Join("; ", ways);
+        return "May answer: " + string.Join("; ", ways) + (type.Replaces ? ". A newer approval replaces an older one with the same reference." : string.Empty);
     }
 
     private static List<string> Lines(string text) => text.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).Distinct().ToList();
@@ -193,6 +199,7 @@
         this.callers = string.Join('\n', type?.Callers ?? new());
         this.byApi = type?.Ways.Contains("api") ?? true;
         this.byAddress = type?.Ways.Contains("address") ?? false;
+        this.replaces = type?.Replaces ?? false;
     }
 
     private void Close()
@@ -228,7 +235,7 @@
             ways.Add("address");
         }
 
-        var input = new WaitTypeInputDto(string.IsNullOrWhiteSpace(this.displayName) ? null : this.displayName.Trim(), Lines(this.roles), Lines(this.callers), ways);
+        var input = new WaitTypeInputDto(string.IsNullOrWhiteSpace(this.displayName) ? null : this.displayName.Trim(), Lines(this.roles), Lines(this.callers), ways, this.replaces);
         await this.ChangeAsync(new Question(name, 0, Delete: false), () => this.Client.SaveTypeAsync(name, input, confirmed), $"Saved '{name}'");
     }
 

@@ -239,7 +239,7 @@ public sealed class WaitApiTests : IAsyncLifetime
     public async Task ATypeOfTheSettings_IsLocked()
     {
         var type = await this.TypeAsync("payment");
-        type.ToString().Should().Be("""{"id":"payment","displayName":"Payment","roles":[],"callers":["shop"],"ways":["api"],"locked":true,"openWaits":0}""");
+        type.ToString().Should().Be("""{"id":"payment","displayName":"Payment","roles":[],"callers":["shop"],"ways":["api"],"locked":true,"openWaits":0,"replaces":false}""");
         (await this.admin.PutAsJsonAsync("/api/v1/wait-types/payment", new { })).StatusCode.Should().Be(HttpStatusCode.Conflict);
         (await this.admin.DeleteAsync("/api/v1/wait-types/payment?confirm=true")).StatusCode.Should().Be(HttpStatusCode.Conflict);
     }
@@ -388,7 +388,8 @@ public sealed class WaitApiTests : IAsyncLifetime
         => (await client.GetFromJsonAsync<JsonElement>($"/api/v1/executions/{run}/nodes")).EnumerateArray()
             .Single(n => n.GetProperty("nodeId").GetString() == "wait").GetProperty("outputs");
 
-    private sealed class Factory(Dictionary<string, string?> settings) : WebApplicationFactory<Program>
+    // A server where people sign in. The approval tests use it too.
+    internal sealed class Factory(Dictionary<string, string?> settings) : WebApplicationFactory<Program>
     {
         public HttpClient As(string caller)
         {

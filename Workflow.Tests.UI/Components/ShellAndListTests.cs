@@ -52,6 +52,24 @@ public sealed class ShellAndListTests : UiTestContext
     }
 
     [Fact]
+    public void ANewWorkflowWithAnApproval_IsHandedToTheDesigner_Unsaved()
+    {
+        var json = JsonSerializer.Serialize(new PageDto<WorkflowSummaryDto>(new List<WorkflowSummaryDto>(), 0, 1, 20, 0), ApiHttp.Json);
+        var api = new FakeHttpMessageHandler(_ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(json, System.Text.Encoding.UTF8, "application/json") });
+        this.UseHandler(api);
+        var cut = this.Render<WorkflowList>();
+
+        cut.Find("[data-testid=new-with-approval]").Click();
+
+        this.Services.GetRequiredService<Microsoft.AspNetCore.Components.NavigationManager>().Uri.Should().EndWith("/designer/imported");
+        var staged = this.Services.GetRequiredService<Workflow.UI.Client.Designer.State.WorkflowImportHandoff>().Take()!;
+        staged.Overwrite.Should().BeFalse();
+        staged.Workflow.Nodes.Should().ContainSingle(n => n.ModuleId == "builtin.approval");
+        staged.Workflow.Connections.Where(c => c.SourceNodeId == "approval").Select(c => c.SourcePortName).Should().BeEquivalentTo("approved", "rejected", "timedOut");
+        api.Requests.Should().OnlyContain(r => r.Method == HttpMethod.Get, "nothing is saved yet");
+    }
+
+    [Fact]
     public void WorkflowList_RendersRows_FromClient()
     {
         var page = new PageDto<WorkflowSummaryDto>(

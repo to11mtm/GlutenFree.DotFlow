@@ -47,6 +47,7 @@ public sealed class PostgresExecutionHistoryRepository : IExecutionHistoryReposi
         CorrelationId = e.CorrelationId,
         OnBehalfOf = e.OnBehalfOf,
         CallbackEndpoint = e.CallbackEndpoint,
+        Decision = e.Decision,
     };
 
     private readonly WorkflowDataConnectionFactory _factory;
@@ -480,7 +481,10 @@ public sealed class PostgresExecutionHistoryRepository : IExecutionHistoryReposi
             TriggeredBy: e.TriggeredBy,
             WorkflowRevision: e.WorkflowRevision,
             BeginToken: e.BeginToken,
-            Request: ToRequest(e));
+            Request: ToRequest(e))
+        {
+            Decision = e.Decision,
+        };
 
     private static NodeExecutionRecord MapToNodeRecord(ExecutionNodeEntity n) =>
         new NodeExecutionRecord(
