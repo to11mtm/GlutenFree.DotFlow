@@ -61,4 +61,29 @@ public class RunWaitEntity
     [Column("answered_by")]
     [Nullable]
     public string? AnsweredBy { get; set; }
+
+    /// <summary>Gets or sets what an approval asks, encrypted.</summary>
+    [Column("question")]
+    [Nullable]
+    public byte[]? Question { get; set; }
+
+    /// <summary>Gets or sets an approval's own reference.</summary>
+    [Column("reference")]
+    [Nullable]
+    public string? Reference { get; set; }
+
+    /// <summary>Gets or sets the run that took the reference. The wait counts as timed out then, for everything that only asks whether it is over.</summary>
+    [Column("replaced_by")]
+    [Nullable]
+    public Guid? ReplacedBy { get; set; }
+
+    /// <summary>Gets or sets when to ask again.</summary>
+    [Column("remind_at")]
+    [Nullable]
+    public DateTimeOffset? RemindAt { get; set; }
+
+    /// <summary>Gets or sets what to send then, encrypted.</summary>
+    [Column("reminder")]
+    [Nullable]
+    public byte[]? Reminder { get; set; }
 }

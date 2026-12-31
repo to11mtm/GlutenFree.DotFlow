@@ -1,4 +1,4 @@
-// <copyright file="ExecutionContracts.cs" company="GlutenFree">
+﻿// <copyright file="ExecutionContracts.cs" company="GlutenFree">
 // Copyright (c) GlutenFree. All rights reserved.
 // </copyright>
 
@@ -6,6 +6,7 @@ namespace Workflow.Api.Contracts;
 
 using System;
 using System.Collections.Generic;
+using System.Text.Json;
 using Workflow.Api.Execution;
 
 /// <summary>
@@ -69,6 +70,7 @@ public record ExecutionStatusDto(
 /// <param name="TriggeredBy">Caller id / trigger source.</param>
 /// <param name="WorkflowRevision">The workflow revision that ran (null: unknown).</param>
 /// <param name="CorrelationId">The caller's own reference.</param>
+/// <param name="Decision">How its last approval ended: approved, rejected, timedOut or replaced; null: it had none.</param>
 public record ExecutionDto(
     Guid ExecutionId,
     Guid WorkflowId,
@@ -77,7 +79,8 @@ public record ExecutionDto(
     DateTimeOffset? CompletedAt,
     string? TriggeredBy,
     int? WorkflowRevision = null,
-    string? CorrelationId = null);
+    string? CorrelationId = null,
+    string? Decision = null);
 
 /// <summary>
 /// 📊 Phase 3.5.0 — A persisted execution record projection (for the monitor's historical detail).
@@ -123,6 +126,9 @@ public record ExecutionDetailDto(
     /// <summary>Gets the name of the endpoint that is told when the run ends.</summary>
     public string? Callback { get; init; }
 
+    /// <summary>Gets how the last approval ended: approved, rejected, timedOut or replaced; null: it had none.</summary>
+    public string? Decision { get; init; }
+
     /// <summary>Gets what the run waits for now, also while other branches work.</summary>
     public IReadOnlyList<RunWaitDto>? Waits { get; init; }
 
@@ -146,6 +152,7 @@ public record ExecutionDetailDto(
             CorrelationId = r.Request?.CorrelationId,
             OnBehalfOf = r.Request?.OnBehalfOf,
             Callback = r.Request?.Callback,
+            Decision = r.Decision,
         };
 }
 
@@ -156,7 +163,11 @@ public record ExecutionDetailDto(
 /// <param name="Type">The wait's type; null: none.</param>
 /// <param name="MayAnswer">Whether whoever asks may answer it now.</param>
 /// <param name="Reason">Why not.</param>
-public sealed record RunWaitDto(string NodeId, DateTimeOffset Since, DateTimeOffset? Deadline, string? Type, bool MayAnswer, string? Reason);
+/// <param name="Question">What an approval asks; null for a plain wait.</param>
+/// <param name="Values">What an approval shows with it.</param>
+/// <param name="IsApproval">Whether the answer has to say yes or no.</param>
+/// <param name="Reference">An approval's own reference.</param>
+public sealed record RunWaitDto(string NodeId, DateTimeOffset Since, DateTimeOffset? Deadline, string? Type, bool MayAnswer, string? Reason, string? Question, JsonElement? Values, bool IsApproval, string? Reference);
 
 /// <summary>
 /// 🌸 Phase 3.5.0 — A persisted node-execution record projection (for the monitor's node inspector

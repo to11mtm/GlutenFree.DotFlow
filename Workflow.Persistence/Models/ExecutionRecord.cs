@@ -27,5 +27,9 @@ public record ExecutionRecord(
     string? TriggeredBy = null,
     int? WorkflowRevision = null,
     Guid? BeginToken = null,
-    RunRequest? Request = null);
+    RunRequest? Request = null)
+{
+    /// <summary>Gets how the run's last approval ended (<see cref="Abstractions.ApprovalDecisions"/>); <c>null</c>: it had none. Only stores that keep waits know it.</summary>
+    public string? Decision { get; init; }
+}
 

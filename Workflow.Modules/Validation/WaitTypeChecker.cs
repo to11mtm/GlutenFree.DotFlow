@@ -58,6 +58,18 @@ public static class WaitTypeChecker
             }
         }
 
+        foreach (var node in workflow.Nodes.Where(ApprovalModule.NeedsAddress))
+        {
+            if (used.TryGetValue(node.Id, out var type) && known.TryGetValue(type, out var takesAddress) && !takesAddress)
+            {
+                errors.Add(new ValidationError(
+                    AddressIsOffCode,
+                    $"Approval '{node.Id}' asks the task service, which answers at an address, but waits of the type '{type}' can't be answered there. Allow the way 'address' for the type.",
+                    node.Id,
+                    WaitModule.TypeProperty));
+            }
+        }
+
         return errors;
     }
 

@@ -71,7 +71,7 @@ public sealed class WaitTypesUiTests : UiTestContext
         cut.WaitForAssertion(() => cut.FindAll("[data-testid=wt-form]").Should().BeEmpty());
         var sent = this.api.Requests.Select((r, i) => (r, Body: this.api.Bodies[i])).Last(x => x.r.Method == HttpMethod.Put);
         sent.r.RequestUri!.PathAndQuery.Should().Be("/api/v1/wait-types/refund-approval?confirm=true");
-        sent.Body.Should().Be("""{"displayName":null,"roles":["RefundApprover","Boss"],"callers":[],"ways":["api"]}""");
+        sent.Body.Should().Be("""{"displayName":null,"roles":["RefundApprover","Boss"],"callers":[],"ways":["api"],"replaces":false}""");
     }
 
     [Fact]
@@ -103,7 +103,20 @@ public sealed class WaitTypesUiTests : UiTestContext
         cut.Find("[data-testid=wt-address-hint]").Should().NotBeNull();
         cut.Find("[data-testid=wt-id]").Change("leave");
         cut.Find("[data-testid=wt-save]").Click();
-        cut.WaitForAssertion(() => this.api.Bodies.Should().Contain("""{"displayName":null,"roles":[],"callers":["ann"],"ways":["api","address"]}"""));
+        cut.WaitForAssertion(() => this.api.Bodies.Should().Contain("""{"displayName":null,"roles":[],"callers":["ann"],"ways":["api","address"],"replaces":false}"""));
+    }
+
+    [Fact]
+    public void ReplacingOlderApprovals_IsExplained_BeforeItIsSaved()
+    {
+        var cut = this.Page();
+        cut.Find("[data-testid=wt-add]").Click();
+        cut.Find("[data-testid=wt-id]").Change("order");
+        cut.FindAll("[data-testid=wt-replaces-hint]").Should().BeEmpty();
+        cut.Find("[data-testid=wt-replaces]").Change(true);
+        cut.Find("[data-testid=wt-replaces-hint]").TextContent.Should().Contain("late answer");
+        cut.Find("[data-testid=wt-save]").Click();
+        cut.WaitForAssertion(() => this.api.Bodies.Should().Contain("""{"displayName":null,"roles":[],"callers":[],"ways":["api"],"replaces":true}"""));
     }
 
     private IRenderedComponent<WaitTypesSettings> Page()

@@ -54,7 +54,7 @@
 @if (importedUnsaved)
 {
     <div class="df-import-banner" data-testid="imported-banner">
-        📥 Imported — nothing is saved yet.
+        📥 Nothing is saved yet.
         @if (importOverwrite)
         {
             <strong>Saving will replace the existing workflow.</strong>
@@ -881,6 +881,24 @@ else if (document is not null)
         this.Revalidate();
     }
 
+    // Runs that wait go on with the revision they started with. Somebody who changes an approval may expect something else.
+    private async Task<string> WaitingAsync()
+    {
+        try
+        {
+            var waiting = this.Services.GetService(typeof(Workflow.UI.Client.Api.WaitsClient)) is Workflow.UI.Client.Api.WaitsClient client
+                ? await client.CountAsync(this.document!.Id)
+                : 0;
+            return waiting == 0
+                ? string.Empty
+                : $". Its runs have {waiting} open wait{(waiting == 1 ? string.Empty : "s")}: they go on with the revision they started with.";
+        }
+        catch (Exception)
+        {
+            return string.Empty; // it is saved; this is only for information
+        }
+    }
+
     /// <summary>Fetches the types that a wait can have. Without them their names can be typed.</summary>
     private async Task LoadWaitTypes()
     {
@@ -1274,7 +1292,7 @@ else if (document is not null)
                 this.document.Revision = saved.Revision;
                 this.commands.MarkSaved();
                 this.importedUnsaved = false;
-                Toasts.Success("Workflow saved");
+                Toasts.Success("Workflow saved" + await this.WaitingAsync());
             }
         }
         catch (Workflow.UI.Client.Api.ApiException ex) when (ex.Error.StatusCode == 409)

@@ -41,7 +41,9 @@ X-Processes-Message-Id: 01a2ba06116b7fc5b1d4ddcda0d0e944
 
 ### With DotFlow
 
-Three nodes: *Signal Address* for the wait, an *HTTP Request* to `POST /api/v1/tasks` with `"answerTo": "{{address.address}}"`, and the *Wait*. What comes out of `received` is the
+**One node:** *Approval* with *Ask by* `task` ([how](../docs/architecture/changes/t2-approval-step.md#with-the-task-service)). It goes on as `approved` or `rejected`.
+
+**Or three nodes,** if you need every field of a task: *Signal Address* for the wait, an *HTTP Request* to `POST /api/v1/tasks` with `"answerTo": "{{address.address}}"`, and the *Wait*. What comes out of `received` is the
 answer above. Two complete workflows are in [examples/dotflow](examples/dotflow).
 
 **One gap is on DotFlow's side.** If a single DotFlow server is killed while it is going on with an answer, the run is `Failed`, as any run that was in the middle of something

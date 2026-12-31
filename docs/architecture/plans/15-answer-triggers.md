@@ -1,7 +1,8 @@
 # Plan 15: more ways to continue a waiting run
 
-**Status:** being decided, 2026-12-30. Q3, Q4 and Q5 are answered by the owner, Q1, Q2 and Q6 are open ([Decisions](#decisions)). T0 is built,
-nothing else. It continues [plan 14](14-durable-wait.md), whose store and engine stay as they are apart from a few optional columns.
+**Status:** being decided, 2026-12-30. T0, T1 and T2 are built. How approvals look, and how messages start and resume workflows, is in
+[15a](15a-approvals-and-triggers.md), accepted by the owner. **Where the two differ, 15a counts**: it moves the choice of what a message does from the listener's settings to the
+workflow and the type. This plan continues [plan 14](14-durable-wait.md), whose store and engine stay as they are apart from a few optional columns.
 Code facts are from `feature/workflow-engine` @ `0db13a2`, by reading the code.
 
 ## Goal
@@ -176,33 +177,21 @@ notices if that run has ended.
 The two nodes register the pair before the wait begins, so **the checkpoint format doesn't change** and runs that wait today go on
 as before.
 
-### When the pair is taken (Q1, open)
+### When the pair is taken (Q1)
 
 A shop's workflow: ask for the payment of order 1234, wait up to 2 days, ship, wait for the carrier's *delivered*, end. The run lasts a week and
 has the pair `payment` + `1234` all that time.
 
-| What happens | What a second run should do | Fits |
-| --- | --- | --- |
-| **A.** The shop sends the order twice | Nothing: it is the same order. The start's idempotency key ([G5](../changes/g5-idempotent-start.md)) already gives the first run back | `fail`, as a safety net |
-| **B.** The order was changed while the first run waits for the payment | Take over: the old payment request is void | `replace` |
-| **C.** A nightly run asks for an approval for customer 77, and yesterday's is still unanswered | Skip tonight, or wait for its turn. Failing every night would only be noise | `in-line`, or don't start at all |
-| **D.** The payment comes in two parts, deposit and rest | Not a second run: two waits in one run, with the types `deposit` and `balance` | |
-| **E.** The key is wrong by mistake, such as the customer's number instead of the order's | Say so at once | `fail` |
-
-**Suggested:** the type says what happens, as a task type does in [plan 12c](12c-task-service.md).
-
-| `whenTaken` | Meaning |
+| What happens | What a second run does |
 | --- | --- |
-| `fail` (default) | The node fails, and the error names the run that has the pair |
-| `in-line` | The run waits at *Expect a message* until the other run has ended, then goes on. Its own deadline counts from then |
-| `replace` | The older run's wait ends as *replaced*, on a port of its own, and the new run gets the pair. Messages that were sent for the old one can't be told apart, so this is only for keys where that does no harm |
+| **A.** The shop sends the order twice | Nothing: the start's idempotency key ([G5](../changes/g5-idempotent-start.md)) gives the first run back |
+| **B.** The order was changed while the first run waits | Fails, and the error lists what changed. If the type says `replace`, it takes over |
+| **C.** A nightly run asks about customer 77, and yesterday's is still unanswered | The schedule skips tonight, once DotFlow runs schedules ([plan 11](11-business-process-options.md), A7) |
+| **D.** The payment comes in two parts | Not a second run: two waits in one run, with the types `deposit` and `balance` |
+| **E.** The key is wrong by mistake | Fails at once, and the error names the run that has the key |
 
-**Making the easy case safe,** whatever is chosen:
-
-- *Expect a message* belongs before the first step that does something outside. Then a second run stops before it has asked for a second payment. The
-  designer suggests this order.
-- **Case C is really about schedules.** DotFlow doesn't run schedules yet ([plan 11](11-business-process-options.md), A7). When it does, "is the last run
-  still going?" is a setting of the schedule: skip (default), wait, or start anyway. Then the easy case never gets as far as a taken pair.
+So it fails unless the type says otherwise. The other choices (`replace`, `in-line`), the warnings, and the reference that makes all of this unnecessary for
+most approvals are in [15a](15a-approvals-and-triggers.md#two-runs-about-the-same-thing).
 
 ## The answer service
 
@@ -361,38 +350,17 @@ public enum MessageVerdict { Done, Later, SetAside }
 - **Who may publish may answer.** DotFlow can't check who sent a message, so the broker's permissions on the subject or queue are the
   protection. A type can forbid the way `listener` altogether.
 
-### A message nobody waits for (Q2, open)
+### A message nobody waits for (Q2)
 
-A message can come and find no wait with its key. DotFlow can't tell why:
-
-| Reason | Example | What helps |
-| --- | --- | --- |
-| **Too early** | The provider confirms after one second; the run gets to its wait after three | Trying again for a short time |
-| **Never** | The key has a typing error, or belongs to a workflow that is gone | Somebody has to look at it |
-| **Much too late** | The run was cancelled yesterday | Somebody has to look at it, or nothing |
-
-```mermaid
-sequenceDiagram
-    participant B as Broker
-    participant D as DotFlow
-    B->>D: 10:00 paid, order 1234
-    D-->>B: nobody waits for 1234, try again later
-    Note over D: 10:01 a run begins to wait for 1234
-    B->>D: 10:02 paid, order 1234
-    D-->>B: stored, confirmed
-    B->>D: 10:00 paid, order 9999 (a wrong number)
-    D-->>B: try again later, for 15 minutes
-    D->>D: 10:15 set aside, an administrator can see it
-```
-
-So `NoWaitFor` is how long DotFlow believes in "too early".
-
-- **Too short:** a message that was only early is set aside, and its run waits until the deadline.
-- **Too long:** wrong messages go round and round, mistakes show up late, and a run that starts tomorrow with the same key could be answered by yesterday's message.
-- **15 minutes** covers a slow step, or a restart in between. With *Expect a message* before the request, "too early" doesn't happen, so the time
-  matters only without it.
+- **An approval with DotFlow's own reference** is known before anybody is asked, so its answer is never too early. A message with an unknown reference is set
+  aside at once.
+- **A wait with a key of its own**, such as an order number, can get its message before the run is there. DotFlow tries again for `NoWaitFor` (15 minutes),
+  then sets it aside. Much longer would be a risk: a run that starts tomorrow with the same key could be answered by yesterday's message.
 - **Set aside isn't deleted.** The message is kept where the table above says, and the listener's page shows how many there are.
-- **Webhooks have no such time:** they get `404`, and the sender decides whether to try again.
+- **Webhooks** get `404`, and the sender decides whether to try again.
+
+More in [15a](15a-approvals-and-triggers.md#messages-that-fit-no-open-approval).
+
 ### SQL polling (after the first version)
 
 Another system writes a row, and DotFlow looks every few seconds. It fits the interface above: a verdict becomes an update of the row.
@@ -422,9 +390,7 @@ sequenceDiagram
 
 ## Starting workflows the same way
 
-Event triggers are in the model, but nothing runs them ([plan 11](11-business-process-options.md), A7). A listener that **starts** a
-workflow needs the same connections and the same verdicts, with the message's id as idempotency key (G5), so that a repeated message
-is the same run. The settings leave room for it. It is the last step and can be left out.
+The same sources start workflows: [15a](15a-approvals-and-triggers.md#messages-that-come-in).
 
 ## Steps
 
@@ -432,17 +398,9 @@ is the same run. The settings leave room for it. It is the last step and can be 
 | :-: | --- | --- |
 | T0 ✅ | Sign-in for the management endpoints that lacked it | Yes |
 | T1 ✅ | Answer service, wait types with their rules in the store, `answeredBy`, list and answer waits in the API, role `Responder`, types in settings and UI, button in the monitor | **Custom UIs, with rules per type** |
-| T2 | Keys, *Expect a message*, answer by type and key, validator, designer | UIs that know only their own number |
-| T3 | Webhooks that answer | **Payment providers, GitHub and others** |
-| T4 | Listeners in settings and UI, with NATS | **NATS** |
-| T5 | AWS sign-in for SQS, SNS and S3; listener for SQS | **AWS** |
-| | *The first version ends here* | |
-| T6 | Overriding, with a reason | Emergencies |
-| T7 | SQL polling | **Systems that only share a database** |
-| T8 | Listeners that start workflows (Q6, open) | Event triggers |
+| T2 to T7 | [15a](15a-approvals-and-triggers.md#steps): the approval step, sources and rules, webhooks, NATS, AWS; then overriding and SQL polling | |
 
-T1 comes first because everything uses the service. T3 and T4 both need T2, but not each other. The AWS sign-in for S3 needs none of the others,
-and can be pulled forward.
+T1 comes first because everything uses the service. The AWS sign-in for S3 needs none of the others, and can be pulled forward.
 
 ## Tests that prove it
 
@@ -474,7 +432,7 @@ Each step gets a page in [changes](../changes/README.md).
 ## Not in scope
 
 One message for several runs, waiting for several messages, answering from chat or e-mail, and sending messages to
-brokers (a module of its own; the HTTP node covers what has an HTTP API).
+brokers for anything but an approval's question (a module of its own).
 
 ## Decisions
 
@@ -486,12 +444,13 @@ By the owner, 2026-12-30.
 | Q4 | Which source first? | **NATS and AWS (SQS/SNS)** in the first version. **SQL polling** follows and has the lowest priority, but the design allows for it. MQTT wasn't named, so it isn't planned now |
 | Q5 | Is one server-wide `Responder` role enough? | **No.** Who may answer depends on the type of wait, and is enforced in the data model. Overriding is planned for after the first version |
 | | Why a broker at all? | It isn't needed, see [Do we need a broker?](#do-we-need-a-broker) |
+| Q1 | A second run asks for a type and key that is taken | Sensible defaults for each case, and warnings when something changes. [The defaults](15a-approvals-and-triggers.md#two-runs-about-the-same-thing) |
+| Q6 | Do messages also start workflows? | **Yes, and resume them at an approval**, whether they come by webhook, SQS/SNS or a SQL table, and easy to set up. [Design](15a-approvals-and-triggers.md) accepted |
+| Q2 | A message nobody waits for: how long to try again? | 15 minutes, and only for keys of one's own; otherwise set it aside at once |
+| A1 to A7 | About approvals | As suggested in [15a](15a-approvals-and-triggers.md#decisions) |
 
 ### Still open
 
 | # | Question | Suggested answer |
 | --- | --- | --- |
-| Q1 | A second run asks for a type and key that is taken | The type says so: `fail` by default, `in-line` or `replace` ([examples](#when-the-pair-is-taken-q1-open)). Schedules skip while the last run is still going |
-| Q2 | A message nobody waits for: how long to try again? | 15 minutes, set per listener; then set it aside ([why](#a-message-nobody-waits-for-q2-open)) |
-| Q6 | Should listeners also start workflows (T8)? | Yes, but last |
 | Q7 | Who may override, once that is built? | A permission per type. Not automatically every administrator |
