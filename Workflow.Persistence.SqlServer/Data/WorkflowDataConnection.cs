@@ -34,6 +34,15 @@ public class WorkflowDataConnection : DataConnection
     /// <summary>Gets the <c>run_waits</c> table.</summary>
     public ITable<RunWaitEntity> RunWaits => this.GetTable<RunWaitEntity>();
 
+    /// <summary>Gets the <c>wait_types</c> table.</summary>
+    public ITable<WaitTypeEntity> WaitTypes => this.GetTable<WaitTypeEntity>();
+
+    /// <summary>Gets the <c>wait_type_responders</c> table.</summary>
+    public ITable<WaitTypeResponderEntity> WaitTypeResponders => this.GetTable<WaitTypeResponderEntity>();
+
+    /// <summary>Gets the <c>wait_type_ways</c> table.</summary>
+    public ITable<WaitTypeWayEntity> WaitTypeWays => this.GetTable<WaitTypeWayEntity>();
+
     /// <summary>Gets the <c>execution_ownership</c> table.</summary>
     public ITable<ExecutionOwnerEntity> ExecutionOwners => this.GetTable<ExecutionOwnerEntity>();
 

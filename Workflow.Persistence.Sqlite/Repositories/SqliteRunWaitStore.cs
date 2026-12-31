@@ -10,6 +10,7 @@ using LinqToDB.Async;
 using LinqToDB.Linq;
 using Workflow.Core.Models;
 using Workflow.Persistence.Abstractions;
+using Workflow.Persistence.Models;
 using Workflow.Persistence.Sqlite.Data;
 using Workflow.Persistence.Sqlite.Data.Entities;
 
@@ -95,22 +96,63 @@ public sealed class SqliteRunWaitStore : IRunWaitStore
     }
 
     /// <inheritdoc/>
-    public async Task<SignalResult> SignalAsync(Guid executionId, string nodeId, byte[] payload, DateTimeOffset at, CancellationToken ct = default)
+    public async Task<bool> AnnounceAsync(Guid executionId, string nodeId, string type, CancellationToken ct = default)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(type);
+        var id = executionId.ToString();
+        await using var db = await _factory.CreateForWritingAsync(ct).ConfigureAwait(false);
+        await using var tx = await db.BeginTransactionAsync(ct).ConfigureAwait(false);
+        if (IsOver(await LockRunAsync(db, id, ct).ConfigureAwait(false)))
+        {
+            return false;
+        }
+
+        // A wait that is over by now stays as it is.
+        await ChangeOrAddAsync(db, new RunWaitEntity { ExecutionId = id, NodeId = nodeId, WaitType = type }, wait => wait.Set(w => w.WaitType, type), ct).ConfigureAwait(false);
+        await tx.CommitAsync(ct).ConfigureAwait(false);
+        return true;
+    }
+
+    /// <inheritdoc/>
+    public async Task<string?> GetTypeAsync(Guid executionId, string nodeId, CancellationToken ct = default)
     {
         var id = executionId.ToString();
+        await using var db = _factory.Create();
+        return await db.RunWaits.Where(w => w.ExecutionId == id && w.NodeId == nodeId).Select(w => w.WaitType).FirstOrDefaultAsync(token: ct).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc/>
+    public async Task<SignalResult> SignalAsync(Guid executionId, string nodeId, byte[] payload, Answerer by, DateTimeOffset at, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(by);
+        var id = executionId.ToString();
         var time = Text(at);
+        var answeredBy = by.ToJson();
         await using var db = await _factory.CreateForWritingAsync(ct).ConfigureAwait(false);
         await using var tx = await db.BeginTransactionAsync(ct).ConfigureAwait(false);
         var state = await LockRunAsync(db, id, ct).ConfigureAwait(false);
-        if (state is null or nameof(ExecutionState.Completed) or nameof(ExecutionState.Failed) or nameof(ExecutionState.Cancelled))
+        if (IsOver(state))
         {
             return SignalResult.RunOver;
         }
 
+        var known = await db.RunWaits.Where(w => w.ExecutionId == id && w.NodeId == nodeId).Select(w => new { w.WaitType }).FirstOrDefaultAsync(token: ct).ConfigureAwait(false);
+        if (known is null && by.Way != WaitWays.Address)
+        {
+            return SignalResult.NoWait;
+        }
+
+        // Before anything else about the wait is said. The type can't change until this is stored.
+        var type = known?.WaitType is { } name ? await SqliteWaitTypeStore.ReadAsync(db, name, ct).ConfigureAwait(false) : null;
+        if (WaitRule.Check(known?.WaitType, type, by) is not null)
+        {
+            return SignalResult.NotAllowed;
+        }
+
         if (!await ChangeOrAddAsync(
             db,
-            new RunWaitEntity { ExecutionId = id, NodeId = nodeId, AnsweredAt = time, Payload = payload },
-            wait => wait.Set(w => w.AnsweredAt, time).Set(w => w.Payload, payload),
+            new RunWaitEntity { ExecutionId = id, NodeId = nodeId, AnsweredAt = time, Payload = payload, AnsweredBy = answeredBy },
+            wait => wait.Set(w => w.AnsweredAt, time).Set(w => w.Payload, payload).Set(w => w.AnsweredBy, answeredBy),
             ct).ConfigureAwait(false))
         {
             return (await ReadAsync(db, id, nodeId, ct).ConfigureAwait(false)).State == WaitState.TimedOut
@@ -123,7 +165,7 @@ public sealed class SqliteRunWaitStore : IRunWaitStore
     }
 
     /// <inheritdoc/>
-    public async Task<WaitOutcome?> SettleAsync(Guid executionId, string owner, string nodeId, bool timeOut, DateTimeOffset now, CancellationToken ct = default)
+    public async Task<WaitOutcome?> SettleAsync(Guid executionId, string owner, string nodeId, bool timeOut, DateTimeOffset now, WaitStart? start = null, CancellationToken ct = default)
     {
         var id = executionId.ToString();
         await using var db = await _factory.CreateForWritingAsync(ct).ConfigureAwait(false);
@@ -138,6 +180,16 @@ public sealed class SqliteRunWaitStore : IRunWaitStore
             .ConfigureAwait(false) == 0)
         {
             return null;
+        }
+
+        if (start is not null)
+        {
+            var (since, deadline, type) = (Text(start.Since), start.Deadline is { } end ? Text(end) : null, start.Type);
+            await ChangeOrAddAsync(
+                db,
+                new RunWaitEntity { ExecutionId = id, NodeId = nodeId, Since = since, Deadline = deadline, WaitType = type },
+                wait => wait.Set(w => w.Since, w => w.Since ?? since).Set(w => w.Deadline, deadline).Set(w => w.WaitType, type),
+                ct).ConfigureAwait(false);
         }
 
         if (timeOut)
@@ -248,6 +300,71 @@ public sealed class SqliteRunWaitStore : IRunWaitStore
             .ToList();
     }
 
+    /// <inheritdoc/>
+    public async Task<PagedResult<OpenWait>> ListAsync(WaitFilter filter, Pagination pagination, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(filter);
+        ArgumentNullException.ThrowIfNull(pagination);
+        await using var db = _factory.Create();
+        var query = db.RunWaits
+            .Where(w => w.Since != null && w.AnsweredAt == null && w.TimedOutAt == null)
+            .Join(db.Executions, w => w.ExecutionId, e => e.Id, (w, e) => new { Wait = w, e.WorkflowId, e.CorrelationId });
+        if (filter.ExecutionId is { } execution)
+        {
+            var id = execution.ToString();
+            query = query.Where(x => x.Wait.ExecutionId == id);
+        }
+
+        if (filter.WorkflowId is { } workflow)
+        {
+            var id = workflow.ToString();
+            query = query.Where(x => x.WorkflowId == id);
+        }
+
+        if (filter.Type is { } type)
+        {
+            query = query.Where(x => x.Wait.WaitType == type);
+        }
+
+        if (filter.CorrelationId is { } correlationId)
+        {
+            query = query.Where(x => x.CorrelationId == correlationId);
+        }
+
+        if (filter.AnswerableBy is { } by)
+        {
+            // WaitRule.Check as a query.
+            var serverWide = WaitRule.IsServerWide(by);
+            var caller = by.SignInIsOff ? null : by.Caller;
+            var roles = by.SignInIsOff ? Array.Empty<string>() : by.Roles.ToArray();
+            query = query.Where(x =>
+                (x.Wait.WaitType == null && serverWide)
+                || (db.WaitTypeWays.Any(w => w.WaitType == x.Wait.WaitType && w.Way == by.Way)
+                    && (db.WaitTypeResponders.Any(r => r.WaitType == x.Wait.WaitType
+                            && ((r.Kind == WaitResponderKinds.Role && roles.Contains(r.Value)) || (r.Kind == WaitResponderKinds.Caller && r.Value == caller)))
+                        || (serverWide && !db.WaitTypeResponders.Any(r => r.WaitType == x.Wait.WaitType)))));
+        }
+
+        var total = await query.CountAsync(token: ct).ConfigureAwait(false);
+        var rows = await query
+            .OrderBy(x => x.Wait.Since)
+            .ThenBy(x => x.Wait.ExecutionId)
+            .ThenBy(x => x.Wait.NodeId)
+            .Skip(pagination.Skip)
+            .Take(pagination.PageSize)
+            .Select(x => new { x.Wait.ExecutionId, x.WorkflowId, x.CorrelationId, x.Wait.NodeId, x.Wait.WaitType, x.Wait.Since, x.Wait.Deadline })
+            .ToListAsync(token: ct)
+            .ConfigureAwait(false);
+        var waits = rows
+            .Select(x => new OpenWait(
+                Guid.Parse(x.ExecutionId), Guid.Parse(x.WorkflowId), x.CorrelationId, x.NodeId, x.WaitType, Time(x.Since!), x.Deadline is { } end ? Time(end) : null))
+            .ToList();
+        return new PagedResult<OpenWait>(waits, total, pagination.Page, pagination.PageSize);
+    }
+
+    private static bool IsOver(string? state)
+        => state is null or nameof(ExecutionState.Completed) or nameof(ExecutionState.Failed) or nameof(ExecutionState.Cancelled);
+
     // The state of the run; null when there is none.
     // The lock is the transaction's: BeginTransactionAsync sends BEGIN IMMEDIATE, so nobody else writes from there on.
     private static Task<string?> LockRunAsync(WorkflowDataConnection db, string id, CancellationToken ct)
@@ -278,6 +395,8 @@ public sealed class SqliteRunWaitStore : IRunWaitStore
                     AnsweredAt = wait.AnsweredAt,
                     Payload = wait.Payload,
                     TimedOutAt = wait.TimedOutAt,
+                    WaitType = wait.WaitType,
+                    AnsweredBy = wait.AnsweredBy,
                 },
                 null,
                 ct).ConfigureAwait(false) == 1; // without an update: ON CONFLICT DO NOTHING
@@ -289,7 +408,7 @@ public sealed class SqliteRunWaitStore : IRunWaitStore
         var since = wait?.Since is { } began ? Time(began) : (DateTimeOffset?)null;
         return wait switch
         {
-            { AnsweredAt: { } answered } => new WaitOutcome(WaitState.Answered, Time(answered), wait.Payload, since),
+            { AnsweredAt: { } answered } => new WaitOutcome(WaitState.Answered, Time(answered), wait.Payload, since, wait.AnsweredBy),
             { TimedOutAt: { } timedOut } => new WaitOutcome(WaitState.TimedOut, Time(timedOut), Since: since),
             _ => new WaitOutcome(WaitState.Open, Since: since),
         };

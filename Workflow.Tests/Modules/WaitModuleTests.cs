@@ -66,6 +66,21 @@ public sealed class WaitModuleTests
         (await RunAsync(("deadline", text))).Success.Should().BeFalse();
     }
 
+    [Theory]
+    [InlineData("refund-approval", true)]
+    [InlineData(" Refund.Approval_2 ", true)]
+    [InlineData("", true)]
+    [InlineData("two words", false)]
+    [InlineData("{{Variable.type}}", false)]
+    [InlineData("a/b", false)]
+    public void ATypeIsAName_AndNotAnExpression(string type, bool allowed)
+    {
+        new WaitModule().ValidateConfiguration(Settings(("deadline", "1h"), ("type", type))).IsValid.Should().Be(allowed);
+        WaitModule.TypeOf(FindingDefs.Node("wait", WaitModule.Id, new[] { ("type", (object?)type) })).Should().Be(type.Trim().Length == 0 ? null : type.Trim());
+        WaitModule.TypeOf(FindingDefs.Node("wait", WaitModule.Id)).Should().BeNull();
+        WaitModule.TypeOf(FindingDefs.Node("other", "x", new[] { ("type", (object?)type) })).Should().BeNull("only waits have one");
+    }
+
     [Fact]
     public void BothADeadlineAndNone_IsRefused()
         => new WaitModule().ValidateConfiguration(Settings(("deadline", "1h"), ("noDeadline", true))).IsValid.Should().BeFalse();

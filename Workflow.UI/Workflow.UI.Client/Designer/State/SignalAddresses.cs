@@ -16,7 +16,8 @@ public static class SignalAddresses
     /// <summary>Its setting with the waiting node.</summary>
     public const string ForProperty = "for";
 
-    private const string WaitModuleId = "builtin.wait";
+    /// <summary>The module that waits.</summary>
+    public const string WaitModuleId = "builtin.wait";
 
     /// <summary>Lists the waits that an address can be for.</summary>
     /// <param name="document">The workflow.</param>

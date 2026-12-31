@@ -63,6 +63,47 @@ public sealed class WaitNodeTests : TestKit, IAsyncLifetime
     public async Task DisposeAsync() => await this.store.DisposeAsync();
 
     [Fact]
+    public async Task TheTypeAndTheBegin_AreStoredWithTheFirstQuestion_AndTheTypeSaysWhoMayAnswer()
+    {
+        await this.store.WaitTypes!.SaveAsync(new WaitType("refund", null, new[] { new WaitResponder(WaitResponderKinds.Role, "Approver") }, new[] { WaitWays.Api }));
+        var (executor, probe) = this.Launch(this.Approval("2d", "refund"));
+        await this.WaitingAsync(executor);
+        await this.AwaitAssertAsync(async () => (await this.Store.GetTypeAsync(this.id, "approval")).Should().Be("refund"), Soon);
+
+        var open = (await this.Store.ListAsync(new WaitFilter(ExecutionId: this.id), new Pagination(1, 10))).Items.Single();
+
+        open.Type.Should().Be("refund");
+        open.Deadline.Should().BeCloseTo(DateTimeOffset.UtcNow.AddDays(2), TimeSpan.FromMinutes(1));
+        open.Since.Should().BeCloseTo(DateTimeOffset.UtcNow, TimeSpan.FromMinutes(1));
+        (await this.AnswerAsync("1")).Should().Be(SignalResult.NotAllowed);
+        (await this.Store.SignalAsync(this.id, "approval", this.protector.Protect("1"u8.ToArray()), Answerer.SignedIn("ann", new[] { "Approver" }), DateTimeOffset.UtcNow))
+            .Should().Be(SignalResult.Stored);
+        executor.Tell(new WaitAnswered(this.id, "approval"));
+        this.Completed(probe);
+    }
+
+    // The checkpoint can be written before the store has heard of the wait. Nothing in it says the type.
+    [Fact]
+    public async Task ARunThatGoesOnElsewhere_BeforeItsWaitWasStored_StillKnowsTheType()
+    {
+        var away = new Flaky { Failures = int.MaxValue };
+        this.waits = away.Around;
+        var sink = new Sink();
+        var definition = this.Approval("2d", "refund");
+        var (first, _) = this.Launch(definition, sink);
+        await this.WaitingAsync(first);
+        await this.AwaitAssertAsync(() => sink.Last!.Waits.Should().ContainKey("approval"), Soon);
+        (await this.Store.GetTypeAsync(this.id, "approval")).Should().BeNull("that is what this is about");
+        this.Sys.Stop(first);
+
+        this.waits = w => w;
+        var (second, _) = this.Launch(definition, sink, sink.Last);
+        await this.AwaitAssertAsync(async () => (await this.Store.GetTypeAsync(this.id, "approval")).Should().Be("refund"), Soon);
+        (await this.AnswerAsync("1")).Should().Be(SignalResult.NotAllowed, "there is no such type here");
+        this.Sys.Stop(second);
+    }
+
+    [Fact]
     public async Task AnAnswer_LetsTheRunGoOn_ThroughReceived_WithItsValue()
     {
         var (executor, probe) = this.Launch(this.Approval("2d"));
@@ -86,7 +127,7 @@ public sealed class WaitNodeTests : TestKit, IAsyncLifetime
             async () => (record = (await this.store.ExecutionHistory.GetNodeExecutionsAsync(this.id)).SingleOrDefault(n => n.NodeId == "approval")) is not null,
             TimeSpan.FromSeconds(20));
         record!.State.Should().Be(NodeExecutionState.Completed);
-        record.Outputs!.Keys.Should().BeEquivalentTo("received", "receivedAt");
+        record.Outputs!.Keys.Should().BeEquivalentTo("received", "receivedAt", "answeredBy");
         record.Duration.Should().BeGreaterThan(TimeSpan.FromMilliseconds(300), "it says how long the wait was");
     }
 
@@ -317,8 +358,8 @@ public sealed class WaitNodeTests : TestKit, IAsyncLifetime
     }
 
     // start → approval (received → yes, timedOut → late), and start → beside
-    private WorkflowDefinition Approval(string? deadline) => FindingDefs.Definition(
-        new[] { this.Node("start"), this.WaitNode(deadline), this.Node("beside"), this.Node("yes"), this.Node("late") },
+    private WorkflowDefinition Approval(string? deadline, string? type = null) => FindingDefs.Definition(
+        new[] { this.Node("start"), this.WaitNode(deadline, type), this.Node("beside"), this.Node("yes"), this.Node("late") },
         new[]
         {
             FindingDefs.Edge("start", "output", "approval", "input"),
@@ -327,8 +368,9 @@ public sealed class WaitNodeTests : TestKit, IAsyncLifetime
             FindingDefs.Edge("approval", "timedOut", "late", "input"),
         });
 
-    private NodeDefinition WaitNode(string? deadline)
-        => FindingDefs.Node("approval", WaitModule.Id, deadline is null ? new[] { ("noDeadline", (object?)true) } : new[] { ("deadline", (object?)deadline) });
+    private NodeDefinition WaitNode(string? deadline, string? type = null)
+        => FindingDefs.Node("approval", WaitModule.Id, new[] { deadline is null ? ("noDeadline", (object?)true) : ("deadline", (object?)deadline) }
+            .Concat(type is null ? Array.Empty<(string, object?)>() : new[] { ("type", (object?)type) }).ToArray());
 
     private NodeDefinition Node(string name)
     {
@@ -358,7 +400,7 @@ public sealed class WaitNodeTests : TestKit, IAsyncLifetime
     }
 
     private Task<SignalResult> AnswerAsync(string json)
-        => this.Store.SignalAsync(this.id, "approval", this.protector.Protect(Encoding.UTF8.GetBytes(json)), DateTimeOffset.UtcNow);
+        => this.Store.SignalAsync(this.id, "approval", this.protector.Protect(Encoding.UTF8.GetBytes(json)), Answerer.ByAddress, DateTimeOffset.UtcNow);
 
     private async Task<WorkflowStatusResponse> StatusAsync(IActorRef executor)
         => await executor.Ask<WorkflowStatusResponse>(new GetWorkflowStatus(this.id), TimeSpan.FromSeconds(5));
@@ -472,10 +514,10 @@ public sealed class WaitNodeTests : TestKit, IAsyncLifetime
             return this;
         }
 
-        public Task<WaitOutcome?> SettleAsync(string nodeId, bool timeOut, CancellationToken cancellationToken = default)
+        public Task<WaitOutcome?> SettleAsync(string nodeId, bool timeOut, WaitStart? start = null, CancellationToken cancellationToken = default)
         {
             Interlocked.Increment(ref this.asked);
-            return Interlocked.Decrement(ref this.Failures) >= 0 ? throw new TimeoutException("away") : this.inner!.SettleAsync(nodeId, timeOut, cancellationToken);
+            return Interlocked.Decrement(ref this.Failures) >= 0 ? throw new TimeoutException("away") : this.inner!.SettleAsync(nodeId, timeOut, start, cancellationToken);
         }
 
         public Task<ParkResult> ParkAsync(ExecutionCheckpoint checkpoint, CancellationToken cancellationToken = default)

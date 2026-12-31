@@ -111,6 +111,7 @@ else if (document is not null)
                     <PropertiesPanel Document="document" Selection="selection" Commands="commands"
                                      SchemaFor="EnsureSchema"
                                      GlobalVariableNames="globalVariableNames"
+                                     WaitTypes="waitTypes"
                                      HostSpill="hostSpill" />
                 </div>
             }
@@ -235,6 +236,7 @@ else if (document is not null)
     // 🌍 V6 — global variable names for the token picker; null when the store is unreachable.
     private List<string>? globalVariableNames;
     private Workflow.UI.Client.Api.SpillStatus? hostSpill;
+    private IReadOnlyList<Workflow.UI.Client.Api.WaitTypeDto>? waitTypes;
     private IReadOnlyList<Workflow.UI.Client.Api.UnconfiguredOutboundChannel>? unconfiguredOutbound;
     private bool outboundBannerDismissed;
     private readonly string statusInfo = "editing";
@@ -352,6 +354,7 @@ else if (document is not null)
             this.Revalidate();
             await this.LoadGlobalVariables();
             await this.LoadHostSpillStatus();
+            await this.LoadWaitTypes();
 
             // Deep link: /designer/{id}?execution={executionId} opens history mode.
             var query = new System.Uri(Nav.Uri).Query;
@@ -876,6 +879,22 @@ else if (document is not null)
 
         // Globals participate in the binding lint, so re-run it once they're known.
         this.Revalidate();
+    }
+
+    /// <summary>Fetches the types that a wait can have. Without them their names can be typed.</summary>
+    private async Task LoadWaitTypes()
+    {
+        if (this.Services.GetService(typeof(Workflow.UI.Client.Api.WaitsClient)) is Workflow.UI.Client.Api.WaitsClient client)
+        {
+            try
+            {
+                this.waitTypes = await client.ListTypesAsync();
+            }
+            catch (Exception)
+            {
+                this.waitTypes = null;
+            }
+        }
     }
 
     /// <summary>

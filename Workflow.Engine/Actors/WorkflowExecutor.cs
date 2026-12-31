@@ -19,6 +19,7 @@ using Workflow.Engine.Messages;
 using Workflow.Engine.Models;
 using Workflow.Engine.Services;
 using Workflow.Modules.Abstractions;
+using Workflow.Modules.Builtin.Flow;
 using Workflow.Persistence.Abstractions;
 using Workflow.Persistence.Models;
 
@@ -912,7 +913,7 @@ public partial class WorkflowExecutor : ReceiveActor
         // Create NodeExecutor actor — pass _executionCts.Token for hierarchical cancellation (Phase 2.2.0b)~ 🔗
         var executorName = $"node-{nodeId.Replace(".", "-")}";
         var nodeActor = Context.ActorOf(
-            NodeExecutor.Props(nodeId, nodeDef, nodeInputs, _executionId, _serviceProvider, _executionCts.Token),
+            NodeExecutor.Props(nodeId, nodeDef, nodeInputs, _executionId, _serviceProvider, _executionCts.Token, waitTypes: SignalAddressModule.WaitTypesFor(nodeDef, _definition)),
             executorName);
 
         // Watch for termination

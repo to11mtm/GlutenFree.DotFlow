@@ -45,6 +45,15 @@ public static class AuthConstants
     /// </summary>
     public const string DelegateRole = "Delegate";
 
+    /// <summary>
+    /// Policy: list and answer waits. Any signed-in caller: which waits it may answer depends on their types, whose roles have
+    /// names of their own, so the store decides that.
+    /// </summary>
+    public const string WaitAnswerPolicy = "WaitAnswer";
+
+    /// <summary>The role that may answer every wait whose type names nobody. It grants nothing else.</summary>
+    public const string ResponderRole = Workflow.Persistence.Abstractions.WaitRule.ResponderRole;
+
     /// <summary>The admin role~ 🛡️.</summary>
     public const string AdminRole = "Admin";
 

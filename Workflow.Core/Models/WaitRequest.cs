@@ -20,6 +20,9 @@ public sealed record WaitRequest(DateTimeOffset? Deadline)
     /// <summary>The output with the time the answer came. It fires with <see cref="ReceivedPort"/>.</summary>
     public const string ReceivedAtPort = "receivedAt";
 
+    /// <summary>The output that says who answered. It fires with <see cref="ReceivedPort"/>.</summary>
+    public const string AnsweredByPort = "answeredBy";
+
     /// <summary>The port that fires when the deadline passed. It carries the time.</summary>
     public const string TimedOutPort = "timedOut";
 }

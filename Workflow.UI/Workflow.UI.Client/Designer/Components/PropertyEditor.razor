@@ -36,7 +36,7 @@
 
         case "Text" when Choices is not null:
             <select class="df-input" @onchange="OnStringChange" data-testid="editor-@Property.Name">
-                <option value="" selected="@(string.IsNullOrEmpty(JsonValues.ToText(Value)))">@(Choices.Count == 0 ? "— none in this workflow —" : "— choose —")</option>
+                <option value="" selected="@(string.IsNullOrEmpty(JsonValues.ToText(Value)))">@(Choices.Count == 0 ? "— none in this workflow —" : Property.IsRequired ? "— choose —" : "— none —")</option>
                 @foreach (var (id, label) in Choices)
                 {
                     <option value="@id" selected="@(id == JsonValues.ToText(Value))">@label</option>

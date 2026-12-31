@@ -131,12 +131,17 @@ public static class WorkflowEndpoints
             : Results.Ok(definition);
     }
 
-    private static IResult ValidateHandler(
+    private static Task<ValidationResult> ValidateAsync(HttpContext http, ModuleAwareWorkflowValidator validator, WorkflowDefinition definition, CancellationToken ct)
+        => WaitTypeChecker.AddToAsync(validator.Validate(definition), definition, http.RequestServices.GetService<Workflow.Modules.Abstractions.IWaitTypes>(), ct);
+
+    private static async Task<IResult> ValidateHandler(
+        HttpContext http,
         WorkflowDefinition definition,
-        ModuleAwareWorkflowValidator validator)
+        ModuleAwareWorkflowValidator validator,
+        CancellationToken ct)
     {
         // 🧮 Phase 3.3 D14 — dry-run validation for the designer's save gate. No persistence.
-        var result = validator.Validate(definition);
+        var result = await ValidateAsync(http, validator, definition, ct).ConfigureAwait(false);
         var issues = new List<WorkflowValidationIssueDto>();
         foreach (var e in result.Errors)
         {
@@ -182,7 +187,7 @@ public static class WorkflowEndpoints
         // Server assigns the id on create — ignore any client-supplied id~
         var toCreate = definition with { Id = Guid.Empty };
 
-        var validation = validator.Validate(toCreate);
+        var validation = await ValidateAsync(http, validator, toCreate, ct).ConfigureAwait(false);
         if (!validation.IsValid)
         {
             return ApiResults.ValidationProblem422(validation);
@@ -234,7 +239,7 @@ public static class WorkflowEndpoints
         }
 
         var toUpdate = definition with { Id = id };
-        var validation = validator.Validate(toUpdate);
+        var validation = await ValidateAsync(http, validator, toUpdate, ct).ConfigureAwait(false);
         if (!validation.IsValid)
         {
             return ApiResults.ValidationProblem422(validation);

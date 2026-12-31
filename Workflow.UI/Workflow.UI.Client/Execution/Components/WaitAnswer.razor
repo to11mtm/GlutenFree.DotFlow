@@ -1,0 +1,106 @@
+﻿@namespace Workflow.UI.Client.Execution.Components
+@using System.Text.Json
+@using Workflow.UI.Client.Api
+@using Workflow.UI.Client.Api.Dtos
+@inject WaitsClient Client
+@inject Workflow.UI.Client.Services.ToastService Toasts
+
+@* Plan 15, T1: an open wait of a run, with a button to answer it. Whether the user may is decided by the wait's type, on the server. *@
+
+<div data-testid="wait-@Wait.NodeId">
+    ⏳ <strong>@Wait.NodeId</strong>
+    @if (Wait.Type is not null)
+    {
+        <span class="df-token-badge" style="margin-left: 6px;" data-testid="wait-type-@Wait.NodeId">@Wait.Type</span>
+    }
+    since @Wait.Since.ToLocalTime().ToString("g") ·
+    @(Wait.Deadline is { } deadline ? $"until {deadline.ToLocalTime():g} at the latest" : "no deadline")
+    @if (Wait.MayAnswer && !open)
+    {
+        <button class="df-btn df-btn--small" data-testid="wait-answer-@Wait.NodeId" @onclick="() => open = true">Answer</button>
+    }
+    else if (!Wait.MayAnswer && Wait.Reason is not null)
+    {
+        <span class="df-field-help" data-testid="wait-reason-@Wait.NodeId">@Wait.Reason</span>
+    }
+    @if (open)
+    {
+        <div class="df-field">
+            <label class="df-label" for="answer-@Wait.NodeId">Answer (JSON; empty is allowed)</label>
+            <textarea class="df-textarea" id="answer-@Wait.NodeId" rows="4" placeholder='{ "approved": true }' data-testid="wait-text-@Wait.NodeId" @bind="text"></textarea>
+            @if (error is not null)
+            {
+                <div class="df-field-error" data-testid="wait-error-@Wait.NodeId">⚠ @error</div>
+            }
+            <div class="df-row">
+                <button class="df-btn df-btn--primary df-btn--small" disabled="@sending" data-testid="wait-send-@Wait.NodeId" @onclick="SendAsync">Send answer</button>
+                <button class="df-btn df-btn--small" data-testid="wait-close-@Wait.NodeId" @onclick="Close">Close</button>
+            </div>
+        </div>
+    }
+</div>
+
+@code {
+    private bool open;
+    private bool sending;
+    private string text = string.Empty;
+    private string? error;
+
+    /// <summary>The run.</summary>
+    [Parameter, EditorRequired]
+    public Guid ExecutionId { get; set; }
+
+    /// <summary>The wait.</summary>
+    [Parameter, EditorRequired]
+    public RunWaitDto Wait { get; set; } = default!;
+
+    /// <summary>Raised when the wait is over, by this answer or another.</summary>
+    [Parameter]
+    public EventCallback OnAnswered { get; set; }
+
+    private void Close()
+    {
+        this.open = false;
+        this.error = null;
+    }
+
+    private async Task SendAsync()
+    {
+        JsonElement answer;
+        try
+        {
+            using var json = JsonDocument.Parse(string.IsNullOrWhiteSpace(this.text) ? "null" : this.text);
+            answer = json.RootElement.Clone();
+        }
+        catch (JsonException)
+        {
+            this.error = "This isn't JSON. A text needs quotes: \"yes\".";
+            return;
+        }
+
+        this.sending = true;
+        this.error = null;
+        try
+        {
+            if (await this.Client.AnswerAsync(this.ExecutionId, this.Wait.NodeId, answer))
+            {
+                this.Toasts.Success("The answer was sent");
+            }
+            else
+            {
+                this.Toasts.Error("Somebody else had already answered. Your answer doesn't count.");
+            }
+
+            this.open = false;
+            await this.OnAnswered.InvokeAsync();
+        }
+        catch (ApiException ex)
+        {
+            this.error = ex.Error.Detail ?? ex.Error.Title;
+        }
+        finally
+        {
+            this.sending = false;
+        }
+    }
+}

@@ -58,6 +58,15 @@ public static class ExecutionEndpoints
         return app;
     }
 
+    /// <summary>Says why a text can't be a caller's reference, such as the person it acts for.</summary>
+    /// <param name="name">The field, for the message.</param>
+    /// <param name="value">The text.</param>
+    /// <returns>The reason; <c>null</c> when it is fine.</returns>
+    internal static string? ReferenceProblem(string name, string value)
+        => string.IsNullOrWhiteSpace(value) || value.Length > MaxReferenceLength || value.Any(char.IsControl)
+            ? $"{name} must have 1 to {MaxReferenceLength} characters, and no control characters."
+            : null;
+
     private static async Task<IResult> ExecuteHandler(
         HttpContext http,
         Guid id,
@@ -214,10 +223,15 @@ public static class ExecutionEndpoints
         }
 
         var detail = ExecutionDetailDto.From(record);
-        if (record.State == ExecutionState.Waiting && http.RequestServices.GetService<IPersistenceProvider>()?.RunWaits is { } store)
+        if (record.State is ExecutionState.Waiting or ExecutionState.Running or ExecutionState.Paused
+            && http.RequestServices.GetService<IPersistenceProvider>()?.RunWaits is { } store)
         {
-            var waits = await store.ListOpenAsync(executionId, ct).ConfigureAwait(false);
-            detail = detail with { Waits = waits.Select(w => new RunWaitDto(w.NodeId, w.Since, w.Deadline)).ToList() };
+            var open = await store.ListAsync(new WaitFilter(ExecutionId: executionId), new Pagination(1, Pagination.MaxPageSize), ct).ConfigureAwait(false);
+            if (open.Items.Count > 0 || record.State == ExecutionState.Waiting)
+            {
+                var waits = await WaitEndpoints.DescribeAsync(http, open.Items, ct).ConfigureAwait(false);
+                detail = detail with { Waits = waits.Select(w => new RunWaitDto(w.NodeId, w.Since, w.Deadline, w.Type, w.MayAnswer, w.Reason)).ToList() };
+            }
         }
 
         return Results.Ok(detail);
@@ -348,9 +362,9 @@ public static class ExecutionEndpoints
             ("onBehalfOf", reference.OnBehalfOf),
         })
         {
-            if (value is not null && (string.IsNullOrWhiteSpace(value) || value.Length > MaxReferenceLength || value.Any(char.IsControl)))
+            if (value is not null && ReferenceProblem(name, value) is { } wrong)
             {
-                return (reference, ApiResults.BadRequestProblem($"{name} must have 1 to {MaxReferenceLength} characters, and no control characters."));
+                return (reference, ApiResults.BadRequestProblem(wrong));
             }
         }
 
