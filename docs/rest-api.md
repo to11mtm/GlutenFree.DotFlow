@@ -408,8 +408,8 @@ changing one is an environment action rather than ordinary authoring. Reads stay
 (the designer's binding picker depends on them), and `workflow`/`execution` scope writes stay on
 `WorkflowWrite`. Global values are managed from **Settings → Global variables** in the designer.
 
-> 🔒 **Not for credentials yet.** Global values are stored and returned in plaintext until secret
-> support ships. See the secrets plan before putting an API key in one.
+> 🔒 **For credentials, mark the variable as secret.** Its value is then stored encrypted and never returned. Every other global value is stored
+> and returned in plaintext. See [Secrets](secrets.md).
 
 ## Scripts 📜 (`/api/v1/scripts`)
 
