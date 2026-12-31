@@ -7,7 +7,7 @@ by a red test in [`Workflow.Tests/Findings/`](../../../Workflow.Tests/Findings/R
 
 Each plan states, per finding: the evidence (with the guard test), the root cause, the options with
 trade-offs, a recommendation, acceptance checks, and blast radius. **Plans 01 to 10, 13, 14 and 16 are built**; 11 and 12 are
-decided and in progress; 15 is a proposal that waits for them.
+decided and in progress; 15 is being decided.
 
 | Plan | Covers | Severity |
 | --- | --- | --- |
@@ -28,7 +28,7 @@ decided and in progress; 15 is a proposal that waits for them.
 | [12d — Designer requirements](12d-designer-requirements.md) | what the process designer and the template designer have to do, by number, and how it is checked | Requirements |
 | [13 — Run groundwork](13-run-groundwork.md) | definition revisions, audit log, run record first, outputs, idempotent start, completion notices | Built |
 | [14 — Durable wait](14-durable-wait.md) | a node that waits for an answer or a deadline without using memory, through restarts and upgrades | Built (W1 to W6) |
-| [15 — Answer triggers](15-answer-triggers.md) | continuing a waiting run from a custom UI, a webhook, NATS, MQTT or AWS: names and keys, one answer service, listeners | Proposal |
+| [15 — Answer triggers](15-answer-triggers.md) | continuing a waiting run from a custom UI, a webhook, NATS, AWS or later a SQL table: types that say who may answer, keys, one answer service, listeners; why no broker is needed | Being decided: Q3 to Q5 answered; T0 built |
 | [16 — SQL Server](16-sql-server.md) | a persistence provider for SQL Server: how locks, upserts, tags and text columns work there | Built |
 
 ## Coverage

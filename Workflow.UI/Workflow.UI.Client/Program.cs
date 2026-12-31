@@ -57,6 +57,9 @@ builder.Services.AddScoped(sp =>
 builder.Services.AddScoped(sp =>
     new TrustedPublishersClient(sp.GetRequiredService<IHttpClientFactory>().CreateClient("api")));
 
+builder.Services.AddScoped(sp =>
+    new WaitsClient(sp.GetRequiredService<IHttpClientFactory>().CreateClient("api")));
+
 // 🔔 App services: toasts + localStorage~
 builder.Services.AddScoped<Workflow.UI.Client.Services.ToastService>();
 builder.Services.AddSingleton<Workflow.UI.Client.Services.ILocalStorage, Workflow.UI.Client.Services.BrowserLocalStorage>();

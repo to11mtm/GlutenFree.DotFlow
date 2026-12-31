@@ -7,7 +7,6 @@ namespace Workflow.Modules.Validation;
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Text.Json;
 using Workflow.Core.Models;
 using Workflow.Modules.Builtin.Flow;
 
@@ -29,9 +28,7 @@ public static class SignalAddressChecker
         var errors = new List<ValidationError>();
         foreach (var node in workflow.Nodes.Where(n => n.ModuleId == SignalAddressModule.Id))
         {
-            var wait = node.Properties.Find(SignalAddressModule.ForProperty).Match(
-                Some: v => v.ValueKind == JsonValueKind.Null ? null : SignalAddressModule.WaitOf(v),
-                None: () => null);
+            var wait = SignalAddressModule.WaitOf(node);
             if (wait is not null && !workflow.Nodes.Exists(n => n.Id == wait && n.ModuleId == WaitModule.Id))
             {
                 errors.Add(new ValidationError(

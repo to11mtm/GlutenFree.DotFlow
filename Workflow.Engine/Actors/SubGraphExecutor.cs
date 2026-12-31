@@ -521,7 +521,15 @@ public class SubGraphExecutor : ReceiveActor
 
         var actorName = $"sgnode-{nodeId.Replace(".", "-")}";
         var nodeActor = Context.ActorOf(
-            NodeExecutor.Props(nodeId, nodeDef, nodeInputs, _parentExecutionId, _serviceProvider, _linkedCts.Token, ScopeStep.TransactionConnectionIds(_scopePath)),
+            NodeExecutor.Props(
+                nodeId,
+                nodeDef,
+                nodeInputs,
+                _parentExecutionId,
+                _serviceProvider,
+                _linkedCts.Token,
+                ScopeStep.TransactionConnectionIds(_scopePath),
+                Workflow.Modules.Builtin.Flow.SignalAddressModule.WaitTypesFor(nodeDef, _definition)),
             actorName);
 
         Context.Watch(nodeActor);

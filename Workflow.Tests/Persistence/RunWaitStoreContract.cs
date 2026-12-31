@@ -16,7 +16,7 @@ using Workflow.Persistence.Models;
 using Xunit;
 
 /// <summary>Plan 14, W2: what every store of waits must do.</summary>
-public abstract class RunWaitStoreContract
+public abstract partial class RunWaitStoreContract
 {
     private const string A = "127.0.0.1:1#1";
     private const string B = "127.0.0.1:2#2";
@@ -60,7 +60,7 @@ public abstract class RunWaitStoreContract
         (await this.Waits.ListOpenAsync(run)).Should().Equal(
             new RunWait("soon", Now, Now.AddDays(1)), new RunWait("late", Now, Now.AddDays(3)), new RunWait("never", Now, null));
 
-        await this.Waits.SignalAsync(run, "late", Yes, Now);
+        await this.Waits.SignalAsync(run, "late", Yes, Answerer.ByAddress, Now);
         (await this.Waits.ListOpenAsync(run)).Select(w => w.NodeId).Should().Equal("soon", "never");
         await this.Waits.TryWakeAsync(run, B);
         (await this.Waits.ListOpenAsync(run)).Should().BeEmpty("it runs again");
@@ -85,7 +85,7 @@ public abstract class RunWaitStoreContract
     public async Task AnAnswerBeforeTheWait_IsKept_AndTheRunIsNotParked()
     {
         var run = await this.RunAsync();
-        (await this.Waits.SignalAsync(run, Node, Yes, Now)).Should().Be(SignalResult.Stored);
+        (await this.Waits.SignalAsync(run, Node, Yes, Answerer.ByAddress, Now)).Should().Be(SignalResult.Stored);
 
         (await this.ParkAsync(run, Now.AddDays(2))).Should().Be(ParkResult.WaitOver);
 
@@ -101,7 +101,7 @@ public abstract class RunWaitStoreContract
         var run = await this.RunAsync();
         await this.ParkAsync(run, null);
 
-        var results = await Task.WhenAll(Enumerable.Range(0, 10).Select(i => Task.Run(() => this.Waits.SignalAsync(run, Node, i == 0 ? Yes : No, Now.AddSeconds(i)))));
+        var results = await Task.WhenAll(Enumerable.Range(0, 10).Select(i => Task.Run(() => this.Waits.SignalAsync(run, Node, i == 0 ? Yes : No, Answerer.ByAddress, Now.AddSeconds(i)))));
 
         results.Count(r => r == SignalResult.StoredForParked).Should().Be(1);
         results.Count(r => r == SignalResult.AlreadyAnswered).Should().Be(9);
@@ -118,7 +118,7 @@ public abstract class RunWaitStoreContract
         {
             var run = await this.RunAsync();
             var park = Task.Run(() => this.ParkAsync(run, null));
-            var signal = Task.Run(() => this.Waits.SignalAsync(run, Node, Yes, Now));
+            var signal = Task.Run(() => this.Waits.SignalAsync(run, Node, Yes, Answerer.ByAddress, Now));
 
             var (parked, signalled) = (await park, await signal);
 
@@ -183,7 +183,7 @@ public abstract class RunWaitStoreContract
         (await JustTaken(run)).Should().BeFalse("nobody has it");
         if (answered)
         {
-            await this.Waits.SignalAsync(run, Node, Yes, Now);
+            await this.Waits.SignalAsync(run, Node, Yes, Answerer.ByAddress, Now);
         }
 
         await this.Waits.TryWakeAsync(run, B);
@@ -222,7 +222,7 @@ public abstract class RunWaitStoreContract
         {
             var run = await this.RunAsync();
             var timeOut = Task.Run(() => this.Waits.SettleAsync(run, A, Node, timeOut: true, Now));
-            var signal = Task.Run(() => this.Waits.SignalAsync(run, Node, Yes, Now));
+            var signal = Task.Run(() => this.Waits.SignalAsync(run, Node, Yes, Answerer.ByAddress, Now));
 
             var (outcome, signalled) = ((await timeOut)!, await signal);
 
@@ -239,7 +239,7 @@ public abstract class RunWaitStoreContract
 
         (await this.OutcomeAsync(run)).State.Should().Be(WaitState.Open);
         (await this.Waits.SettleAsync(run, B, Node, timeOut: true, Now)).Should().BeNull();
-        (await this.Waits.SignalAsync(run, Node, Yes, Now)).Should().Be(SignalResult.Stored, "the other node didn't end the wait");
+        (await this.Waits.SignalAsync(run, Node, Yes, Answerer.ByAddress, Now)).Should().Be(SignalResult.Stored, "the other node didn't end the wait");
     }
 
     [Fact]
@@ -251,7 +251,7 @@ public abstract class RunWaitStoreContract
         await this.ParkAsync(answered, Now.AddDays(9));
         await this.ParkAsync(never, null);
         await this.ParkAsync(notYet, Now.AddMinutes(31));
-        await this.Waits.SignalAsync(answered, Node, Yes, Now.AddMinutes(15));
+        await this.Waits.SignalAsync(answered, Node, Yes, Answerer.ByAddress, Now.AddMinutes(15));
         var mine = new[] { late, later, answered, never, notYet };
 
         (await this.Waits.FindDueAsync(Now.AddMinutes(30), 1000)).Where(mine.Contains).Should().Equal(late, answered, later);
@@ -265,13 +265,13 @@ public abstract class RunWaitStoreContract
     {
         var run = await this.RunAsync();
         await this.ParkAsync(run, Now);
-        await this.Waits.SignalAsync(run, Node, Yes, Now);
+        await this.Waits.SignalAsync(run, Node, Yes, Answerer.ByAddress, Now);
         await this.Waits.TryWakeAsync(run, A);
 
         (await this.ParkAsync(run, Now.AddDays(1), sequence: 9, node: "second")).Should().Be(ParkResult.Parked);
 
         (await this.Waits.FindDueAsync(Now.AddHours(1), 1000)).Should().NotContain(run, "it would be woken again and again");
-        (await this.Waits.SignalAsync(run, Node, No, Now)).Should().Be(SignalResult.AlreadyAnswered);
+        (await this.Waits.SignalAsync(run, Node, No, Answerer.ByAddress, Now)).Should().Be(SignalResult.AlreadyAnswered);
         (await this.Waits.FindDueAsync(Now.AddDays(1), 1000)).Should().Contain(run);
     }
 
@@ -302,10 +302,10 @@ public abstract class RunWaitStoreContract
 
         (await this.Ownership.GetAsync(run)).Should().BeNull("no executor is there to remove it");
         (await this.Waits.FindDueAsync(Now, 1000)).Should().NotContain(run);
-        (await this.Waits.SignalAsync(run, Node, Yes, Now)).Should().Be(SignalResult.RunOver);
+        (await this.Waits.SignalAsync(run, Node, Yes, Answerer.ByAddress, Now)).Should().Be(SignalResult.RunOver);
         (await this.Waits.TryWakeAsync(run, A)).Should().BeFalse();
         (await this.CountWaitsAsync(run)).Should().Be(0);
-        (await this.Waits.SignalAsync(Guid.NewGuid(), Node, Yes, Now)).Should().Be(SignalResult.RunOver);
+        (await this.Waits.SignalAsync(Guid.NewGuid(), Node, Yes, Answerer.ByAddress, Now)).Should().Be(SignalResult.RunOver);
     }
 
     [Fact]
@@ -324,7 +324,7 @@ public abstract class RunWaitStoreContract
         {
             var run = await this.RunAsync();
             await Task.WhenAll(
-                Task.Run(() => this.Waits.SignalAsync(run, Node, Yes, Now)),
+                Task.Run(() => this.Waits.SignalAsync(run, Node, Yes, Answerer.ByAddress, Now)),
                 Task.Run(() => this.ParkAsync(run, null)),
                 Task.Run(() => this.History.EndExecutionAsync(run, ExecutionState.Cancelled, Now))).WaitAsync(TimeSpan.FromSeconds(30));
 
@@ -357,7 +357,7 @@ public abstract class RunWaitStoreContract
 
             await Task.WhenAll(
                 Task.Run(() => this.Provider.Workflows.PurgeAsync(workflow, null)),
-                Task.Run(() => this.Waits.SignalAsync(run, Node, Yes, Now)),
+                Task.Run(() => this.Waits.SignalAsync(run, Node, Yes, Answerer.ByAddress, Now)),
                 Task.Run(() => this.Waits.TryWakeAsync(run, B))).WaitAsync(TimeSpan.FromSeconds(30));
 
             (await this.CountWaitsAsync(run)).Should().Be(0);

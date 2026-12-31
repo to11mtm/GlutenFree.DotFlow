@@ -31,4 +31,5 @@ when things fail.
 | Stores | SQLite is 20 times faster: a write-ahead log, and one writer at a time | [sqlite-write-ahead-log.md](sqlite-write-ahead-log.md) |
 | Engine | Throughput stays level under steady load | [steady-load.md](steady-load.md) |
 | T0 | With sign-in required, every route needs a role unless it is open on purpose | [t0-endpoint-policies.md](t0-endpoint-policies.md) |
+| T1 | Waits are listed and answered through the API and the monitor, and a type says who may answer | [t1-wait-types.md](t1-wait-types.md) |
 | Fixes | Loops may use their whole limit, and pass-through stops repeating history | [loop-limit-and-passthrough.md](loop-limit-and-passthrough.md) |

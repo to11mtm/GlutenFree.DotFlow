@@ -57,6 +57,7 @@ public sealed class SqlitePersistenceProvider : IPersistenceProvider
         Webhooks = new SqliteWebhookRegistrationRepository(_factory);
         Locks = new SqliteDistributedLock(_factory);
         RunWaits = new SqliteRunWaitStore(_factory);
+        WaitTypes = new SqliteWaitTypeStore(_factory);
         ExecutionOwnership = new SqliteExecutionOwnershipStore(_factory);
     }
 
@@ -93,6 +94,9 @@ public sealed class SqlitePersistenceProvider : IPersistenceProvider
 
     /// <inheritdoc/>
     public IRunWaitStore? RunWaits { get; }
+
+    /// <inheritdoc/>
+    public IWaitTypeStore? WaitTypes { get; }
 
     /// <inheritdoc />
     public IExecutionOwnershipStore? ExecutionOwnership { get; }

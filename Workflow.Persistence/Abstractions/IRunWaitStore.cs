@@ -4,6 +4,8 @@
 
 namespace Workflow.Persistence.Abstractions;
 
+using Workflow.Persistence.Models;
+
 /// <summary>
 /// The waits of runs, their answers, and the runs that are parked: stored with nothing but waits left, and executing
 /// nowhere (docs/architecture/plans/14-durable-wait.md).
@@ -33,14 +35,36 @@ public interface IRunWaitStore
     /// <returns>Whether it is parked now, or why not.</returns>
     Task<ParkResult> TryParkAsync(ParkedRun run, CancellationToken ct = default);
 
-    /// <summary>Stores the answer to a wait, also when the run hasn't reached the wait yet. The first answer stays.</summary>
+    /// <summary>
+    /// Says which type a wait has, before the run gets there. Needed before anybody can answer it, or the answer would be checked against
+    /// no type. The wait itself says it again when it begins.
+    /// </summary>
+    /// <param name="executionId">The run.</param>
+    /// <param name="nodeId">The node that will wait.</param>
+    /// <param name="type">Its type.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns><c>false</c> when the run has ended.</returns>
+    Task<bool> AnnounceAsync(Guid executionId, string nodeId, string type, CancellationToken ct = default);
+
+    /// <summary>Gets the type of a wait that the store knows of.</summary>
+    /// <param name="executionId">The run.</param>
+    /// <param name="nodeId">The node.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns>Its type; <c>null</c> when it has none, or isn't known.</returns>
+    Task<string?> GetTypeAsync(Guid executionId, string nodeId, CancellationToken ct = default);
+
+    /// <summary>
+    /// Stores the answer to a wait, if the wait's type allows it as the type is now; both in one transaction. The first answer stays. At
+    /// its address a wait can be answered before the run gets there, through the API only once the store knows of it.
+    /// </summary>
     /// <param name="executionId">The run.</param>
     /// <param name="nodeId">The waiting node.</param>
     /// <param name="payload">The answer. Encrypt it: it can contain secrets.</param>
+    /// <param name="by">Who answers, and in which way. It is kept with the answer.</param>
     /// <param name="at">When it came.</param>
     /// <param name="ct">Cancellation token.</param>
     /// <returns>What became of it.</returns>
-    Task<SignalResult> SignalAsync(Guid executionId, string nodeId, byte[] payload, DateTimeOffset at, CancellationToken ct = default);
+    Task<SignalResult> SignalAsync(Guid executionId, string nodeId, byte[] payload, Answerer by, DateTimeOffset at, CancellationToken ct = default);
 
     /// <summary>
     /// Asks how a wait ended. With <paramref name="timeOut"/> a wait without an answer ends now, and an answer that
@@ -52,9 +76,10 @@ public interface IRunWaitStore
     /// <param name="nodeId">The waiting node.</param>
     /// <param name="timeOut">Whether the deadline has passed.</param>
     /// <param name="now">The time.</param>
+    /// <param name="start">What the store should know about a wait that has begun, so that it can be listed; <c>null</c> when it was told before.</param>
     /// <param name="ct">Cancellation token.</param>
     /// <returns>How it stands; <c>null</c> when <paramref name="owner"/> doesn't have the run.</returns>
-    Task<WaitOutcome?> SettleAsync(Guid executionId, string owner, string nodeId, bool timeOut, DateTimeOffset now, CancellationToken ct = default);
+    Task<WaitOutcome?> SettleAsync(Guid executionId, string owner, string nodeId, bool timeOut, DateTimeOffset now, WaitStart? start = null, CancellationToken ct = default);
 
     /// <summary>
     /// Takes a parked run to continue it. Of many callers one gets it. Until <see cref="SettleAsync"/> says that a wait is over, the run
@@ -88,7 +113,50 @@ public interface IRunWaitStore
     /// <param name="ct">Cancellation token.</param>
     /// <returns>Its waits that aren't over, the next deadline first; none when the run isn't parked.</returns>
     Task<IReadOnlyList<RunWait>> ListOpenAsync(Guid executionId, CancellationToken ct = default);
+
+    /// <summary>Lists the waits of all runs that have begun and aren't over, whether their run is parked or not.</summary>
+    /// <param name="filter">Which ones.</param>
+    /// <param name="pagination">Which page.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns>The waits, the longest waiting first.</returns>
+    Task<PagedResult<OpenWait>> ListAsync(WaitFilter filter, Pagination pagination, CancellationToken ct = default);
 }
+
+/// <summary>What a wait says about itself when it begins.</summary>
+/// <param name="Since">When it began. The first one stays.</param>
+/// <param name="Deadline">When it ends without an answer; <c>null</c>: never.</param>
+/// <param name="Type">Its type; <c>null</c>: none.</param>
+public sealed record WaitStart(DateTimeOffset Since, DateTimeOffset? Deadline, string? Type);
+
+/// <summary>Which waits to list. Everything that is set must match.</summary>
+/// <param name="ExecutionId">The run.</param>
+/// <param name="WorkflowId">The workflow.</param>
+/// <param name="Type">The type.</param>
+/// <param name="CorrelationId">The run's correlation id.</param>
+/// <param name="AnswerableBy">Only those that this caller of the API may answer now.</param>
+public sealed record WaitFilter(
+    Guid? ExecutionId = null,
+    Guid? WorkflowId = null,
+    string? Type = null,
+    string? CorrelationId = null,
+    Answerer? AnswerableBy = null);
+
+/// <summary>A wait that has begun and isn't over.</summary>
+/// <param name="ExecutionId">The run.</param>
+/// <param name="WorkflowId">Its workflow.</param>
+/// <param name="CorrelationId">The run's correlation id.</param>
+/// <param name="NodeId">The waiting node.</param>
+/// <param name="Type">The wait's type; <c>null</c>: none.</param>
+/// <param name="Since">When it began.</param>
+/// <param name="Deadline">When it ends without an answer; <c>null</c>: never.</param>
+public sealed record OpenWait(
+    Guid ExecutionId,
+    Guid WorkflowId,
+    string? CorrelationId,
+    string NodeId,
+    string? Type,
+    DateTimeOffset Since,
+    DateTimeOffset? Deadline);
 
 /// <summary>A wait of a parked run.</summary>
 /// <param name="NodeId">The waiting node.</param>
@@ -141,14 +209,22 @@ public enum SignalResult
 
     /// <summary>There is no such run, or it has ended.</summary>
     RunOver,
+
+    /// <summary>The wait's type doesn't allow this answer. The wait stays open.</summary>
+    NotAllowed,
+
+    /// <summary>The run hasn't said that it waits there, so nobody knows who may answer. Only for answers through the API.</summary>
+    NoWait,
 }
 
 /// <summary>How a wait stands.</summary>
 /// <param name="State">Whether it is over, and how.</param>
 /// <param name="At">When it ended.</param>
 /// <param name="Payload">The answer as it was stored.</param>
-/// <param name="Since">Since when the run is or was parked at it; <c>null</c> when it never was.</param>
-public sealed record WaitOutcome(WaitState State, DateTimeOffset? At = null, byte[]? Payload = null, DateTimeOffset? Since = null);
+/// <param name="Since">Since when the run waits there, or was parked at it; <c>null</c> when it never was.</param>
+/// <param name="AnsweredBy">Who answered (<see cref="Answerer.ToJson"/>); <c>null</c> when an older version of the server took the answer.</param>
+public sealed record WaitOutcome(
+    WaitState State, DateTimeOffset? At = null, byte[]? Payload = null, DateTimeOffset? Since = null, string? AnsweredBy = null);
 
 /// <summary>Whether a wait is over, and how.</summary>
 public enum WaitState

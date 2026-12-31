@@ -7,9 +7,12 @@ namespace Workflow.Api.Execution;
 using System;
 using System.Security.Cryptography;
 using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.WebUtilities;
 using Workflow.Modules.Abstractions;
+using Workflow.Persistence.Abstractions;
 
 /// <summary>How other systems reach this server to answer a wait (section <c>Signals</c>).</summary>
 public sealed class SignalOptions
@@ -51,19 +54,22 @@ public sealed class SignalAddresses : ISignalAddresses
 
     private readonly IDataProtector protector;
     private readonly SignalOptions options;
+    private readonly IRunWaitStore waits;
 
     /// <summary>Initializes a new instance of the <see cref="SignalAddresses"/> class.</summary>
     /// <param name="provider">The Data Protection provider.</param>
     /// <param name="options">The options.</param>
-    public SignalAddresses(IDataProtectionProvider provider, SignalOptions options)
+    /// <param name="waits">Where the type of a wait is stored before its address is given to anybody.</param>
+    public SignalAddresses(IDataProtectionProvider provider, SignalOptions options, IRunWaitStore waits)
     {
         ArgumentNullException.ThrowIfNull(provider);
         this.protector = provider.CreateProtector(Purpose);
         this.options = options;
+        this.waits = waits ?? throw new ArgumentNullException(nameof(waits));
     }
 
     /// <inheritdoc/>
-    public string Create(Guid executionId, string waitNodeId)
+    public async Task<string> CreateAsync(Guid executionId, string waitNodeId, string? waitType, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrEmpty(waitNodeId);
         if (this.options.PublicUrl.Length == 0)
@@ -76,9 +82,17 @@ public sealed class SignalAddresses : ISignalAddresses
         executionId.TryWriteBytes(plain);
         Encoding.UTF8.GetBytes(waitNodeId, plain.AsSpan(16));
         var token = ISignalAddresses.TokenPrefix + WebEncoders.Base64UrlEncode(this.protector.Protect(plain));
-        return token.Length <= LongestToken
-            ? this.options.PublicUrl.TrimEnd('/') + Path + token
-            : throw new InvalidOperationException("The id of the waiting node is too long for an address.");
+        if (token.Length > LongestToken)
+        {
+            throw new InvalidOperationException("The id of the waiting node is too long for an address.");
+        }
+
+        if (waitType is not null && !await this.waits.AnnounceAsync(executionId, waitNodeId, waitType, cancellationToken).ConfigureAwait(false))
+        {
+            throw new InvalidOperationException("The run has ended, so nobody can answer it.");
+        }
+
+        return this.options.PublicUrl.TrimEnd('/') + Path + token;
     }
 
     /// <summary>Reads a token.</summary>
