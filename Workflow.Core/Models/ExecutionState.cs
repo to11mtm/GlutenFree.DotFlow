@@ -27,6 +27,9 @@ public enum ExecutionState
 
     /// <summary>Execution is temporarily paused.</summary>
     Paused,
+
+    /// <summary>Only waits are left: the run is stored, uses no memory, and goes on after an answer or a deadline.</summary>
+    Waiting,
 }
 
 /// <summary>
@@ -55,5 +58,8 @@ public enum NodeExecutionState
 
     /// <summary>Node is being retried after a failure.</summary>
     Retrying,
+
+    /// <summary>The node waits for an answer or its deadline. Nothing runs for it meanwhile.</summary>
+    Waiting,
 }
 

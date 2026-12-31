@@ -26,6 +26,7 @@ using Workflow.Modules.Builtin.Flow;
 using Workflow.Persistence.Abstractions;
 using Workflow.Persistence.Models;
 using Workflow.Persistence.Sqlite;
+using Workflow.Tests.Modules;
 using Xunit;
 
 /// <summary>
@@ -61,7 +62,7 @@ public sealed class PersistenceIntegrationTests : TestKit, IAsyncLifetime
         var services = BuildServiceProvider();
         var supervisor = Sys.ActorOf(WorkflowSupervisor.Props(services));
 
-        var workflow = CreateSingleNodeWorkflow(moduleId: "missing.module");
+        var workflow = CreateSingleNodeWorkflow(moduleId: "test.pass");
         var startOptions = new ExecutionStartOptions("api-user-1", VariableWriteMode.Execution);
 
         supervisor.Tell(new CreateWorkflowInstance(workflow.Id, workflow, HashMap<string, object?>.Empty, startOptions));
@@ -69,10 +70,56 @@ public sealed class PersistenceIntegrationTests : TestKit, IAsyncLifetime
 
         await WaitForTerminalState(supervisor, created.ExecutionId, TimeSpan.FromSeconds(10));
 
-        var record = await _provider.ExecutionHistory.GetExecutionAsync(created.ExecutionId);
+        // The end is announced before it is written.
+        var record = await Eventually(() => _provider.ExecutionHistory.GetExecutionAsync(created.ExecutionId), r => r?.CompletedAt is not null);
         record.Should().NotBeNull();
         record!.TriggeredBy.Should().Be("api-user-1");
         record.State.Should().Be(ExecutionState.Completed);
+    }
+
+    [Fact]
+    public async Task Engine_RecordsTheRevisionItLoaded_NotTheOneInTheMessage()
+    {
+        var supervisor = Sys.ActorOf(WorkflowSupervisor.Props(BuildServiceProvider()));
+        var id = await _provider.Workflows.CreateAsync(CreateSingleNodeWorkflow(moduleId: "test.pass"));
+        var first = (await _provider.Workflows.GetByIdAsync(id))!;
+        await _provider.Workflows.UpdateAsync(id, first);
+
+        supervisor.Tell(new CreateWorkflowInstance(id, first, HashMap<string, object?>.Empty));
+        var created = ExpectMsg<WorkflowInstanceCreated>(TimeSpan.FromSeconds(5));
+        await WaitForTerminalState(supervisor, created.ExecutionId, TimeSpan.FromSeconds(10));
+
+        (await _provider.ExecutionHistory.GetExecutionAsync(created.ExecutionId))!.WorkflowRevision.Should().Be(2);
+    }
+
+    [Fact]
+    public async Task Engine_RunsTheRequestedRevision()
+    {
+        var supervisor = Sys.ActorOf(WorkflowSupervisor.Props(BuildServiceProvider()));
+        var id = await _provider.Workflows.CreateAsync(CreateSingleNodeWorkflow(moduleId: "test.pass"));
+        var current = await _provider.Workflows.UpdateAsync(id, CreateLinearWorkflow(moduleId: "test.pass"), null);
+
+        supervisor.Tell(new CreateWorkflowInstance(id, current, HashMap<string, object?>.Empty, Revision: 1));
+        var created = ExpectMsg<WorkflowInstanceCreated>(TimeSpan.FromSeconds(5));
+        await WaitForTerminalState(supervisor, created.ExecutionId, TimeSpan.FromSeconds(10));
+
+        (await _provider.ExecutionHistory.GetExecutionAsync(created.ExecutionId))!.WorkflowRevision.Should().Be(1);
+        var nodes = await Eventually(() => _provider.ExecutionHistory.GetNodeExecutionsAsync(created.ExecutionId), r => r.Count > 0);
+        nodes.Should().ContainSingle("revision 1 has one node, the current one has more");
+    }
+
+    [Fact]
+    public async Task Engine_RequestedRevisionMissing_StartsNothing()
+    {
+        var supervisor = Sys.ActorOf(WorkflowSupervisor.Props(BuildServiceProvider()));
+        var id = await _provider.Workflows.CreateAsync(CreateSingleNodeWorkflow(moduleId: "test.pass"));
+        var current = (await _provider.Workflows.GetByIdAsync(id))!;
+
+        supervisor.Tell(new CreateWorkflowInstance(id, current, HashMap<string, object?>.Empty, Revision: 7));
+
+        ExpectMsg<Status.Failure>(TimeSpan.FromSeconds(5)).Cause.Message.Should().Contain("no revision 7");
+        var runs = await _provider.ExecutionHistory.GetExecutionsForWorkflowAsync(id, new ExecutionFilter(), new Pagination(1, 10));
+        runs.TotalCount.Should().Be(0);
     }
 
     [Fact]
@@ -81,13 +128,15 @@ public sealed class PersistenceIntegrationTests : TestKit, IAsyncLifetime
         var services = BuildServiceProvider();
         var supervisor = Sys.ActorOf(WorkflowSupervisor.Props(services));
 
-        var workflow = CreateLinearWorkflow(moduleId: "missing.module");
+        var workflow = CreateLinearWorkflow(moduleId: "test.pass");
         supervisor.Tell(new CreateWorkflowInstance(workflow.Id, workflow, HashMap<string, object?>.Empty));
         var created = ExpectMsg<WorkflowInstanceCreated>(TimeSpan.FromSeconds(5));
 
         await WaitForTerminalState(supervisor, created.ExecutionId, TimeSpan.FromSeconds(10));
 
-        var nodeRecords = await _provider.ExecutionHistory.GetNodeExecutionsAsync(created.ExecutionId);
+        var nodeRecords = await Eventually(
+            () => _provider.ExecutionHistory.GetNodeExecutionsAsync(created.ExecutionId),
+            r => r.Count > 0);
         nodeRecords.Should().NotBeEmpty();
         nodeRecords.Should().OnlyContain(r => r.State == NodeExecutionState.Completed);
     }
@@ -105,6 +154,10 @@ public sealed class PersistenceIntegrationTests : TestKit, IAsyncLifetime
         var status = await WaitForTerminalState(supervisor, created.ExecutionId, TimeSpan.FromSeconds(10));
         status.State.Should().Be(ExecutionState.Failed);
 
+        // The end is saved a moment after the run has ended.
+        await Workflow.Tests.Engine.Cluster.Wait.UntilAsync(
+            () => _provider.ExecutionHistory.GetExecutionAsync(created.ExecutionId).GetAwaiter().GetResult() is { State: not ExecutionState.Running },
+            "the end is saved");
         var record = await _provider.ExecutionHistory.GetExecutionAsync(created.ExecutionId);
         record.Should().NotBeNull();
         record!.State.Should().Be(ExecutionState.Failed);
@@ -114,12 +167,16 @@ public sealed class PersistenceIntegrationTests : TestKit, IAsyncLifetime
     [Fact]
     public async Task Engine_WithoutProvider_ShouldStillRun()
     {
+        var registry = new InMemoryModuleRegistry();
+        registry.RegisterModule(new StubModule("test.pass"), skipValidation: true);
+
         var services = new ServiceCollection();
         services.AddSingleton<WorkflowValidator>();
+        services.AddSingleton<IModuleRegistry>(registry);
         var serviceProvider = services.BuildServiceProvider();
 
         var executionId = Guid.NewGuid();
-        var workflow = CreateSingleNodeWorkflow(moduleId: "missing.module");
+        var workflow = CreateSingleNodeWorkflow(moduleId: "test.pass");
         var executor = Sys.ActorOf(WorkflowExecutor.Props(executionId, workflow, new Dictionary<string, object?>(), serviceProvider));
 
         executor.Tell(new StartExecution(executionId));
@@ -136,14 +193,16 @@ public sealed class PersistenceIntegrationTests : TestKit, IAsyncLifetime
         var services = BuildServiceProvider();
         var supervisor = Sys.ActorOf(WorkflowSupervisor.Props(services));
 
-        var workflow = CreateLinearWorkflow(moduleId: "missing.module");
+        var workflow = CreateLinearWorkflow(moduleId: "test.pass");
         supervisor.Tell(new CreateWorkflowInstance(workflow.Id, workflow, HashMap<string, object?>.Empty));
         var created = ExpectMsg<WorkflowInstanceCreated>(TimeSpan.FromSeconds(5));
 
         var status = await WaitForTerminalState(supervisor, created.ExecutionId, TimeSpan.FromSeconds(10));
         status.State.Should().Be(ExecutionState.Completed);
 
-        var nodeRecords = await _provider.ExecutionHistory.GetNodeExecutionsAsync(created.ExecutionId);
+        var nodeRecords = await Eventually(
+            () => _provider.ExecutionHistory.GetNodeExecutionsAsync(created.ExecutionId),
+            r => r.Count >= status.NodeStates.Values.Count(s => s == NodeExecutionState.Completed));
         var completedCount = status.NodeStates.Values.Count(s => s == NodeExecutionState.Completed);
         nodeRecords.Count.Should().Be(completedCount);
     }
@@ -161,7 +220,9 @@ public sealed class PersistenceIntegrationTests : TestKit, IAsyncLifetime
 
         await WaitForTerminalState(supervisor, created.ExecutionId, TimeSpan.FromSeconds(10));
 
-        var executionEntry = await _provider.Variables.GetVariableAsync(VariableScope.ForExecution(created.ExecutionId), "persistedVar");
+        var executionEntry = await Eventually(
+            () => _provider.Variables.GetVariableAsync(VariableScope.ForExecution(created.ExecutionId), "persistedVar"),
+            e => e is not null);
         var workflowEntry = await _provider.Variables.GetVariableAsync(VariableScope.ForWorkflow(workflow.Id), "persistedVar");
 
         executionEntry.Should().NotBeNull();
@@ -273,6 +334,8 @@ public sealed class PersistenceIntegrationTests : TestKit, IAsyncLifetime
         services.AddSingleton<IVariableStore>(_provider.Variables);
 
         var registry = new InMemoryModuleRegistry();
+        registry.RegisterModule(new StubModule("test.pass"), skipValidation: true);
+
         if (registerFailingModule)
         {
             registry.RegisterModule(new AlwaysFailModule());
@@ -312,6 +375,44 @@ public sealed class PersistenceIntegrationTests : TestKit, IAsyncLifetime
 
         supervisor.Tell(new GetWorkflowStatus(executionId));
         return ExpectMsg<WorkflowStatusResponse>(TimeSpan.FromSeconds(3));
+    }
+
+    /// <summary>
+    /// ⏳ Polls until a persistence read satisfies <paramref name="condition"/>.
+    /// </summary>
+    /// <remarks>
+    /// CopilotNote: reaching a terminal execution state does <b>not</b> mean every write has landed —
+    /// the engine pipes persistence writes asynchronously (Phase 2.1.5 <c>PipeTo</c>). Asserting a
+    /// stored value immediately after <see cref="WaitForTerminalState"/> is therefore a race that
+    /// only shows up under parallel load, which is exactly the kind of flake that wastes an
+    /// afternoon. Poll for the value instead of sleeping and hoping~ 🛡️.
+    /// </remarks>
+    /// <typeparam name="T">The value being read.</typeparam>
+    /// <param name="read">Performs the persistence read.</param>
+    /// <param name="condition">What "settled" looks like.</param>
+    /// <param name="timeout">How long to keep trying.</param>
+    /// <returns>The first value satisfying the condition, or the last one read at timeout.</returns>
+    private static async Task<T> Eventually<T>(
+        Func<Task<T>> read,
+        Func<T, bool> condition,
+        TimeSpan? timeout = null)
+    {
+        var deadline = DateTime.UtcNow + (timeout ?? TimeSpan.FromSeconds(5));
+        T value;
+
+        do
+        {
+            value = await read();
+            if (condition(value))
+            {
+                return value;
+            }
+
+            await Task.Delay(50);
+        }
+        while (DateTime.UtcNow < deadline);
+
+        return value;
     }
 
     private static WorkflowDefinition CreateSingleNodeWorkflow(string moduleId)

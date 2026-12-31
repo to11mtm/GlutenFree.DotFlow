@@ -8,6 +8,7 @@ namespace Workflow.Persistence.Postgres.Repositories;
 
 using System.Text.Json;
 using LinqToDB;
+using LinqToDB.DataProvider.PostgreSQL;
 using Workflow.Core.Models;
 using Workflow.Persistence.Abstractions;
 using Workflow.Persistence.Models;
@@ -27,6 +28,7 @@ public sealed class PostgresWorkflowRepository : IWorkflowRepository
     private static readonly JsonSerializerOptions JsonOptions = WorkflowJsonOptions.Create();
 
     private readonly WorkflowDataConnectionFactory _factory;
+    private readonly ReadQueue<Guid, WorkflowEntity, WorkflowDefinition?> _reads;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="PostgresWorkflowRepository"/> class~ 🔌.
@@ -35,10 +37,18 @@ public sealed class PostgresWorkflowRepository : IWorkflowRepository
     public PostgresWorkflowRepository(WorkflowDataConnectionFactory factory)
     {
         _factory = factory ?? throw new ArgumentNullException(nameof(factory));
+        _reads = new ReadQueue<Guid, WorkflowEntity, WorkflowDefinition?>(
+            ReadActiveAsync,
+            entity => entity is null ? null : DeserializeEntity(entity),
+            maxReaders: 4,
+            maxKeys: 25);
     }
 
     /// <inheritdoc/>
-    public async Task<Guid> CreateAsync(WorkflowDefinition definition, CancellationToken ct = default)
+    public bool SupportsRevisions => true;
+
+    /// <inheritdoc/>
+    public async Task<Guid> CreateAsync(WorkflowDefinition definition, ChangeContext? change, CancellationToken ct = default)
     {
         var id = definition.Id == Guid.Empty ? Guid.NewGuid() : definition.Id;
         var now = DateTimeOffset.UtcNow;
@@ -53,112 +63,186 @@ public sealed class PostgresWorkflowRepository : IWorkflowRepository
             IsActive = true,
             CreatedAt = now,
             UpdatedAt = now,
+            Revision = 1,
             Tags = definition.Tags.HasValue && definition.Tags.Value.Count > 0
                 ? definition.Tags.Value.ToArray()
                 : null,
         };
 
         await using var db = _factory.Create();
+        await using var tx = await db.BeginTransactionAsync(ct).ConfigureAwait(false);
         await db.InsertAsync(entity, token: ct).ConfigureAwait(false);
+        await db.InsertAsync(RevisionOf(entity, change?.Actor), token: ct).ConfigureAwait(false);
+        await db.InsertAsync(AuditEntity.From(change, AuditActions.WorkflowCreate, entity), token: ct).ConfigureAwait(false);
+        await tx.CommitAsync(ct).ConfigureAwait(false);
         return id;
     }
 
     /// <inheritdoc/>
-    public async Task UpdateAsync(Guid id, WorkflowDefinition definition, CancellationToken ct = default)
+    public async Task<WorkflowDefinition> UpdateAsync(Guid id, WorkflowDefinition definition, ChangeContext? change, CancellationToken ct = default)
     {
-        await using var db = _factory.Create();
-        var exists = await db.Workflows
-            .AnyAsync(w => w.Id == id && w.IsActive, token: ct)
-            .ConfigureAwait(false);
+        var now = DateTimeOffset.UtcNow;
+        var json = SerializeDefinition(definition with { Id = id });
+        var tags = definition.Tags.HasValue && definition.Tags.Value.Count > 0
+            ? definition.Tags.Value.ToArray()
+            : null;
 
-        if (!exists)
+        await using var db = _factory.Create();
+        await using var tx = await db.BeginTransactionAsync(ct).ConfigureAwait(false);
+
+        // Conditional, so that of two saves based on the same revision only one goes through. It also locks the row,
+        // so the revision read back below is this save's own.
+        var query = db.Workflows.Where(w => w.Id == id && w.IsActive);
+        if (definition.Revision is { } expected)
         {
-            throw new InvalidOperationException($"Workflow {id} not found or is soft-deleted~ 😿");
+            query = query.Where(w => w.Revision == expected);
         }
 
-        var now = DateTimeOffset.UtcNow;
-        await db.Workflows
-            .Where(w => w.Id == id)
-            .Set(w => w.Definition, SerializeDefinition(definition with { Id = id }))
+        var updated = await query
+            .Set(w => w.Definition, json)
             .Set(w => w.Name, definition.Name)
             .Set(w => w.Description, definition.Description)
             .Set(w => w.Version, definition.Version.ToString())
             .Set(w => w.UpdatedAt, now)
-            .Set(w => w.Tags, definition.Tags.HasValue && definition.Tags.Value.Count > 0
-                ? definition.Tags.Value.ToArray()
-                : null)
+            .Set(w => w.Tags, tags)
+            .Set(w => w.Revision, w => w.Revision + 1)
             .UpdateAsync(token: ct)
             .ConfigureAwait(false);
+
+        var entity = await db.Workflows
+            .FirstOrDefaultAsync(w => w.Id == id && w.IsActive, token: ct)
+            .ConfigureAwait(false)
+            ?? throw new InvalidOperationException($"Workflow {id} not found or is soft-deleted~ 😿");
+        if (updated == 0)
+        {
+            throw new WorkflowRevisionConflictException(id, definition.Revision ?? 0, entity.Revision);
+        }
+
+        await db.InsertAsync(RevisionOf(entity, change?.Actor), token: ct).ConfigureAwait(false);
+        await db.InsertAsync(AuditEntity.From(change, AuditActions.WorkflowSave, entity), token: ct).ConfigureAwait(false);
+        await tx.CommitAsync(ct).ConfigureAwait(false);
+        return DeserializeEntity(entity);
     }
 
     /// <inheritdoc/>
-    public async Task<bool> DeleteAsync(Guid id, CancellationToken ct = default)
+    public async Task<WorkflowDefinition?> GetRevisionAsync(Guid id, int revision, CancellationToken ct = default)
     {
         await using var db = _factory.Create();
-        var affected = await db.Workflows
-            .Where(w => w.Id == id && w.IsActive)
-            .Set(w => w.IsActive, false)
-            .Set(w => w.UpdatedAt, DateTimeOffset.UtcNow)
-            .UpdateAsync(token: ct)
+        var row = await db.WorkflowRevisions
+            .FirstOrDefaultAsync(r => r.WorkflowId == id && r.Revision == revision, token: ct)
             .ConfigureAwait(false);
-        return affected > 0;
+        if (row is null)
+        {
+            return null;
+        }
+
+        var createdAt = await db.Workflows
+            .Where(w => w.Id == id)
+            .Select(w => (DateTimeOffset?)w.CreatedAt)
+            .FirstOrDefaultAsync(token: ct)
+            .ConfigureAwait(false);
+        var definition = JsonSerializer.Deserialize<WorkflowDefinition>(row.Definition, JsonOptions)
+            ?? throw new InvalidOperationException($"Failed to deserialise revision {revision} of workflow {id}.");
+        return definition with
+        {
+            CreatedAt = createdAt,
+            UpdatedAt = row.SavedAt,
+            Revision = row.Revision,
+        };
     }
 
     /// <inheritdoc/>
-    public async Task<bool> PurgeAsync(Guid id, CancellationToken ct = default)
+    public async Task<PagedResult<WorkflowRevisionInfo>> ListRevisionsAsync(Guid id, Pagination pagination, CancellationToken ct = default)
     {
         await using var db = _factory.Create();
-
-        // Delete related records first (execution_nodes → executions)~ ⚠️
-        var executionIds = await db.Executions
-            .Where(e => e.WorkflowId == id)
-            .Select(e => e.Id)
+        var query = db.WorkflowRevisions.Where(r => r.WorkflowId == id);
+        var total = await query.CountAsync(token: ct).ConfigureAwait(false);
+        var rows = await query
+            .OrderByDescending(r => r.Revision)
+            .Skip(pagination.Skip)
+            .Take(pagination.PageSize)
+            .Select(r => new { r.Revision, r.VersionLabel, r.SavedAt, r.SavedBy })
             .ToListAsync(token: ct)
             .ConfigureAwait(false);
 
-        foreach (var execId in executionIds)
-        {
-            await db.ExecutionNodes
-                .Where(n => n.ExecutionId == execId)
-                .DeleteAsync(token: ct)
-                .ConfigureAwait(false);
-        }
+        return new PagedResult<WorkflowRevisionInfo>(
+            rows.Select(r => new WorkflowRevisionInfo(r.Revision, r.VersionLabel, r.SavedAt, r.SavedBy)).ToList(),
+            total,
+            pagination.Page,
+            pagination.PageSize);
+    }
 
+    /// <inheritdoc/>
+    public Task<bool> DeleteAsync(Guid id, ChangeContext? change, CancellationToken ct = default)
+        => SetActiveAsync(id, active: false, change, AuditActions.WorkflowDelete, ct);
+
+    /// <inheritdoc/>
+    public async Task<bool> PurgeAsync(Guid id, ChangeContext? change, CancellationToken ct = default)
+    {
+        await using var db = _factory.Create();
+        await using var tx = await db.BeginTransactionAsync(ct).ConfigureAwait(false);
+
+        var purged = await db.Workflows.FirstOrDefaultAsync(w => w.Id == id, token: ct).ConfigureAwait(false);
+
+        // The runs are locked first, like everywhere that changes both a run and what belongs to it: whoever stores an answer
+        // or ends a run waits here, and finds no run afterwards. In order, so that two purges can't block each other.
+        await db.Executions
+            .Where(e => e.WorkflowId == id)
+            .OrderBy(e => e.Id)
+            .Select(e => e.Id)
+            .AsPostgreSQL()
+            .ForUpdateHint()
+            .ToListAsync(token: ct)
+            .ConfigureAwait(false);
+
+        // One statement per table, however many runs there are.
+        var runs = db.Executions.Where(e => e.WorkflowId == id).Select(e => e.Id);
+        await db.ExecutionNodes.Where(n => runs.Contains(n.ExecutionId)).DeleteAsync(token: ct).ConfigureAwait(false);
+
+        // One that is still waiting is kept: its receiver was promised to hear about the run.
+        await db.CompletionNotices
+            .Where(n => runs.Contains(n.ExecutionId) && n.State != nameof(CompletionNoticeState.Waiting))
+            .DeleteAsync(token: ct)
+            .ConfigureAwait(false);
+        await db.RunWaits.Where(w => runs.Contains(w.ExecutionId)).DeleteAsync(token: ct).ConfigureAwait(false);
+        await db.ExecutionOwners.Where(o => runs.Contains(o.ExecutionId) && o.Owner == IRunWaitStore.ParkedOwner).DeleteAsync(token: ct).ConfigureAwait(false);
+        await db.Variables
+            .Where(v => v.ScopeKind == nameof(VariableScopeKind.Execution) && runs.Contains(v.ScopeId!.Value))
+            .DeleteAsync(token: ct)
+            .ConfigureAwait(false);
         await db.Executions.Where(e => e.WorkflowId == id).DeleteAsync(token: ct).ConfigureAwait(false);
         await db.Variables.Where(v => v.ScopeKind == "Workflow" && v.ScopeId == id).DeleteAsync(token: ct).ConfigureAwait(false);
 
         var affected = await db.Workflows.Where(w => w.Id == id).DeleteAsync(token: ct).ConfigureAwait(false);
+        // After the workflow row: a save that was in flight has finished by now, and a later one finds no workflow.
+        await db.WorkflowRevisions.Where(r => r.WorkflowId == id).DeleteAsync(token: ct).ConfigureAwait(false);
+        if (purged is not null && affected > 0)
+        {
+            await db.InsertAsync(AuditEntity.From(change, AuditActions.WorkflowPurge, purged), token: ct).ConfigureAwait(false);
+        }
+
+        await tx.CommitAsync(ct).ConfigureAwait(false);
         return affected > 0;
     }
 
     /// <inheritdoc/>
-    public async Task<bool> RestoreAsync(Guid id, CancellationToken ct = default)
-    {
-        await using var db = _factory.Create();
-        var affected = await db.Workflows
-            .Where(w => w.Id == id && !w.IsActive)
-            .Set(w => w.IsActive, true)
-            .Set(w => w.UpdatedAt, DateTimeOffset.UtcNow)
-            .UpdateAsync(token: ct)
-            .ConfigureAwait(false);
-        return affected > 0;
-    }
+    public Task<bool> RestoreAsync(Guid id, ChangeContext? change, CancellationToken ct = default)
+        => SetActiveAsync(id, active: true, change, AuditActions.WorkflowRestore, ct);
 
     /// <inheritdoc/>
-    public async Task<WorkflowDefinition?> GetByIdAsync(Guid id, CancellationToken ct = default)
-        => await GetByIdAsync(id, includeDeleted: false, ct).ConfigureAwait(false);
+    /// <remarks>Every start of a run reads its workflow, twice, so those of runs that start at the same time are read together.</remarks>
+    public Task<WorkflowDefinition?> GetByIdAsync(Guid id, CancellationToken ct = default) => _reads.ReadAsync(id, ct);
 
     /// <inheritdoc/>
     public async Task<WorkflowDefinition?> GetByIdAsync(Guid id, bool includeDeleted, CancellationToken ct = default)
     {
-        await using var db = _factory.Create();
-        var query = db.Workflows.Where(w => w.Id == id);
         if (!includeDeleted)
         {
-            query = query.Where(w => w.IsActive);
+            return await GetByIdAsync(id, ct).ConfigureAwait(false);
         }
 
-        var entity = await query.FirstOrDefaultAsync(token: ct).ConfigureAwait(false);
+        await using var db = _factory.Create();
+        var entity = await db.Workflows.FirstOrDefaultAsync(w => w.Id == id, token: ct).ConfigureAwait(false);
         return entity is null ? null : DeserializeEntity(entity);
     }
 
@@ -194,9 +278,12 @@ public sealed class PostgresWorkflowRepository : IWorkflowRepository
             query = query.Where(w => w.CreatedAt <= before);
         }
 
-        // CopilotNote: Tag filtering via text[] @> containment is a Postgres raw query.
-        // linq2db doesn't natively support @> so we fall back to client-side filtering after
-        // fetching — acceptable for moderate dataset sizes. For large datasets use Execute.Sql~ 🐘
+        // Before counting and paging, or a page would hold fewer workflows than there are.
+        if (filter.Tags is { Length: > 0 } tags)
+        {
+            query = query.Where(w => PostgresFunctions.ContainsAll(w.Tags, tags));
+        }
+
         var totalCount = await query.CountAsync(token: ct).ConfigureAwait(false);
         var items = await query
             .OrderBy(w => w.CreatedAt)
@@ -205,17 +292,7 @@ public sealed class PostgresWorkflowRepository : IWorkflowRepository
             .ToListAsync(token: ct)
             .ConfigureAwait(false);
 
-        var definitions = items.Select(DeserializeEntity).ToList();
-
-        // Client-side tag filtering (post-fetch) for linq2db Postgres compatibility~ 🏷️
-        if (filter.Tags is { Length: > 0 })
-        {
-            definitions = definitions
-                .Where(d => d.Tags.HasValue && filter.Tags.All(t => d.Tags.Value.Contains(t)))
-                .ToList();
-        }
-
-        return new PagedResult<WorkflowDefinition>(definitions, totalCount, pagination.Page, pagination.PageSize);
+        return new PagedResult<WorkflowDefinition>(items.Select(DeserializeEntity).ToList(), totalCount, pagination.Page, pagination.PageSize);
     }
 
     /// <inheritdoc/>
@@ -244,15 +321,61 @@ public sealed class PostgresWorkflowRepository : IWorkflowRepository
 
     // ── Helpers ──────────────────────────────────────────────────────────────
 
+    private async Task<IReadOnlyDictionary<Guid, WorkflowEntity>> ReadActiveAsync(IReadOnlyList<Guid> ids)
+    {
+        await using var db = _factory.Create();
+        var active = db.Workflows.Where(w => w.IsActive);
+
+        // One is a query that linq2db has ready. It makes one with a list anew for other ids, which takes longer than the query.
+        if (ids.Count == 1)
+        {
+            var id = ids[0];
+            return await active.Where(w => w.Id == id).ToDictionaryAsync(w => w.Id).ConfigureAwait(false);
+        }
+
+        return await active.Where(w => ids.Contains(w.Id)).ToDictionaryAsync(w => w.Id).ConfigureAwait(false);
+    }
+
+    private async Task<bool> SetActiveAsync(Guid id, bool active, ChangeContext? change, string action, CancellationToken ct)
+    {
+        await using var db = _factory.Create();
+        await using var tx = await db.BeginTransactionAsync(ct).ConfigureAwait(false);
+        var affected = await db.Workflows
+            .Where(w => w.Id == id && w.IsActive == !active)
+            .Set(w => w.IsActive, active)
+            .Set(w => w.UpdatedAt, DateTimeOffset.UtcNow)
+            .UpdateAsync(token: ct)
+            .ConfigureAwait(false);
+        if (affected == 0)
+        {
+            return false;
+        }
+
+        var entity = await db.Workflows.FirstAsync(w => w.Id == id, token: ct).ConfigureAwait(false);
+        await db.InsertAsync(AuditEntity.From(change, action, entity), token: ct).ConfigureAwait(false);
+        await tx.CommitAsync(ct).ConfigureAwait(false);
+        return true;
+    }
+
     private static string SerializeDefinition(WorkflowDefinition definition)
-        => JsonSerializer.Serialize(definition, JsonOptions);
+        => JsonSerializer.Serialize(definition with { Revision = null }, JsonOptions); // the column says which revision it is
+
+    private static WorkflowRevisionEntity RevisionOf(WorkflowEntity entity, string? savedBy) => new()
+    {
+        WorkflowId = entity.Id,
+        Revision = entity.Revision,
+        Definition = entity.Definition,
+        VersionLabel = entity.Version,
+        SavedAt = entity.UpdatedAt,
+        SavedBy = savedBy,
+    };
 
     private static WorkflowDefinition DeserializeEntity(WorkflowEntity entity)
     {
         var definition = JsonSerializer.Deserialize<WorkflowDefinition>(entity.Definition, JsonOptions)
             ?? throw new InvalidOperationException($"Failed to deserialise definition for workflow {entity.Id}~ 😿");
 
-        return definition with { CreatedAt = entity.CreatedAt, UpdatedAt = entity.UpdatedAt };
+        return definition with { CreatedAt = entity.CreatedAt, UpdatedAt = entity.UpdatedAt, Revision = entity.Revision };
     }
 }
 

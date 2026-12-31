@@ -1,0 +1,11 @@
+{"kind":"machine","command":"writes --store postgres --passes 1 --seconds 1 --out writes/pg-before","smoke":false,"at":"2026-12-28T18:21:42.0597450\u002B00:00","commit":"da3a458","cpu":"AMD64 Family 25 Model 97 Stepping 2, AuthenticAMD","logicalProcessors":32,"memoryGb":63.2,"os":"Microsoft Windows 10.0.22631","runtime":".NET 10.0.16","serverGc":true,"build":"Release"}
+{"kind":"result","scenario":"writes","name":"set 1, own scope, 1 at once, postgres, pass 1","calls":167,"atOnce":1,"callsPerSecond":166.021,"p50Ms":5.841,"p95Ms":7.051,"maxMs":12.728}
+{"kind":"result","scenario":"writes","name":"set 10, own scope, 1 at once, postgres, pass 1","calls":279,"atOnce":1,"callsPerSecond":278.766,"p50Ms":3.572,"p95Ms":4.29,"maxMs":4.919}
+{"kind":"result","scenario":"writes","name":"replace, 1 at once, postgres, pass 1","calls":416,"atOnce":1,"callsPerSecond":415.58,"p50Ms":2.364,"p95Ms":2.905,"maxMs":3.783}
+{"kind":"result","scenario":"writes","name":"take and release a lock, 1 at once, postgres, pass 1","calls":730,"atOnce":1,"callsPerSecond":729.21,"p50Ms":1.338,"p95Ms":1.746,"maxMs":2.381}
+{"kind":"result","scenario":"writes","name":"ask for a held lock, 1 at once, postgres, pass 1","calls":1720,"atOnce":1,"callsPerSecond":1719.907,"p50Ms":0.552,"p95Ms":0.724,"maxMs":11.812}
+{"kind":"result","scenario":"writes","name":"set 1, own scope, 32 at once, postgres, pass 1","calls":2236,"atOnce":32,"callsPerSecond":2208.129,"p50Ms":13.682,"p95Ms":19.581,"maxMs":34.224}
+{"kind":"result","scenario":"writes","name":"set 1, same scope, 32 at once, postgres, pass 1","calls":170,"atOnce":32,"callsPerSecond":138.39,"p50Ms":229.352,"p95Ms":236.956,"maxMs":240.191}
+{"kind":"result","scenario":"writes","name":"set 10, own scope, 32 at once, postgres, pass 1","calls":5720,"atOnce":32,"callsPerSecond":5700.52,"p50Ms":5.233,"p95Ms":8.652,"maxMs":15.244}
+{"kind":"result","scenario":"writes","name":"set 10, same scope, 32 at once, postgres, pass 1","calls":297,"atOnce":32,"callsPerSecond":263.202,"p50Ms":121.945,"p95Ms":128.048,"maxMs":128.881}
+{"kind":"result","scenario":"writes","name":"replace, 32 at once, postgres, pass 1","calls":8085,"atOnce":32,"callsPerSecond":8060.188,"p50Ms":3.852,"p95Ms":5.211,"maxMs":10.24}

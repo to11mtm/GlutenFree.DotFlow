@@ -12,9 +12,9 @@ using System.Collections.Generic;
 /// C# type name for column-generated POCOs (2.4.b.1 dual-POCO path)~ ✨.
 /// </summary>
 /// <remarks>
-/// CopilotNote: Covers the common Postgres + SQLite type names. Unknown types fall back to
+/// CopilotNote: Covers the common type names of Postgres, SQLite, SQL Server and Oracle. Unknown types fall back to
 /// <c>object?</c> (with a warning raised by the caller). Extended per-provider maps land alongside
-/// MySQL/SQL Server in 2.4.a.P3 / 2.4.b.P1~ 🌸.
+/// MySQL in 2.4.a.P3 / 2.4.b.P1~ 🌸.
 /// </remarks>
 public static class SqlTypeMapper
 {
@@ -69,11 +69,48 @@ public static class SqlTypeMapper
         // binary
         ["bytea"] = "byte[]",
         ["blob"] = "byte[]",
+
+        // SQL Server
+        ["tinyint"] = "byte",
+        ["bit"] = "bool",
+        ["float"] = "double",
+        ["smallmoney"] = "decimal",
+        ["uniqueidentifier"] = "global::System.Guid",
+        ["ntext"] = "string",
+        ["xml"] = "string",
+        ["sysname"] = "string",
+        ["datetime2"] = "global::System.DateTime",
+        ["smalldatetime"] = "global::System.DateTime",
+        ["datetimeoffset"] = "global::System.DateTimeOffset",
+        ["binary"] = "byte[]",
+        ["varbinary"] = "byte[]",
+        ["image"] = "byte[]",
+        ["rowversion"] = "byte[]",
+
+        // 🅾️ Oracle
+        ["number"] = "decimal",
+        ["binary_integer"] = "int",
+        ["pls_integer"] = "int",
+        ["binary_float"] = "float",
+        ["binary_double"] = "double",
+        ["varchar2"] = "string",
+        ["nvarchar2"] = "string",
+        ["nchar"] = "string",
+        ["nclob"] = "string",
+        ["long"] = "string",
+        ["rowid"] = "string",
+        ["urowid"] = "string",
+        ["raw"] = "byte[]",
+        ["long raw"] = "byte[]",
+        ["bfile"] = "byte[]",
+        ["timestamp with local time zone"] = "global::System.DateTimeOffset",
+        ["interval day to second"] = "global::System.TimeSpan",
+        ["interval year to month"] = "int",
     };
 
     private static readonly HashSet<string> ValueTypes = new(StringComparer.Ordinal)
     {
-        "int", "short", "long", "bool", "double", "decimal",
+        "int", "short", "long", "byte", "bool", "double", "float", "decimal",
         "global::System.Guid", "global::System.DateTime",
         "global::System.DateTimeOffset", "global::System.TimeSpan",
     };
@@ -100,7 +137,8 @@ public static class SqlTypeMapper
         return true;
     }
 
-    // Strips length/precision qualifiers, e.g. "numeric(12,4)" → "numeric", "varchar(255)" → "varchar".
+    // Strips length/precision qualifiers while keeping any suffix, e.g. "numeric(12,4)" → "numeric",
+    // "varchar(255)" → "varchar", "TIMESTAMP(6) WITH TIME ZONE" → "timestamp with time zone".
     private static string? Normalise(string? sqlType)
     {
         if (string.IsNullOrWhiteSpace(sqlType))
@@ -109,13 +147,17 @@ public static class SqlTypeMapper
         }
 
         var t = sqlType.Trim();
-        var paren = t.IndexOf('(');
-        if (paren >= 0)
+        var open = t.IndexOf('(', StringComparison.Ordinal);
+        if (open >= 0)
         {
-            t = t[..paren].Trim();
+            var close = t.IndexOf(')', open);
+            t = close > open
+                ? (t[..open] + " " + t[(close + 1)..])
+                : t[..open];
         }
 
-        return t.ToLowerInvariant();
+        return string.Join(' ', t.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            .ToLowerInvariant();
     }
 }
 

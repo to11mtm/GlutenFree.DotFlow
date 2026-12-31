@@ -40,6 +40,22 @@ public sealed class MonitorStateTests
     }
 
     [Fact]
+    public void AWaitingRun_StaysInTheLiveList_AndKeepsItsStart()
+    {
+        var state = new MonitorState();
+        var id = Guid.NewGuid();
+        state.ApplyStarted(new ExecutionStartedEvent(id, Guid.NewGuid(), T0));
+
+        state.ApplyWaiting(new ExecutionWaitingEvent(id, null, T0.AddSeconds(1)));
+
+        var row = state.Running.Single();
+        (row.State, row.StartedAt).Should().Be(("Waiting", T0));
+        state.Recent().Should().BeEmpty();
+        state.ApplyContinued(new ExecutionContinuedEvent(id, null, T0.AddDays(2)));
+        (row.State, row.StartedAt).Should().Be(("Running", T0));
+    }
+
+    [Fact]
     public void Merge_Completed_MovesToRecent()
     {
         var state = new MonitorState();
@@ -118,5 +134,22 @@ public sealed class MonitorStateTests
         state.ApplyStarted(new ExecutionStartedEvent(Guid.NewGuid(), null, T0));
 
         raised.Should().Be(1);
+    }
+
+    /// <summary>Follow-up: an ExecutionCancelled event shows the run as Cancelled (not Failed).</summary>
+    [Fact]
+    public void Merge_Cancelled_ShowsTheRowAsCancelled()
+    {
+        var state = new MonitorState();
+        var id = Guid.NewGuid();
+        state.ApplyStarted(new ExecutionStartedEvent(id, null, T0));
+
+        state.ApplyCancelled(new ExecutionCancelledEvent(id, null, "Workflow execution was cancelled", 1500, T0.AddSeconds(2)));
+
+        var row = state.Find(id)!;
+        row.State.Should().Be("Cancelled");
+        row.DurationMs.Should().Be(1500);
+        row.Error.Should().BeNull();
+        row.IsRunning.Should().BeFalse();
     }
 }

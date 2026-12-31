@@ -8,9 +8,8 @@ using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
-using Akka.Actor;
-using LanguageExt;
 using Microsoft.Extensions.Logging;
+using Workflow.Api.Execution;
 using Workflow.Core.Models;
 using Workflow.Engine.Messages;
 using Workflow.Persistence.Abstractions;
@@ -25,8 +24,7 @@ using Workflow.Persistence.Abstractions;
 /// <list type="number">
 ///   <item>Load <see cref="WorkflowDefinition"/> from <see cref="IWorkflowRepository"/> by
 ///         <see cref="WebhookRegistration.WorkflowDefinitionId"/>.</item>
-///   <item>Send <see cref="CreateWorkflowInstance"/> to the supervisor via Akka <c>Ask</c>.</item>
-///   <item>Return the <see cref="WorkflowInstanceCreated.ExecutionId"/> from the response.</item>
+///   <item>Start it through <see cref="RunStarter"/>, as the execution API does.</item>
 /// </list>
 /// </para>
 /// <para>
@@ -36,11 +34,9 @@ using Workflow.Persistence.Abstractions;
 /// </remarks>
 public sealed class ActorWorkflowLauncher : IWorkflowLauncher
 {
-    private static readonly TimeSpan DefaultAskTimeout = TimeSpan.FromSeconds(15);
-
-    private readonly WorkflowSupervisorActorRef _supervisorRef;
     private readonly IWorkflowRepository _workflowRepo;
     private readonly ILogger<ActorWorkflowLauncher> _logger;
+    private readonly RunStarter _starter;
 
     /// <summary>
     /// Initialises the launcher~ .
@@ -48,20 +44,29 @@ public sealed class ActorWorkflowLauncher : IWorkflowLauncher
     /// <param name="supervisorRef">DI wrapper around the supervisor actor reference.</param>
     /// <param name="workflowRepo">Repository used to load the workflow definition by ID.</param>
     /// <param name="logger">Logger for operation traces and error details.</param>
+    /// <param name="metrics">
+    /// §9.3: execution metrics — a launched run counts as started here; its terminal outcome is
+    /// recorded by <see cref="Workflow.Api.Observability.ExecutionMetricsRecorder"/>.
+    /// </param>
+    /// <param name="cluster">The cluster options; with clustering enabled the executing node counts the run, not this one.</param>
+    /// <param name="history">Where runs are recorded; <c>null</c> when there is no store.</param>
     public ActorWorkflowLauncher(
         WorkflowSupervisorActorRef supervisorRef,
         IWorkflowRepository workflowRepo,
-        ILogger<ActorWorkflowLauncher> logger)
+        ILogger<ActorWorkflowLauncher> logger,
+        Workflow.Api.Observability.IWorkflowMetrics? metrics = null,
+        Workflow.Engine.Cluster.ClusterOptions? cluster = null,
+        IExecutionHistoryRepository? history = null)
     {
-        _supervisorRef = supervisorRef ?? throw new ArgumentNullException(nameof(supervisorRef));
+        ArgumentNullException.ThrowIfNull(supervisorRef);
         _workflowRepo = workflowRepo ?? throw new ArgumentNullException(nameof(workflowRepo));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+        _starter = new RunStarter(supervisorRef, history, metrics, cluster is { Enabled: true }, logger);
     }
 
     /// <inheritdoc />
     /// <remarks>
-    /// Loads the workflow definition, sends <see cref="CreateWorkflowInstance"/> to the supervisor,
-    /// and returns the execution ID~ .
+    /// Loads the workflow definition, starts it and returns the execution ID.
     /// </remarks>
     public async Task<Guid> LaunchAsync(
         WebhookRegistration registration,
@@ -100,72 +105,21 @@ public sealed class ActorWorkflowLauncher : IWorkflowLauncher
                 $"Workflow definition '{registration.WorkflowDefinitionId}' was not found.");
         }
 
-        // 2️⃣ Convert inputs to HashMap (Akka messages use immutable LanguageExt collections)~
-        var inputMap = inputs.Aggregate(
-            HashMap<string, object?>.Empty,
-            (acc, kv) => acc.Add(kv.Key, kv.Value));
-
-        // 3️⃣ Ask the supervisor to create the workflow instance~
-        IWorkflowMessage response;
-        try
+        // 2️⃣ Record it and start it, the same way as the execution API~
+        var options = new ExecutionStartOptions($"webhook:{registration.WebhookId}");
+        var result = (await _starter.StartAsync(definition, inputs, options, revision: null, request: null, ct).ConfigureAwait(false))!;
+        if (!result.Success)
         {
-            // CopilotNote: Akka Ask with CancellationToken requires Akka.Streams or timeout override.
-            // Using the overload with TimeSpan + a linked CTS covers both the CT and timeout cases~
-            using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            linkedCts.CancelAfter(DefaultAskTimeout);
-
-            response = await _supervisorRef.ActorRef
-                .Ask<IWorkflowMessage>(
-                    new CreateWorkflowInstance(definition.Id, definition, inputMap),
-                    cancellationToken: linkedCts.Token)
-                .ConfigureAwait(false);
-        }
-        catch (TaskCanceledException ex) when (!ct.IsCancellationRequested)
-        {
-            // Timed out (not cancelled by caller)~
-            _logger.LogError(
-                " WorkflowSupervisor Ask timed out for workflow {DefinitionId} / webhook '{WebhookId}'~",
-                registration.WorkflowDefinitionId, registration.WebhookId);
             throw new WorkflowLaunchException(
                 registration.WebhookId,
                 registration.WorkflowDefinitionId,
-                "WorkflowSupervisor did not respond in time.",
-                ex);
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            _logger.LogError(
-                ex,
-                " WorkflowSupervisor Ask failed for workflow {DefinitionId} / webhook '{WebhookId}'~",
-                registration.WorkflowDefinitionId, registration.WebhookId);
-            throw new WorkflowLaunchException(
-                registration.WebhookId,
-                registration.WorkflowDefinitionId,
-                $"Failed to communicate with WorkflowSupervisor: {ex.Message}",
-                ex);
+                $"The workflow could not be started: {string.Join("; ", result.Errors)}");
         }
 
-        // 4️⃣ Unpack the response~
-        switch (response)
-        {
-            case WorkflowInstanceCreated created:
-                _logger.LogInformation(
-                    " Workflow {DefinitionId} launched as execution {ExecutionId} via webhook '{WebhookId}'~",
-                    registration.WorkflowDefinitionId, created.ExecutionId, registration.WebhookId);
-                return created.ExecutionId;
-
-            case WorkflowInstanceCreationFailed failed:
-                throw new WorkflowLaunchException(
-                    registration.WebhookId,
-                    registration.WorkflowDefinitionId,
-                    $"WorkflowSupervisor rejected the workflow instance: {string.Join("; ", failed.Errors)}");
-
-            default:
-                throw new WorkflowLaunchException(
-                    registration.WebhookId,
-                    registration.WorkflowDefinitionId,
-                    $"Unexpected supervisor response type: {response.GetType().Name}");
-        }
+        _logger.LogInformation(
+            "Workflow {DefinitionId} launched as execution {ExecutionId} via webhook '{WebhookId}'",
+            registration.WorkflowDefinitionId, result.ExecutionId, registration.WebhookId);
+        return result.ExecutionId;
     }
 }
 

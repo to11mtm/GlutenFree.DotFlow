@@ -1,13 +1,15 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <TargetFramework>net8.0</TargetFramework>
+    <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
   </PropertyGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\Workflow.Persistence\Workflow.Persistence.csproj" />
+    <!-- IDbConnectionRegistry, implemented by PostgresDbConnectionRegistry -->
+    <ProjectReference Include="..\Workflow.Modules.Database\Workflow.Modules.Database.csproj" />
   </ItemGroup>
 
   <ItemGroup>
@@ -15,8 +17,8 @@
     <PackageReference Include="linq2db" />
     <PackageReference Include="Npgsql" />
     <!-- 🔄 FluentMigrator for schema migrations -->
+    <!-- Not FluentMigrator.Runner: it brings every database, and with SQL Server a vulnerable package. -->
     <PackageReference Include="FluentMigrator" />
-    <PackageReference Include="FluentMigrator.Runner" />
     <PackageReference Include="FluentMigrator.Runner.Postgres" />
     <!-- 💉 DI + logging -->
     <PackageReference Include="Microsoft.Extensions.DependencyInjection" />

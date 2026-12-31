@@ -8,6 +8,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Azure;
@@ -62,7 +63,7 @@ public sealed class AzureBlobModule : IWorkflowModule
             new ModulePropertyDefinition("connectionString", "Connection String", typeof(string), "Inline connection string (dev escape hatch)~ 🔐", false, null, PropertyEditorType.ConnectionString),
             new ModulePropertyDefinition("containerName", "Container", typeof(string), "Blob container name~ 🪣", true, null, PropertyEditorType.Text),
             new ModulePropertyDefinition("blobName", "Blob Name", typeof(string), "Blob name (required except list)~ 🏷️", false, null, PropertyEditorType.Text),
-            new ModulePropertyDefinition("localPath", "Local Path", typeof(string), "Local file path (upload/download)~ 📂", false, null, PropertyEditorType.FilePath),
+            new ModulePropertyDefinition("localPath", "Local Path", typeof(string), "Local file path (upload/download)~ 📂", false, null, PropertyEditorType.FilePath, SupportsTemplates: true),
             new ModulePropertyDefinition("prefix", "Prefix", typeof(string), "Name prefix filter (list)~ 🏷️", false, null, PropertyEditorType.Text),
             new ModulePropertyDefinition("createContainer", "Create Container", typeof(bool), "Create the container on upload if missing~ 📁", false, false, PropertyEditorType.Boolean)));
 
@@ -150,6 +151,12 @@ public sealed class AzureBlobModule : IWorkflowModule
         catch (RequestFailedException ex)
         {
             return ModuleResult.Fail($"🫐 Azure Blob {operation} failed ({ex.Status}/{ex.ErrorCode}): {ex.Message}~ 💔");
+        }
+        catch (AggregateException ex) when (ex.InnerExceptions.Count > 0 && ex.InnerExceptions.All(e => e is RequestFailedException))
+        {
+            // The account can't be reached: after its retries, the SDK throws the errors of all attempts together~
+            return ModuleResult.Fail(
+                $"🫐 Azure Blob {operation} failed after {ex.InnerExceptions.Count} attempts: {ex.InnerExceptions[^1].Message}~ 💔", ex);
         }
         catch (CloudModuleException ex)
         {

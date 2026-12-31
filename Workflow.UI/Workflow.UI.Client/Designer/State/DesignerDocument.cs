@@ -45,6 +45,12 @@ public sealed class DesignerDocument
     /// <summary>Gets the workflow tags.</summary>
     public List<string> Tags { get; } = new();
 
+    /// <summary>Gets or sets whether the workflow resumes on another cluster node after a node failure.</summary>
+    public bool ResumeOnFailover { get; set; }
+
+    /// <summary>Gets or sets the saved revision the document is based on (null: not saved yet, or unknown).</summary>
+    public int? Revision { get; set; }
+
     /// <summary>Gets or sets passthrough trigger JSON (not edited in MVP).</summary>
     public JsonElement? Trigger { get; set; }
 
@@ -81,6 +87,8 @@ public sealed class DesignerDocument
             ErrorHandling = dto.ErrorHandling,
             CreatedAt = dto.CreatedAt,
             UpdatedAt = dto.UpdatedAt,
+            ResumeOnFailover = dto.ResumeOnFailover,
+            Revision = dto.Revision,
         };
 
         foreach (var n in dto.Nodes)
@@ -92,6 +100,9 @@ public sealed class DesignerDocument
         {
             doc.Connections.Add(DesignerConnection.FromDto(c));
         }
+
+        // ⏭️ Plan 09 Q2 — legacy `→ input` edges into a module without that port are run-after~
+        RunAfterEdges.NormaliseLegacy(doc);
 
         if (dto.Variables is not null)
         {
@@ -124,7 +135,9 @@ public sealed class DesignerDocument
             this.ErrorHandling,
             this.CreatedAt,
             this.UpdatedAt,
-            this.Tags.Count > 0 ? new List<string>(this.Tags) : new List<string>());
+            this.Tags.Count > 0 ? new List<string>(this.Tags) : new List<string>(),
+            this.ResumeOnFailover,
+            this.Revision);
 
     /// <summary>Creates an empty document with a staged name (for <c>/designer/new</c>)~ ✨.</summary>
     /// <param name="name">The staged name.</param>

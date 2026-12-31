@@ -18,7 +18,7 @@ using Xunit;
 /// <summary>
 /// 🧪 Phase 3.3.a.3 — bUnit tests for the read-only canvas (node/edge rendering, pan, zoom, fit)~ ✨.
 /// </summary>
-public sealed class CanvasReadOnlyTests : TestContext
+public sealed class CanvasReadOnlyTests : UiTestContext
 {
     public CanvasReadOnlyTests()
     {
@@ -48,7 +48,7 @@ public sealed class CanvasReadOnlyTests : TestContext
     [Fact]
     public void Canvas_RendersNode_PerDocumentNode()
     {
-        var cut = this.RenderComponent<CanvasView>(p => p.Add(x => x.Document, TwoNodeDoc()));
+        var cut = this.Render<CanvasView>(p => p.Add(x => x.Document, TwoNodeDoc()));
 
         cut.FindAll(".df-node").Should().HaveCount(2);
         cut.Markup.Should().Contain("HTTP").And.Contain("Log");
@@ -57,7 +57,7 @@ public sealed class CanvasReadOnlyTests : TestContext
     [Fact]
     public void Canvas_RendersEdge_PerConnection()
     {
-        var cut = this.RenderComponent<CanvasView>(p => p.Add(x => x.Document, TwoNodeDoc()));
+        var cut = this.Render<CanvasView>(p => p.Add(x => x.Document, TwoNodeDoc()));
 
         cut.FindAll("path.df-edge").Should().HaveCount(1);
     }
@@ -65,7 +65,7 @@ public sealed class CanvasReadOnlyTests : TestContext
     [Fact]
     public void Node_ShowsName_ModuleId_AndPorts()
     {
-        var cut = this.RenderComponent<CanvasView>(p => p.Add(x => x.Document, TwoNodeDoc()));
+        var cut = this.Render<CanvasView>(p => p.Add(x => x.Document, TwoNodeDoc()));
 
         // HTTP node has 1 input + 2 outputs from schema.
         cut.Markup.Should().Contain("builtin.http.request");
@@ -80,7 +80,7 @@ public sealed class CanvasReadOnlyTests : TestContext
         var doc = new DesignerDocument { Name = "wf" };
         doc.Nodes.Add(new DesignerNode { Id = "x", ModuleId = "nope", Name = "X", Schema = null });
 
-        var cut = this.RenderComponent<CanvasView>(p => p.Add(x => x.Document, doc));
+        var cut = this.Render<CanvasView>(p => p.Add(x => x.Document, doc));
 
         cut.Markup.Should().Contain("unknown module");
         // Falls back to default input/output ports.
@@ -92,7 +92,7 @@ public sealed class CanvasReadOnlyTests : TestContext
     public void Pan_Drag_UpdatesTransform()
     {
         CanvasTransform captured = default;
-        var cut = this.RenderComponent<CanvasView>(p => p
+        var cut = this.Render<CanvasView>(p => p
             .Add(x => x.Document, TwoNodeDoc())
             .Add(x => x.TransformChanged, t => captured = t));
 
@@ -108,7 +108,7 @@ public sealed class CanvasReadOnlyTests : TestContext
     public void Wheel_ZoomsAboutCursor()
     {
         CanvasTransform captured = CanvasTransform.Identity;
-        var cut = this.RenderComponent<CanvasView>(p => p
+        var cut = this.Render<CanvasView>(p => p
             .Add(x => x.Document, TwoNodeDoc())
             .Add(x => x.TransformChanged, t => captured = t));
 
@@ -128,7 +128,7 @@ public sealed class CanvasReadOnlyTests : TestContext
     public void ZoomControls_PlusMinusReset_Work()
     {
         CanvasTransform captured = CanvasTransform.Identity;
-        var cut = this.RenderComponent<CanvasView>(p => p
+        var cut = this.Render<CanvasView>(p => p
             .Add(x => x.Document, TwoNodeDoc())
             .Add(x => x.TransformChanged, t => captured = t));
 
@@ -146,7 +146,7 @@ public sealed class CanvasReadOnlyTests : TestContext
     public void FitButton_AppliesFitTransform()
     {
         CanvasTransform captured = default;
-        var cut = this.RenderComponent<CanvasView>(p => p
+        var cut = this.Render<CanvasView>(p => p
             .Add(x => x.Document, TwoNodeDoc())
             .Add(x => x.TransformChanged, t => captured = t));
 

@@ -19,7 +19,7 @@
     <MonitorFilters Filter="filter" OnApply="ApplyFilters" />
 
     <div class="df-monitor__section">
-        <div class="df-monitor__heading">● LIVE <span class="df-monitor__count">@Monitor.Running.Count running</span></div>
+        <div class="df-monitor__heading">● LIVE <span class="df-monitor__count">@Monitor.Running.Count(r => r.State != "Waiting") running · @Monitor.Running.Count(r => r.State == "Waiting") waiting</span></div>
         @if (Monitor.Running.Count == 0)
         {
             <div class="df-empty" data-testid="live-empty">No running executions right now.</div>
@@ -82,8 +82,11 @@
 
         this.RealTime.ExecutionStarted += this.OnStarted;
         this.RealTime.ExecutionProgress += this.OnProgress;
+        this.RealTime.ExecutionWaiting += this.Monitor.ApplyWaiting;
+        this.RealTime.ExecutionContinued += this.Monitor.ApplyContinued;
         this.RealTime.ExecutionCompleted += this.OnCompleted;
         this.RealTime.ExecutionFailed += this.OnFailed;
+        this.RealTime.ExecutionCancelled += this.OnCancelled;
 
         try
         {
@@ -104,6 +107,8 @@
     private void OnCompleted(Workflow.UI.Client.Api.Dtos.ExecutionCompletedEvent e) => this.Monitor.ApplyCompleted(e);
 
     private void OnFailed(Workflow.UI.Client.Api.Dtos.ExecutionFailedEvent e) => this.Monitor.ApplyFailed(e);
+
+    private void OnCancelled(Workflow.UI.Client.Api.Dtos.ExecutionCancelledEvent e) => this.Monitor.ApplyCancelled(e);
 
     private void OnMonitorChanged() => this.InvokeAsync(this.StateHasChanged);
 
@@ -162,8 +167,11 @@
         this.Monitor.Changed -= this.OnMonitorChanged;
         this.RealTime.ExecutionStarted -= this.OnStarted;
         this.RealTime.ExecutionProgress -= this.OnProgress;
+        this.RealTime.ExecutionWaiting -= this.Monitor.ApplyWaiting;
+        this.RealTime.ExecutionContinued -= this.Monitor.ApplyContinued;
         this.RealTime.ExecutionCompleted -= this.OnCompleted;
         this.RealTime.ExecutionFailed -= this.OnFailed;
+        this.RealTime.ExecutionCancelled -= this.OnCancelled;
 
         try
         {

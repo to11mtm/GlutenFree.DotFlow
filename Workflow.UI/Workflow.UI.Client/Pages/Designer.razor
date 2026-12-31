@@ -9,6 +9,10 @@
 @inject Workflow.UI.Client.Api.WorkflowsClient Workflows
 @inject Workflow.UI.Client.Api.ModulesClient Modules
 @inject Workflow.UI.Client.Api.ExecutionsClient Executions
+@inject Workflow.UI.Client.Api.VariablesClient Variables
+@inject IServiceProvider Services
+@inject Workflow.UI.Client.Services.IFileDownloader Downloader
+@inject Workflow.UI.Client.Designer.State.WorkflowImportHandoff ImportHandoff
 @inject Workflow.UI.Client.Api.RealTimeClient RealTime
 @inject Workflow.UI.Client.Services.ToastService Toasts
 @inject Workflow.UI.Client.Designer.State.DesignerClipboard Clipboard
@@ -24,6 +28,8 @@
         <button class="df-btn" data-testid="undo" disabled="@(!commands.CanUndo)" title="@commands.UndoDescription" @onclick="() => commands.Undo()">↩</button>
         <button class="df-btn" data-testid="redo" disabled="@(!commands.CanRedo)" title="@commands.RedoDescription" @onclick="() => commands.Redo()">↪</button>
         <button class="df-btn" data-testid="run" @onclick="OpenRunDialog">▶ Run</button>
+        <button class="df-btn" data-testid="export" title="Download this workflow as a file"
+                @onclick="ExportAsync">⬇ Export</button>
         <button class="df-btn" data-testid="history" @onclick="ToggleHistory">🕘 History</button>
         <span class="df-topbar__dirty" data-testid="dirty">@(commands.IsDirty ? "●unsaved" : "")</span>
     }
@@ -33,6 +39,37 @@
     }
 </TopBar>
 <ToastHost />
+
+@if (unconfiguredOutbound is { Count: > 0 } && !outboundBannerDismissed)
+{
+    @* 🌐 Stage 7.3 — say plainly that outbound HTTP is failing closed until someone sets it up. *@
+    <div class="df-import-banner" data-testid="outbound-banner">
+        🌐 Outbound HTTP isn't set up (@string.Join(", ", unconfiguredOutbound.Select(c => c.Channel == "httpModule" ? "HTTP Request" : "script HTTP"))),
+        so it runs as <strong>@unconfiguredOutbound[0].Mode</strong>: internal addresses such as localhost and private
+        networks are blocked. <a href="/settings/outbound-http" data-testid="outbound-banner-setup">Set it up</a>
+        <button class="df-btn df-btn--small" data-testid="outbound-banner-dismiss" @onclick="() => outboundBannerDismissed = true">Dismiss</button>
+    </div>
+}
+
+@if (importedUnsaved)
+{
+    <div class="df-import-banner" data-testid="imported-banner">
+        📥 Nothing is saved yet.
+        @if (importOverwrite)
+        {
+            <strong>Saving will replace the existing workflow.</strong>
+        }
+        else
+        {
+            <span>Saving will create a new workflow.</span>
+        }
+    </div>
+}
+
+@if (runState is not null && runRevisionNote is not null)
+{
+    <div class="df-import-banner" data-testid="run-revision-note">@runRevisionNote</div>
+}
 
 @if (loading)
 {
@@ -63,40 +100,43 @@ else if (document is not null)
                 <div class="df-designer__canvas">
                     <CanvasView @ref="canvas" Document="document"
                                 Selection="selection" Commands="commands"
+                                ModuleIcon="IconFor"
+                                Issues="issues"
                                 OnDropModule="OnDropModule"
                                 OnNodeContextMenu="OnNodeContextMenu"
                                 OnConnectionContextMenu="OnConnectionContextMenu"
                                 OnCanvasContextMenu="OnCanvasContextMenu" />
                 </div>
                 <div class="df-designer__props">
-                    <PropertiesPanel Document="document" Selection="selection" Commands="commands" />
+                    <PropertiesPanel Document="document" Selection="selection" Commands="commands"
+                                     SchemaFor="EnsureSchema"
+                                     GlobalVariableNames="globalVariableNames"
+                                     WaitTypes="waitTypes"
+                                     HostSpill="hostSpill" />
                 </div>
             }
             else
             {
                 <div class="df-designer__canvas">
-                    <CanvasView @ref="canvas" Document="document" NodeStateClass="runState.CssClassFor" />
+                    <CanvasView @ref="canvas" Document="RunDocument!" ModuleIcon="IconFor" NodeStateClass="runState.CssClassFor" NodeRunBadge="runState.ItemBadgeFor" />
                 </div>
                 <div class="df-designer__props">
-                    <RunOverlay Document="document" Run="runState" Reconnecting="reconnecting" OnCancel="CancelRun" OnClose="CloseRun" OnRerun="Rerun" OnJumpTo="JumpTo" />
+                    <RunOverlay Document="RunDocument!" Run="runState" Reconnecting="reconnecting" OnCancel="CancelRun" OnClose="CloseRun" OnRerun="Rerun" OnJumpTo="JumpTo" />
                 </div>
             }
         </div>
-        <StatusBar Document="document" Issues="issues" ExtraInfo="@(runState is null ? statusInfo : "run mode (read-only)")" />
+        <StatusBar Document="RunDocument!" Issues="issues" OnJumpTo="JumpTo" ExtraInfo="@(runState is null ? statusInfo : "run mode (read-only)")" />
     </div>
 
     @if (showRunDialog)
     {
-        <div class="df-modal-backdrop" @onclick="() => showRunDialog = false">
-            <div class="df-modal" @onclick:stopPropagation="true" data-testid="run-dialog">
-                <div class="df-label">Run inputs (JSON)</div>
-                <textarea class="df-textarea" @bind="runInputs" data-testid="run-inputs"></textarea>
-                <div class="df-row" style="margin-top: var(--df-space-3);">
-                    <button class="df-btn df-btn--primary" data-testid="run-start" @onclick="StartRun">Start</button>
-                    <button class="df-btn" @onclick="() => showRunDialog = false">Cancel</button>
-                </div>
-            </div>
-        </div>
+        <RunDialog Document="document" OnStart="StartRun" OnCancel="() => showRunDialog = false" />
+    }
+
+    @if (exportDto is not null)
+    {
+        <ExportDialog Workflow="exportDto" IsDirty="@(commands?.IsDirty ?? false)"
+                      OnConfirm="ConfirmExport" OnCancel="() => exportDto = null" />
     }
 
     <ContextMenu Visible="menuVisible" X="menuX" Y="menuY" Items="menuItems" OnClose="() => menuVisible = false" />
@@ -110,6 +150,42 @@ else if (document is not null)
                 <div class="df-row" style="margin-top: var(--df-space-3);">
                     <button class="df-btn df-btn--primary" data-testid="rename-ok" @onclick="ConfirmRename">OK</button>
                     <button class="df-btn" @onclick="() => renameNodeId = null">Cancel</button>
+                </div>
+            </div>
+        </div>
+    }
+
+    @if (secretImpact is { } impact)
+    {
+        <div class="df-modal-backdrop">
+            <div class="df-modal" data-testid="secret-impact-dialog">
+                <div class="df-label">Saving will make these stored variables secret</div>
+                <p>They follow workflow declarations, and this workflow declares them secret. Their values will be stored encrypted,
+                   can't be read back, and their earlier values will be erased.</p>
+                <ul>
+                    @foreach (var item in impact)
+                    {
+                        <li data-testid="secret-impact-@item.Name">@item.Name (@(item.Scope == "Global" ? "global variable" : "this workflow's stored variable"))</li>
+                    }
+                </ul>
+                <div class="df-row">
+                    <button class="df-btn df-btn--danger" data-testid="secret-impact-save" @onclick="ConfirmSecretImpact">Save and make them secret</button>
+                    <button class="df-btn" data-testid="secret-impact-cancel" @onclick="() => secretImpact = null">Cancel</button>
+                </div>
+            </div>
+        </div>
+    }
+
+    @if (saveConflict is not null)
+    {
+        <div class="df-modal-backdrop">
+            <div class="df-modal" data-testid="save-conflict-dialog">
+                <div class="df-label">Not saved</div>
+                <p>@saveConflict</p>
+                <div class="df-row">
+                    <button class="df-btn df-btn--primary" data-testid="save-conflict-copy" @onclick="SaveAsNew">Save mine as a new workflow</button>
+                    <button class="df-btn df-btn--danger" data-testid="save-conflict-reload" @onclick="ReloadAfterConflict">Discard mine and reload</button>
+                    <button class="df-btn" data-testid="save-conflict-cancel" @onclick="() => saveConflict = null">Cancel</button>
                 </div>
             </div>
         </div>
@@ -144,10 +220,25 @@ else if (document is not null)
     private CommandStack? commands;
     private readonly SelectionState selection = new();
     private readonly HashSet<string> knownModuleIds = new();
+    private readonly Dictionary<string, string> moduleIcons = new(System.StringComparer.Ordinal);
     private readonly Dictionary<string, ModuleSchemaDto?> schemaCache = new(System.StringComparer.Ordinal);
     private IReadOnlyList<GraphIssue> issues = System.Array.Empty<GraphIssue>();
     private bool loading = true;
     private string? loadError;
+
+    // 📥 E2 — set when the open document came from an import and hasn't been saved yet.
+    private bool importedUnsaved;
+    private bool importOverwrite;
+
+    // 📤 E1 — non-null while the export dialog is open.
+    private Workflow.UI.Client.Api.Dtos.WorkflowDto? exportDto;
+
+    // 🌍 V6 — global variable names for the token picker; null when the store is unreachable.
+    private List<string>? globalVariableNames;
+    private Workflow.UI.Client.Api.SpillStatus? hostSpill;
+    private IReadOnlyList<Workflow.UI.Client.Api.WaitTypeDto>? waitTypes;
+    private IReadOnlyList<Workflow.UI.Client.Api.UnconfiguredOutboundChannel>? unconfiguredOutbound;
+    private bool outboundBannerDismissed;
     private readonly string statusInfo = "editing";
     private DotNetObjectReference<Designer>? keysRef;
 
@@ -160,9 +251,21 @@ else if (document is not null)
 
     private bool showSaveDialog;
     private List<SaveIssue> saveIssues = new();
+    private string? saveConflict;
+    private bool saving;
+
+    // 🔒 Plan 08 — stored "follow" variables this save would turn secret, awaiting confirmation~
+    private List<Workflow.UI.Client.Api.Dtos.SecretImpactDto>? secretImpact;
+    private bool secretImpactConfirmed;
 
     // Run mode.
     private RunState? runState;
+
+    // Set while looking at a past run of another revision than the open one.
+    private DesignerDocument? inspectedDocument;
+    private string? runRevisionNote;
+
+    private DesignerDocument? RunDocument => this.runState is null ? this.document : this.inspectedDocument ?? this.document;
     private bool showRunDialog;
     private string runInputs = "{}";
     private bool reconnecting;
@@ -185,14 +288,48 @@ else if (document is not null)
         {
             var modules = await Modules.ListAsync();
             this.knownModuleIds.Clear();
+            this.moduleIcons.Clear();
             foreach (var m in modules)
             {
                 this.knownModuleIds.Add(m.Id);
+                if (!string.IsNullOrWhiteSpace(m.Icon))
+                {
+                    this.moduleIcons[m.Id] = m.Icon;
+                }
             }
 
             if (string.Equals(this.Id, "new", System.StringComparison.OrdinalIgnoreCase))
             {
                 this.document = DesignerDocument.NewBlank("Untitled workflow");
+            }
+            else if (string.Equals(this.Id, WorkflowImportHandoff.RouteId, System.StringComparison.OrdinalIgnoreCase))
+            {
+                // 📥 E2 — an imported workflow. Opened unsaved: the user reviews it (and any
+                // portability warnings they already saw) and commits with Save.
+                if (ImportHandoff.Take() is not { } imported)
+                {
+                    this.loadError = "That import has already been opened. Import the file again.";
+                    return;
+                }
+
+                foreach (var node in imported.Workflow.Nodes)
+                {
+                    await this.EnsureSchema(node.ModuleId);
+                }
+
+                this.document = DesignerDocument.FromDto(
+                    imported.Workflow,
+                    mid => this.schemaCache.TryGetValue(mid, out var s) ? s : null);
+
+                // Create-new drops the id so the server assigns one; overwrite keeps it so the
+                // save targets the existing workflow (Q3).
+                this.importOverwrite = imported.Overwrite;
+                if (!imported.Overwrite)
+                {
+                    this.document.Id = System.Guid.Empty;
+                }
+
+                this.importedUnsaved = true;
             }
             else if (System.Guid.TryParse(this.Id, out var guid))
             {
@@ -212,8 +349,12 @@ else if (document is not null)
 
             this.commands = new CommandStack(this.document);
             this.commands.Changed += this.OnDocumentChanged;
+            this.selection.Changed -= this.OnSelectionChanged; // loading again must not subscribe twice
             this.selection.Changed += this.OnSelectionChanged;
             this.Revalidate();
+            await this.LoadGlobalVariables();
+            await this.LoadHostSpillStatus();
+            await this.LoadWaitTypes();
 
             // Deep link: /designer/{id}?execution={executionId} opens history mode.
             var query = new System.Uri(Nav.Uri).Query;
@@ -277,6 +418,12 @@ else if (document is not null)
         if (drop.ModuleId == "builtin.trycatch")
         {
             await this.InsertTryCatchSkeleton(drop.CanvasPoint, DropZones.HitTestOutputSide(this.document, drop.CanvasPoint));
+            return;
+        }
+
+        if (drop.ModuleId == "builtin.database.transaction")
+        {
+            await this.InsertTransactionSkeleton(drop.CanvasPoint, DropZones.HitTestOutputSide(this.document, drop.CanvasPoint));
             return;
         }
 
@@ -426,6 +573,8 @@ else if (document is not null)
             new("paste", "Paste", () => { this.Paste(); return Task.CompletedTask; }),
             new("loop-skeleton", "Insert loop skeleton", () => this.InsertLoopSkeleton(at)),
             new("trycatch-skeleton", "Insert try/catch skeleton", () => this.InsertTryCatchSkeleton(at)),
+            new("transaction-skeleton", "Insert transaction skeleton", () => this.InsertTransactionSkeleton(at)),
+            new("transaction-skeleton-linq", "Insert transaction skeleton (Linq step)", () => this.InsertTransactionSkeleton(at, null, "builtin.database.linq")),
             new("fit", "Fit to screen", async () => { if (this.canvas is not null) { await this.canvas.FitAsync(); } }),
         };
         this.ShowMenu(e);
@@ -606,6 +755,9 @@ else if (document is not null)
         this.showSaveDialog = false;
     }
 
+    private string? IconFor(string moduleId)
+        => this.moduleIcons.TryGetValue(moduleId, out var icon) ? icon : null;
+
     // ─── Run mode (3.3.c.0 / c.1) ────────────────────────────────────────────────
 
     private void OpenRunDialog() => this.showRunDialog = true;
@@ -619,7 +771,8 @@ else if (document is not null)
         {
             var status = await Executions.GetStatusAsync(executionId);
             var run = new RunState { ExecutionId = executionId };
-            run.SetTotalNodes(this.document?.Nodes.Count ?? 0);
+            await this.LoadInspectedRevision(executionId);
+            run.SetTotalNodes((this.inspectedDocument ?? this.document)?.Nodes.Count ?? 0);
             if (status is not null)
             {
                 run.SeedFromSnapshot(status.State, status.Progress, status.NodeStates, status.Error);
@@ -634,13 +787,180 @@ else if (document is not null)
         }
     }
 
+    // Shows the definition the run used. When that can't be had, the current one is shown and the note says so.
+    private async Task LoadInspectedRevision(System.Guid executionId)
+    {
+        this.inspectedDocument = null;
+        this.runRevisionNote = null;
+        int? ran = null;
+        try
+        {
+            ran = (await Executions.GetDetailAsync(executionId))?.WorkflowRevision;
+            if (ran is null)
+            {
+                this.runRevisionNote = "It isn't recorded which revision this run used. The workflow shown is the one open now.";
+                return;
+            }
+
+            if (ran == this.document?.Revision)
+            {
+                return;
+            }
+
+            var dto = await Workflows.GetRevisionAsync(this.document!.Id, ran.Value);
+            foreach (var node in dto.Nodes)
+            {
+                await this.EnsureSchema(node.ModuleId);
+            }
+
+            this.inspectedDocument = DesignerDocument.FromDto(dto, mid => this.schemaCache.TryGetValue(mid, out var s) ? s : null);
+            this.runRevisionNote = $"This run used revision {ran}, shown here; the open one is {this.document.Revision?.ToString() ?? "unknown"}. "
+                + "Module versions, script libraries, stored variables and database connections may have changed since.";
+        }
+        catch (Workflow.UI.Client.Api.ApiException)
+        {
+            this.runRevisionNote = ran is null
+                ? "Which revision this run used could not be loaded. The workflow shown is the one open now."
+                : $"This run used revision {ran}, which could not be loaded. The workflow shown is the one open now.";
+        }
+    }
+
+    /// <summary>
+    /// ⬇ E1 — opens the export dialog for the **in-memory** document (Q4), so what you see on the
+    /// canvas is what lands in the file, unsaved edits included.
+    /// </summary>
+    private void ExportAsync()
+    {
+        if (this.document is not null)
+        {
+            this.exportDto = this.document.ToDto();
+        }
+    }
+
+    /// <summary>Writes the (possibly redacted) workflow to a file~ 📤.</summary>
+    private async Task ConfirmExport(WorkflowDto payload)
+    {
+        this.exportDto = null;
+        try
+        {
+            var json = WorkflowExport.Write(payload);
+            await Downloader.DownloadAsync(WorkflowExport.FileNameFor(payload.Name, payload.Version), json);
+            Toasts.Success("Exported.");
+        }
+        catch (Exception ex)
+        {
+            Toasts.Error($"Export failed: {ex.Message}");
+        }
+    }
+
     private async Task Rerun()
     {
         await this.CloseRun();
         this.OpenRunDialog();
     }
 
-    private async Task StartRun()
+    /// <summary>
+    /// 🌍 V6 — fetches the global variable names once per designer session so the token picker can
+    /// offer them. Best-effort by design: if the variables API is unreachable or the caller lacks
+    /// read access, the Globals group simply doesn't appear. The picker must not become a hard
+    /// dependency on an optional persistence provider.
+    /// </summary>
+    private async Task LoadGlobalVariables()
+    {
+        try
+        {
+            var globals = await Variables.ListAsync();
+            this.globalVariableNames = globals.Keys.ToList();
+        }
+        catch (Exception)
+        {
+            this.globalVariableNames = null;
+        }
+
+        // Globals participate in the binding lint, so re-run it once they're known.
+        this.Revalidate();
+    }
+
+    // Runs that wait go on with the revision they started with. Somebody who changes an approval may expect something else.
+    private async Task<string> WaitingAsync()
+    {
+        try
+        {
+            var waiting = this.Services.GetService(typeof(Workflow.UI.Client.Api.WaitsClient)) is Workflow.UI.Client.Api.WaitsClient client
+                ? await client.CountAsync(this.document!.Id)
+                : 0;
+            return waiting == 0
+                ? string.Empty
+                : $". Its runs have {waiting} open wait{(waiting == 1 ? string.Empty : "s")}: they go on with the revision they started with.";
+        }
+        catch (Exception)
+        {
+            return string.Empty; // it is saved; this is only for information
+        }
+    }
+
+    /// <summary>Fetches the types that a wait can have. Without them their names can be typed.</summary>
+    private async Task LoadWaitTypes()
+    {
+        if (this.Services.GetService(typeof(Workflow.UI.Client.Api.WaitsClient)) is Workflow.UI.Client.Api.WaitsClient client)
+        {
+            try
+            {
+                this.waitTypes = await client.ListTypesAsync();
+            }
+            catch (Exception)
+            {
+                this.waitTypes = null;
+            }
+        }
+    }
+
+    /// <summary>
+    /// 💾 Phase 5.1.6 — fetches the host's spill capability once per designer session so the
+    /// properties panel can warn accurately about an unconfigured or unencrypted spill store.
+    /// </summary>
+    /// <remarks>
+    /// Best-effort, like the globals fetch: if <c>/status</c> is unreachable we leave it null and
+    /// the panel says nothing rather than inventing a warning. What we must never do is claim spill
+    /// is encrypted when we haven't checked~ ⚠️
+    /// <para>
+    /// CopilotNote: <c>SystemClient</c> is resolved from the container rather than <c>@inject</c>ed
+    /// because it is genuinely <b>optional</b> here — the designer is fully usable without it, and a
+    /// hard injection would make every host and test that renders this page register a client it
+    /// may not otherwise need. <c>GetService</c> is the accurate expression of "optional"~ 🧩
+    /// </para>
+    /// </remarks>
+    private async Task LoadHostSpillStatus()
+    {
+        var client = this.Services.GetService(typeof(Workflow.UI.Client.Api.SystemClient))
+            as Workflow.UI.Client.Api.SystemClient;
+
+        if (client is null)
+        {
+            this.hostSpill = null;
+            return;
+        }
+
+        try
+        {
+            this.hostSpill = await client.GetSpillStatusAsync();
+        }
+        catch (Exception)
+        {
+            this.hostSpill = null;
+        }
+
+        try
+        {
+            this.unconfiguredOutbound = await client.GetUnconfiguredOutboundHttpAsync(); // 🌐 Stage 7.3
+        }
+        catch (Exception)
+        {
+            this.unconfiguredOutbound = null;
+        }
+    }
+
+    private async Task StartRun(RunRequest request)
     {
         if (this.document is null)
         {
@@ -649,21 +969,11 @@ else if (document is not null)
 
         this.showRunDialog = false;
 
-        Dictionary<string, JsonElement> inputs;
         try
         {
-            inputs = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(
-                string.IsNullOrWhiteSpace(this.runInputs) ? "{}" : this.runInputs) ?? new();
-        }
-        catch (JsonException)
-        {
-            Toasts.Error("Run inputs must be a valid JSON object.");
-            return;
-        }
-
-        try
-        {
-            var started = await Executions.ExecuteAsync(this.document.Id, inputs);
+            var started = await Executions.ExecuteAsync(this.document.Id, request.Inputs, request.VariableWriteMode);
+            this.inspectedDocument = null;
+            this.runRevisionNote = null;
             this.runState = new RunState { ExecutionId = started.ExecutionId };
             this.runState.SetTotalNodes(this.document.Nodes.Count);
             this.runState.Changed += this.OnRunChanged;
@@ -734,11 +1044,16 @@ else if (document is not null)
         this.realTimeWired = true;
         RealTime.ExecutionSnapshot += e => this.runState?.SeedFromSnapshot(e.State, e.Progress, e.NodeStates, e.Error);
         RealTime.NodeStarted += e => this.runState?.NodeStarted(e.NodeId);
+        RealTime.NodeWaiting += e => this.runState?.NodeWaiting(e.NodeId);
+        RealTime.ExecutionWaiting += _ => this.runState?.MarkWaiting();
+        RealTime.ExecutionContinued += _ => this.runState?.MarkContinued();
         RealTime.NodeCompleted += e => this.runState?.NodeCompleted(e.NodeId, e.DurationMs);
         RealTime.NodeFailed += e => this.runState?.NodeFailed(e.NodeId, e.Error, e.DurationMs);
         RealTime.ExecutionProgress += e => this.runState?.Progress(e.Percentage, e.CurrentNode, e.CompletedNodes, e.TotalNodes);
+        RealTime.StreamProgress += e => this.runState?.StreamProgress(e.ExecutionId, e.RegionIndex, e.ItemCounts, e.ElapsedMs, e.Completed);
         RealTime.ExecutionCompleted += e => this.runState?.MarkCompleted(e.DurationMs);
         RealTime.ExecutionFailed += e => this.runState?.MarkFailed(e.Error, e.DurationMs);
+        RealTime.ExecutionCancelled += e => this.runState?.MarkCancelled();
         RealTime.Reconnecting += () => { this.reconnecting = true; this.InvokeAsync(this.StateHasChanged); };
         RealTime.Reconnected += () => { this.reconnecting = false; this.InvokeAsync(this.StateHasChanged); };
     }
@@ -768,6 +1083,8 @@ else if (document is not null)
         {
             this.runState.Changed -= this.OnRunChanged;
             this.runState = null;
+            this.inspectedDocument = null;
+            this.runRevisionNote = null;
         }
 
         try
@@ -832,7 +1149,76 @@ else if (document is not null)
 
     // ─── Save pipeline (D5/D14/Q5) ───────────────────────────────────────────────
 
+    private async Task ConfirmSecretImpact()
+    {
+        this.secretImpact = null;
+        this.secretImpactConfirmed = true;
+        await this.Save();
+    }
+
     private async Task Save()
+    {
+        // One at a time: a second save sent before the first returns would be based on the same revision, and refused.
+        if (this.saving)
+        {
+            return;
+        }
+
+        this.saving = true;
+        try
+        {
+            await this.SaveCore();
+        }
+        finally
+        {
+            this.saving = false;
+        }
+    }
+
+    private async Task SaveAsNew()
+    {
+        if (this.document is null || this.commands is null || this.saving)
+        {
+            return;
+        }
+
+        this.saving = true;
+        this.saveConflict = null;
+        try
+        {
+            var created = await Workflows.CreateAsync(
+                this.document.ToDto() with { Id = System.Guid.Empty, Revision = null, Name = $"{this.document.Name} (copy)" });
+            this.commands.MarkSaved();
+            this.importedUnsaved = false;
+            Toasts.Success("Saved as a new workflow");
+            Nav.NavigateTo($"/designer/{created.Id}");
+        }
+        catch (Workflow.UI.Client.Api.ApiException ex)
+        {
+            this.saveIssues = new List<SaveIssue> { new("error", ex.Error.Summarize(), null) };
+            this.showSaveDialog = true;
+        }
+        finally
+        {
+            this.saving = false;
+        }
+    }
+
+    private async Task ReloadAfterConflict()
+    {
+        this.saveConflict = null;
+        this.importedUnsaved = false;
+        this.selection.Clear();
+        if (this.document is { } open && !string.Equals(this.Id, open.Id.ToString(), System.StringComparison.OrdinalIgnoreCase))
+        {
+            Nav.NavigateTo($"/designer/{open.Id}"); // opened from an import: its own address can't be loaded again
+            return;
+        }
+
+        await this.Load();
+    }
+
+    private async Task SaveCore()
     {
         if (this.document is null || this.commands is null)
         {
@@ -864,6 +1250,31 @@ else if (document is not null)
             Toasts.Warning("Server validation unavailable — saving with client checks only.");
         }
 
+        // 🔒 Plan 08 — saving can turn stored "follow workflow declarations" variables secret
+        // (encrypted, earlier values erased): ask first~
+        if (!this.secretImpactConfirmed)
+        {
+            var secretNames = WorkflowVariables.List(this.document).Where(v => v.IsSecret).Select(v => v.Name).ToList();
+            if (secretNames.Count > 0)
+            {
+                try
+                {
+                    var impact = await Variables.SecretImpactAsync(this.document.Id, secretNames);
+                    if (impact.Count > 0)
+                    {
+                        this.secretImpact = impact;
+                        return;
+                    }
+                }
+                catch (Exception)
+                {
+                    // the server can't tell: save as usual~
+                }
+            }
+        }
+
+        this.secretImpactConfirmed = false;
+
         // Stage 3: persist.
         try
         {
@@ -871,15 +1282,22 @@ else if (document is not null)
             {
                 var created = await Workflows.CreateAsync(this.document.ToDto());
                 this.commands.MarkSaved();
+                this.importedUnsaved = false;
                 Toasts.Success("Workflow created");
                 Nav.NavigateTo($"/designer/{created.Id}");
             }
             else
             {
-                await Workflows.UpdateAsync(this.document.ToDto());
+                var saved = await Workflows.UpdateAsync(this.document.ToDto());
+                this.document.Revision = saved.Revision;
                 this.commands.MarkSaved();
-                Toasts.Success("Workflow saved");
+                this.importedUnsaved = false;
+                Toasts.Success("Workflow saved" + await this.WaitingAsync());
             }
+        }
+        catch (Workflow.UI.Client.Api.ApiException ex) when (ex.Error.StatusCode == 409)
+        {
+            this.saveConflict = ex.Error.Detail ?? ex.Error.Summarize();
         }
         catch (Workflow.UI.Client.Api.ApiException ex)
         {
@@ -1047,6 +1465,87 @@ else if (document is not null)
             : $"Try/catch wired from {source.Name} — replace the steps, then continue from 'done'");
     }
 
+    /// <summary>
+    /// 💼 Scaffolds a database-transaction skeleton: the transaction node plus a placeholder body
+    /// step wired from <c>transactionBody</c>. Nodes in that body run inside the open transaction —
+    /// commit on success (<c>committed</c>), rollback on any failure (<c>rolledBack</c>)~ ✨.
+    /// </summary>
+    /// <param name="at">Where to place the skeleton.</param>
+    /// <param name="source">Optional node to wire the transaction from.</param>
+    /// <param name="bodyModuleId">
+    /// The first body step's module — a plain SQL execute by default, or
+    /// <c>builtin.database.linq</c> for a typed LINQ start~ 🧬.
+    /// </param>
+    private async Task InsertTransactionSkeleton(
+        Point at,
+        DesignerNode? source = null,
+        string bodyModuleId = "builtin.database.execute")
+    {
+        if (this.commands is null || this.document is null)
+        {
+            return;
+        }
+
+        var txSchema = await this.EnsureSchema("builtin.database.transaction");
+        var bodySchema = await this.EnsureSchema(bodyModuleId);
+        var existing = new HashSet<string>(this.document.Nodes.Select(n => n.Id));
+        var isLinq = bodyModuleId == "builtin.database.linq";
+
+        var origin = source is null ? at : new Point(source.X + CanvasGeometry.NodeWidth + 80, source.Y);
+        var transaction = new DesignerNode
+        {
+            Id = NodeIdGenerator.Generate("builtin.database.transaction", existing),
+            ModuleId = "builtin.database.transaction",
+            Name = "Transaction",
+            X = origin.X,
+            Y = origin.Y,
+            Schema = txSchema,
+        };
+        existing.Add(transaction.Id);
+
+        var bodyStep = new DesignerNode
+        {
+            Id = NodeIdGenerator.Generate(bodyModuleId, existing),
+            ModuleId = bodyModuleId,
+            Name = isLinq ? "Linq step (open in Linq Studio)" : "Transaction step (replace me)",
+            X = origin.X + CanvasGeometry.NodeWidth + 80,
+            Y = origin.Y,
+            Schema = bodySchema,
+        };
+
+        var children = new List<IDesignerCommand>
+        {
+            new AddNodeCommand(transaction),
+            new AddNodeCommand(bodyStep),
+            new AddConnectionCommand(new DesignerConnection
+            {
+                SourceNodeId = transaction.Id,
+                SourcePortName = "transactionBody",
+                TargetNodeId = bodyStep.Id,
+                TargetPortName = "input",
+            }),
+        };
+
+        if (source is not null)
+        {
+            children.Add(new AddConnectionCommand(new DesignerConnection
+            {
+                SourceNodeId = source.Id,
+                SourcePortName = PrimaryOutput(source),
+                TargetNodeId = transaction.Id,
+                TargetPortName = "input",
+            }));
+        }
+
+        this.commands.Execute(new CompositeCommand("Insert transaction skeleton", children));
+        this.selection.SetNodes(new[] { transaction.Id, bodyStep.Id });
+        Toasts.Success(isLinq
+            ? "Transaction skeleton inserted with a Linq step — author it in Linq Studio; it joins the transaction via connectionId"
+            : source is null
+                ? "Transaction skeleton inserted — steps in the body commit together, or all roll back"
+                : $"Transaction wired from {source.Name} — steps in the body commit together, or all roll back");
+    }
+
     /// <summary>The node's primary output port (prefers <c>success</c>, else the first)~ 🔌.</summary>
     private static string PrimaryOutput(DesignerNode node)
     {
@@ -1085,7 +1584,11 @@ else if (document is not null)
     {
         if (this.document is not null)
         {
-            this.issues = GraphValidator.Validate(this.document, this.knownModuleIds);
+            // 🧭 V7 — structural issues plus binding issues. Since V4 an unresolvable {{…}} fails
+            // the node, so catching it here turns a run-time failure into a design-time squiggle.
+            this.issues = GraphValidator.Validate(this.document, this.knownModuleIds)
+                .Concat(VariableLint.Validate(this.document, this.globalVariableNames))
+                .ToList();
         }
     }
 

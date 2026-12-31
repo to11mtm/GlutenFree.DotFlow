@@ -25,8 +25,9 @@ using Workflow.Persistence.Sqlite.Data.Entities;
 /// <remarks>
 /// CopilotNote: Mirrors <c>SqliteWebhookRegistrationRepository</c> (2.3.9). Lives here (not in
 /// Workflow.Modules.Database) because it needs the linq2db/migration infra — and to keep
-/// <c>IPersistenceProvider</c> free of a modules-layer dependency. Lookups are case-insensitive
-/// via the <c>connection_id</c> PK~ 🌸.
+/// <c>IPersistenceProvider</c> free of a modules-layer dependency. Ids ignore case
+/// through the <c>NOCASE</c> collation of their column. For ids from before that, which may differ only in
+/// case, an exact match wins; see <see cref="CaseTwins"/>.
 /// </remarks>
 public sealed class SqliteDbConnectionRegistry : IDbConnectionRegistry
 {
@@ -50,9 +51,8 @@ public sealed class SqliteDbConnectionRegistry : IDbConnectionRegistry
         ArgumentException.ThrowIfNullOrWhiteSpace(id);
 
         await using var db = this.factory.Create();
-        var entity = await db.DbConnections
-            .FirstOrDefaultAsync(c => c.ConnectionId == id, token: ct)
-            .ConfigureAwait(false);
+        var rows = await RowsAsync(db, id, ct).ConfigureAwait(false);
+        var entity = CaseTwins.Pick(rows, c => c.ConnectionId, id);
 
         return entity is null
             ? Option<DbConnectionDescriptor>.None
@@ -73,21 +73,34 @@ public sealed class SqliteDbConnectionRegistry : IDbConnectionRegistry
         ArgumentNullException.ThrowIfNull(descriptor);
         ArgumentException.ThrowIfNullOrWhiteSpace(descriptor.Id);
 
-        await using var db = this.factory.Create();
+        // The transaction holds the write lock from the start, so two writes of one id don't both insert.
         var entity = this.ToEntity(descriptor);
-
-        var exists = await db.DbConnections
-            .AnyAsync(c => c.ConnectionId == descriptor.Id, token: ct)
-            .ConfigureAwait(false);
-
-        if (exists)
+        await using var db = await this.factory.CreateForWritingAsync(ct).ConfigureAwait(false);
+        await using var tx = await db.BeginTransactionAsync(ct).ConfigureAwait(false);
+        var rows = await RowsAsync(db, descriptor.Id, ct).ConfigureAwait(false);
+        var existing = CaseTwins.Pick(rows, c => c.ConnectionId, descriptor.Id);
+        if (existing is not null)
         {
-            await db.UpdateAsync(entity, token: ct).ConfigureAwait(false);
+            await db.DbConnections
+                .Where(c => c.ConnectionId == existing.ConnectionId && c.CaseTwin == existing.CaseTwin)
+                .Set(c => c.ConnectionId, entity.ConnectionId) // the key too: its casing may have changed
+                .Set(c => c.ProviderKey, entity.ProviderKey)
+                .Set(c => c.ConnectionStringEncrypted, entity.ConnectionStringEncrypted)
+                .Set(c => c.DisplayName, entity.DisplayName)
+                .Set(c => c.Enabled, entity.Enabled)
+                .UpdateAsync(token: ct)
+                .ConfigureAwait(false);
         }
         else
         {
+            // If there are twins, but none with this casing, it isn't clear which one to change. It becomes
+            // one more: overwriting one would lose it, and an error would stop a server that has this id in
+            // its configuration from starting.
+            entity.CaseTwin = rows.Count == 0 ? 0 : rows.Max(c => c.CaseTwin) + 1;
             await db.InsertAsync(entity, token: ct).ConfigureAwait(false);
         }
+
+        await tx.CommitAsync(ct).ConfigureAwait(false);
     }
 
     /// <inheritdoc/>
@@ -95,13 +108,37 @@ public sealed class SqliteDbConnectionRegistry : IDbConnectionRegistry
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(id);
 
-        await using var db = this.factory.Create();
-        var affected = await db.DbConnections
-            .Where(c => c.ConnectionId == id)
+        await using var db = await this.factory.CreateForWritingAsync(ct).ConfigureAwait(false);
+        await using var tx = await db.BeginTransactionAsync(ct).ConfigureAwait(false);
+        var rows = await RowsAsync(db, id, ct).ConfigureAwait(false);
+        var existing = CaseTwins.Pick(rows, c => c.ConnectionId, id);
+        if (existing is null)
+        {
+            return false;
+        }
+
+        await db.DbConnections
+            .Where(c => c.ConnectionId == id && c.CaseTwin == existing.CaseTwin)
             .DeleteAsync(token: ct)
             .ConfigureAwait(false);
-        return affected > 0;
+
+        // If a twin is left, one has to have 0, or a new row could get the same id.
+        if (existing.CaseTwin == 0 && rows.Count > 1)
+        {
+            var next = rows.Where(c => c.CaseTwin > 0).Min(c => c.CaseTwin);
+            await db.DbConnections
+                .Where(c => c.ConnectionId == id && c.CaseTwin == next)
+                .Set(c => c.CaseTwin, 0)
+                .UpdateAsync(token: ct)
+                .ConfigureAwait(false);
+        }
+
+        await tx.CommitAsync(ct).ConfigureAwait(false);
+        return true;
     }
+
+    private static Task<List<DbConnectionEntity>> RowsAsync(WorkflowDataConnection db, string id, CancellationToken ct)
+        => db.DbConnections.Where(c => c.ConnectionId == id).ToListAsync(token: ct);
 
     // ── Mapping helpers ────────────────────────────────────────────────────────────
 

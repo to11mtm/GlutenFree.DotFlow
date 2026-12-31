@@ -24,7 +24,7 @@ using Xunit;
 /// <summary>
 /// 🧪 Phase 3.3.a.3 — bUnit tests for the Designer page load path~ ✨.
 /// </summary>
-public sealed class DesignerPageTests : TestContext
+public sealed class DesignerPageTests : UiTestContext
 {
     public DesignerPageTests()
     {
@@ -34,8 +34,9 @@ public sealed class DesignerPageTests : TestContext
         this.Services.AddSingleton(new Workflow.UI.Client.Services.PaletteDragState());
         this.Services.AddSingleton(new Workflow.UI.Client.Designer.State.DesignerClipboard());
         this.Services.AddSingleton(new Workflow.UI.Client.Scripts.State.ScriptStudioHandoff());
+        this.Services.AddSingleton(new Workflow.UI.Client.Linq.State.LinqStudioHandoff());
         this.Services.AddSingleton(new ApiClientOptions { BaseUrl = "http://localhost" });
-        this.Services.AddSingleton(sp => new RealTimeClient(sp.GetRequiredService<ApiClientOptions>(), sp.GetRequiredService<AuthState>()));
+        this.Services.AddSingleton(sp => new RealTimeClient(sp.GetRequiredService<ApiClientOptions>(), TestSession.For(sp.GetRequiredService<AuthState>())));
     }
 
     private static string Json(object o) => JsonSerializer.Serialize(o, ApiHttp.Json);
@@ -45,6 +46,9 @@ public sealed class DesignerPageTests : TestContext
         var client = handler.CreateClient();
         this.Services.AddSingleton(new WorkflowsClient(client));
         this.Services.AddSingleton(new ModulesClient(client));
+        this.Services.AddSingleton(new VariablesClient(client));
+        this.Services.AddSingleton(new Workflow.UI.Client.Designer.State.WorkflowImportHandoff());
+        this.Services.AddSingleton<Workflow.UI.Client.Services.IFileDownloader>(new NoopFileDownloader());
         this.Services.AddSingleton(new ExecutionsClient(client));
     }
 
@@ -80,7 +84,7 @@ public sealed class DesignerPageTests : TestContext
         });
         this.UseHandler(handler);
 
-        var cut = this.RenderComponent<Designer>(p => p.Add(x => x.Id, id.ToString()));
+        var cut = this.Render<Designer>(p => p.Add(x => x.Id, id.ToString()));
 
         cut.WaitForAssertion(() => cut.Markup.Should().Contain("HTTP"));
         cut.WaitForAssertion(() => cut.FindAll(".df-node").Should().ContainSingle());
@@ -105,7 +109,7 @@ public sealed class DesignerPageTests : TestContext
         });
         this.UseHandler(handler);
 
-        var cut = this.RenderComponent<Designer>(p => p.Add(x => x.Id, Guid.NewGuid().ToString()));
+        var cut = this.Render<Designer>(p => p.Add(x => x.Id, Guid.NewGuid().ToString()));
 
         cut.WaitForAssertion(() => cut.Markup.Should().Contain("Retry"));
     }
@@ -117,7 +121,7 @@ public sealed class DesignerPageTests : TestContext
             new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("[]") });
         this.UseHandler(handler);
 
-        var cut = this.RenderComponent<Designer>(p => p.Add(x => x.Id, "new"));
+        var cut = this.Render<Designer>(p => p.Add(x => x.Id, "new"));
 
         cut.WaitForAssertion(() => cut.FindAll(".df-canvas-viewport").Should().NotBeEmpty());
         cut.FindAll(".df-node").Should().BeEmpty();
@@ -158,7 +162,7 @@ public sealed class DesignerPageTests : TestContext
         });
         this.UseHandler(handler);
 
-        var cut = this.RenderComponent<Designer>(p => p.Add(x => x.Id, id.ToString()));
+        var cut = this.Render<Designer>(p => p.Add(x => x.Id, id.ToString()));
         cut.WaitForAssertion(() => cut.FindAll(".df-node").Should().HaveCount(2));
 
         // Select both nodes, then open the node context menu.
@@ -225,7 +229,7 @@ public sealed class DesignerPageTests : TestContext
         });
         this.UseHandler(handler);
 
-        var cut = this.RenderComponent<Designer>(p => p.Add(x => x.Id, id.ToString()));
+        var cut = this.Render<Designer>(p => p.Add(x => x.Id, id.ToString()));
         cut.WaitForAssertion(() => cut.FindAll(".df-node").Should().ContainSingle());
 
         // Simulate a palette drag of the fan-in dropped just right of http-1 (right edge = 100+200).
@@ -257,7 +261,7 @@ public sealed class DesignerPageTests : TestContext
             new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(req.RequestUri!.AbsolutePath == "/api/v1/modules" ? "[]" : "{}") });
         this.UseHandler(handler);
 
-        var cut = this.RenderComponent<Designer>(p => p.Add(x => x.Id, "new"));
+        var cut = this.Render<Designer>(p => p.Add(x => x.Id, "new"));
         cut.WaitForAssertion(() => cut.FindAll(".df-canvas-viewport").Should().NotBeEmpty());
 
         cut.Find(".df-canvas-viewport").ContextMenu(new MouseEventArgs { OffsetX = 200, OffsetY = 200 });
@@ -284,7 +288,7 @@ public sealed class DesignerPageTests : TestContext
             new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(req.RequestUri!.AbsolutePath == "/api/v1/modules" ? "[]" : "{}") });
         this.UseHandler(handler);
 
-        var cut = this.RenderComponent<Designer>(p => p.Add(x => x.Id, "new"));
+        var cut = this.Render<Designer>(p => p.Add(x => x.Id, "new"));
         cut.WaitForAssertion(() => cut.FindAll(".df-canvas-viewport").Should().NotBeEmpty());
 
         var drag = this.Services.GetRequiredService<PaletteDragState>();
@@ -325,7 +329,7 @@ public sealed class DesignerPageTests : TestContext
         });
         this.UseHandler(handler);
 
-        var cut = this.RenderComponent<Designer>(p => p.Add(x => x.Id, id.ToString()));
+        var cut = this.Render<Designer>(p => p.Add(x => x.Id, id.ToString()));
         cut.WaitForAssertion(() => cut.FindAll(".df-node").Should().ContainSingle());
 
         // Drop trycatch just right of http-1 (right edge = 100+200), through the live transform.
@@ -372,7 +376,7 @@ public sealed class DesignerPageTests : TestContext
         });
         this.UseHandler(handler);
 
-        var cut = this.RenderComponent<Designer>(p => p.Add(x => x.Id, id.ToString()));
+        var cut = this.Render<Designer>(p => p.Add(x => x.Id, id.ToString()));
         cut.WaitForAssertion(() => cut.FindAll(".df-node").Should().ContainSingle());
 
         var transform = cut.FindComponent<Workflow.UI.Client.Designer.Components.CanvasView>().Instance.Transform;
@@ -398,7 +402,7 @@ public sealed class DesignerPageTests : TestContext
             new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(req.RequestUri!.AbsolutePath == "/api/v1/modules" ? "[]" : "{}") });
         this.UseHandler(handler);
 
-        var cut = this.RenderComponent<Designer>(p => p.Add(x => x.Id, "new"));
+        var cut = this.Render<Designer>(p => p.Add(x => x.Id, "new"));
         cut.WaitForAssertion(() => cut.FindAll(".df-canvas-viewport").Should().NotBeEmpty());
 
         cut.Find(".df-canvas-viewport").ContextMenu(new MouseEventArgs { OffsetX = 200, OffsetY = 200 });
@@ -412,6 +416,103 @@ public sealed class DesignerPageTests : TestContext
             cut.FindAll("path.df-edge--structural").Should().HaveCount(2);
             cut.FindAll(".df-region--try").Should().ContainSingle();
             cut.FindAll(".df-region--catch").Should().ContainSingle();
+        });
+    }
+
+    [Fact]
+    public void CanvasMenu_InsertTransactionSkeleton_AddsBoxedBody()
+    {
+        // 💼 L12: the transaction node is structural — its body gets dashed edges + a region box~
+        var handler = new FakeHttpMessageHandler(req =>
+            new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(req.RequestUri!.AbsolutePath == "/api/v1/modules" ? "[]" : "{}") });
+        this.UseHandler(handler);
+
+        var cut = this.Render<Designer>(p => p.Add(x => x.Id, "new"));
+        cut.WaitForAssertion(() => cut.FindAll(".df-canvas-viewport").Should().NotBeEmpty());
+
+        cut.Find(".df-canvas-viewport").ContextMenu(new MouseEventArgs { OffsetX = 200, OffsetY = 200 });
+        cut.WaitForAssertion(() => cut.Markup.Should().Contain("Insert transaction skeleton"));
+        cut.FindAll(".df-ctxmenu__item").First(b => b.TextContent.Contains("Insert transaction skeleton")).Click();
+
+        cut.WaitForAssertion(() =>
+        {
+            cut.FindAll(".df-node").Should().HaveCount(2);
+            cut.Markup.Should().Contain("builtin.database.transaction");
+            cut.FindAll("path.df-edge--structural").Should().ContainSingle();
+            cut.FindAll(".df-region--transaction").Should().ContainSingle();
+        });
+    }
+
+    [Fact]
+    public void CanvasMenu_InsertTransactionSkeleton_WithLinqStep_UsesTheLinqModule()
+    {
+        // 🧬 The body can optionally start with a typed LINQ step instead of a SQL execute~
+        var handler = new FakeHttpMessageHandler(req =>
+            new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(req.RequestUri!.AbsolutePath == "/api/v1/modules" ? "[]" : "{}") });
+        this.UseHandler(handler);
+
+        var cut = this.Render<Designer>(p => p.Add(x => x.Id, "new"));
+        cut.WaitForAssertion(() => cut.FindAll(".df-canvas-viewport").Should().NotBeEmpty());
+
+        cut.Find(".df-canvas-viewport").ContextMenu(new MouseEventArgs { OffsetX = 200, OffsetY = 200 });
+        cut.WaitForAssertion(() => cut.Markup.Should().Contain("Insert transaction skeleton (Linq step)"));
+        cut.FindAll(".df-ctxmenu__item").First(b => b.TextContent.Contains("Insert transaction skeleton (Linq step)")).Click();
+
+        cut.WaitForAssertion(() =>
+        {
+            cut.FindAll(".df-node").Should().HaveCount(2);
+            cut.Markup.Should().Contain("builtin.database.transaction");
+            cut.Markup.Should().Contain("builtin.database.linq");
+            cut.Markup.Should().NotContain("builtin.database.execute");
+            cut.FindAll("path.df-edge--structural").Should().ContainSingle();
+            cut.FindAll(".df-region--transaction").Should().ContainSingle();
+        });
+    }
+
+    [Fact]
+    public void DroppingTransaction_OnNodeOutputSide_ScaffoldsAndWiresFromSource()
+    {
+        var id = Guid.NewGuid();
+        var workflow = new WorkflowDto(
+            id, "wf", null, "1.0.0",
+            new List<NodeDto>
+            {
+                new("http-1", "builtin.http.request", "HTTP", new Dictionary<string, JsonElement>(), new PositionDto(100, 100)),
+            },
+            new List<ConnectionDto>(), new Dictionary<string, JsonElement>(), null, null, null, null, new List<string>());
+
+        var handler = new FakeHttpMessageHandler(req =>
+        {
+            var path = req.RequestUri!.AbsolutePath;
+            var body = path switch
+            {
+                "/api/v1/modules" => Json(new List<ModuleSummaryDto>()),
+                var p when p.StartsWith("/api/v1/workflows/", StringComparison.Ordinal) => Json(workflow),
+                _ => "{}",
+            };
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body) };
+        });
+        this.UseHandler(handler);
+
+        var cut = this.Render<Designer>(p => p.Add(x => x.Id, id.ToString()));
+        cut.WaitForAssertion(() => cut.FindAll(".df-node").Should().ContainSingle());
+
+        var transform = cut.FindComponent<Workflow.UI.Client.Designer.Components.CanvasView>().Instance.Transform;
+        var screen = Workflow.UI.Client.Designer.State.CanvasGeometry.CanvasToScreen(
+            new Workflow.UI.Client.Designer.State.Point(320, 130), transform);
+        var drag = this.Services.GetRequiredService<PaletteDragState>();
+        drag.Begin("builtin.database.transaction");
+        cut.Find(".df-canvas-viewport").Drop(new DragEventArgs { OffsetX = screen.X, OffsetY = screen.Y });
+
+        cut.WaitForAssertion(() =>
+        {
+            // http-1 + transaction + body step.
+            cut.FindAll(".df-node").Should().HaveCount(3);
+            cut.Markup.Should().Contain("builtin.database.transaction");
+            // transactionBody is structural (dashed) + the plain wire http-1 → transaction.
+            cut.FindAll("path.df-edge--structural").Should().ContainSingle();
+            cut.FindAll("path.df-edge").Should().HaveCount(2);
+            cut.FindAll(".df-region--transaction").Should().ContainSingle();
         });
     }
 }

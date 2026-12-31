@@ -69,6 +69,33 @@ public sealed class WorkflowEndpointsTests : IClassFixture<WorkflowEndpointsTest
     }
 
     [Fact]
+    public async Task Saving_ReturnsWarnings_WhenThereAreAny_AndTheSavedWorkflowCanBeSentBack()
+    {
+        var client = this.factory.CreateClient();
+        object Definition(string text) => new
+        {
+            name = "warns-" + Guid.NewGuid(),
+            version = "1.0.0",
+            nodes = new[] { new { id = "http", moduleId = "builtin.http.request", name = "http", properties = new { url = "https://example.com", method = "POST", body = new { text } } } },
+            connections = Array.Empty<object>(),
+        };
+
+        var response = await client.PostAsJsonAsync("/api/v1/workflows", Definition("Hi {{name}}"));
+        response.StatusCode.Should().Be(HttpStatusCode.Created);
+        var saved = await response.Content.ReadFromJsonAsync<JsonElement>();
+        var warning = saved.GetProperty("warnings").EnumerateArray().Should().ContainSingle().Subject;
+        warning.GetProperty("nodeId").GetString().Should().Be("http");
+        warning.GetProperty("message").GetString().Should().Contain("{{name}}");
+
+        var again = await client.PutAsJsonAsync($"/api/v1/workflows/{saved.GetProperty("id").GetGuid()}", saved);
+        again.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await again.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("warnings").GetArrayLength().Should().Be(1);
+
+        var clean = await client.PostAsJsonAsync("/api/v1/workflows", Definition("Hi"));
+        (await clean.Content.ReadFromJsonAsync<JsonElement>()).TryGetProperty("warnings", out _).Should().BeFalse();
+    }
+
+    [Fact]
     public async Task Create_InvalidDefinition_Returns422()
     {
         var client = this.factory.CreateClient();
@@ -207,7 +234,7 @@ public sealed class WorkflowEndpointsTests : IClassFixture<WorkflowEndpointsTest
                 config.AddInMemoryCollection(new Dictionary<string, string?>
                 {
                     ["Persistence:Provider"] = "sqlite",
-                    ["Persistence:ConnectionString"] = ":memory:",
+                    ["Persistence:ConnectionString"] = Workflow.Tests.TestSqlite.InMemory(),
                 });
             });
         }

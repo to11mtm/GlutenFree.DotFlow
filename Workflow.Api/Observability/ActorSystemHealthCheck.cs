@@ -45,7 +45,7 @@ public sealed class ActorSystemHealthCheck : IHealthCheck
             cts.CancelAfter(PingTimeout);
 
             var identity = await supervisor.ActorRef
-                .Ask<ActorIdentity>(new Identify(null), cancellationToken: cts.Token)
+                .Ask<ActorIdentity>(new Identify(null), Timeout.InfiniteTimeSpan, cancellationToken: cts.Token)
                 .ConfigureAwait(false);
 
             return identity.Subject is not null

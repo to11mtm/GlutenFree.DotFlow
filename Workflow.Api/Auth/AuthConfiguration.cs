@@ -30,6 +30,30 @@ public static class AuthConstants
     /// <summary>Policy: administrative operations~ 🛡️.</summary>
     public const string AdminPolicy = "Admin";
 
+    /// <summary>Policy: approve/reject C# scripts that use sensitive APIs (§9.2)~ ✅.</summary>
+    public const string ScriptApprovePolicy = "ScriptApprove";
+
+    /// <summary>Policy: read the script approval queue — authors, viewers and approvers (§9.2)~ 👀.</summary>
+    public const string ScriptApprovalReadPolicy = "ScriptApprovalRead";
+
+    /// <summary>Policy: name the person a run is started for (<c>onBehalfOf</c>). Admins need the role too.</summary>
+    public const string DelegatePolicy = "Delegate";
+
+    /// <summary>
+    /// The role of a system that starts runs for people it has signed in itself. It grants nothing else, and the person
+    /// named gets no rights from it.
+    /// </summary>
+    public const string DelegateRole = "Delegate";
+
+    /// <summary>
+    /// Policy: list and answer waits. Any signed-in caller: which waits it may answer depends on their types, whose roles have
+    /// names of their own, so the store decides that.
+    /// </summary>
+    public const string WaitAnswerPolicy = "WaitAnswer";
+
+    /// <summary>The role that may answer every wait whose type names nobody. It grants nothing else.</summary>
+    public const string ResponderRole = Workflow.Persistence.Abstractions.WaitRule.ResponderRole;
+
     /// <summary>The admin role~ 🛡️.</summary>
     public const string AdminRole = "Admin";
 
@@ -38,6 +62,12 @@ public static class AuthConstants
 
     /// <summary>The viewer role (read-only)~ 👀.</summary>
     public const string ViewerRole = "Viewer";
+
+    /// <summary>
+    /// The script approver role (§9.2): may review and approve C# scripts that use sensitive APIs.
+    /// Grants nothing else, so approval can be delegated without full admin rights~ ✅.
+    /// </summary>
+    public const string ScriptApproverRole = "ScriptApprover";
 }
 
 /// <summary>
@@ -57,6 +87,24 @@ public sealed class ApiAuthOptions
 
     /// <summary>Gets or sets the JWT bearer options.</summary>
     public JwtAuthOptions Jwt { get; set; } = new();
+
+    /// <summary>Gets or sets how long a sign-in with an API key lasts.</summary>
+    public SessionOptions Session { get; set; } = new();
+
+    /// <summary>Finds the entry of a raw API key.</summary>
+    /// <param name="rawKey">The key as the caller presented it.</param>
+    /// <returns>The entry, or <c>null</c>.</returns>
+    public ApiKeyEntry? FindKey(string rawKey) => this.ApiKeys.Find(k => ApiKeyHasher.Verify(rawKey, k.KeyHash));
+}
+
+/// <summary>The lifetimes of the tokens that <see cref="SessionTokens"/> hands out.</summary>
+public sealed class SessionOptions
+{
+    /// <summary>Gets or sets how many minutes an access token is good for.</summary>
+    public int AccessTokenMinutes { get; set; } = 15;
+
+    /// <summary>Gets or sets how many days a refresh token is good for. Each refresh starts them again.</summary>
+    public int RefreshTokenDays { get; set; } = 14;
 }
 
 /// <summary>

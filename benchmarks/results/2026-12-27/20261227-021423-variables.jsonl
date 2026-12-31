@@ -1,0 +1,9 @@
+{"kind":"machine","command":"variables --out benchmarks/results/2026-12-27","smoke":false,"at":"2026-12-27T02:14:23.0730434\u002B00:00","commit":"d3da03b","cpu":"AMD64 Family 25 Model 97 Stepping 2, AuthenticAMD","logicalProcessors":32,"memoryGb":63.2,"os":"Microsoft Windows 10.0.22631","runtime":".NET 10.0.11","serverGc":true,"build":"Release"}
+{"kind":"result","scenario":"variables","name":"0 variables, 0 version(s), postgres","calls":200,"p50Ms":0.852,"p95Ms":1.222,"maxMs":6.122,"allocatedKbPerCall":57.918,"statementsPerCall":1}
+{"kind":"result","scenario":"variables","name":"10 variables, 1 version(s), postgres","calls":200,"p50Ms":9.683,"p95Ms":12.236,"maxMs":22.742,"allocatedKbPerCall":895.979,"statementsPerCall":11}
+{"kind":"result","scenario":"variables","name":"50 variables, 1 version(s), postgres","calls":200,"p50Ms":34.793,"p95Ms":38.095,"maxMs":50.708,"allocatedKbPerCall":4205.409,"statementsPerCall":51}
+{"kind":"result","scenario":"variables","name":"10 variables, 1000 version(s), postgres","calls":200,"p50Ms":9.52,"p95Ms":10.52,"maxMs":12.734,"allocatedKbPerCall":886.551,"statementsPerCall":11}
+{"kind":"result","scenario":"variables","name":"0 variables, 0 version(s), sqlite","calls":200,"p50Ms":0.204,"p95Ms":0.238,"maxMs":2.048,"allocatedKbPerCall":55.866,"statementsPerCall":1}
+{"kind":"result","scenario":"variables","name":"10 variables, 1 version(s), sqlite","calls":200,"p50Ms":1.664,"p95Ms":2.36,"maxMs":4.675,"allocatedKbPerCall":863.635,"statementsPerCall":11}
+{"kind":"result","scenario":"variables","name":"50 variables, 1 version(s), sqlite","calls":200,"p50Ms":7.804,"p95Ms":10.964,"maxMs":17.134,"allocatedKbPerCall":4092.334,"statementsPerCall":51}
+{"kind":"result","scenario":"variables","name":"10 variables, 1000 version(s), sqlite","calls":200,"p50Ms":2.727,"p95Ms":4.778,"maxMs":10.354,"allocatedKbPerCall":863.118,"statementsPerCall":11}

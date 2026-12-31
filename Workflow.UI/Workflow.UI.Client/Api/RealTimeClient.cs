@@ -18,18 +18,21 @@ using Workflow.UI.Client.Api.Dtos;
 public sealed class RealTimeClient : IAsyncDisposable
 {
     private readonly ApiClientOptions options;
-    private readonly AuthState auth;
+    private readonly SessionClient session;
+
+    // One attempt at a time: whoever asks during an attempt that fails must make its own, not rely on that one.
+    private readonly SemaphoreSlim connecting = new(1, 1);
     private HubConnection? connection;
     private Guid? subscribedExecution;
     private bool subscribedAll;
 
     /// <summary>Initializes a new instance of the <see cref="RealTimeClient"/> class~ 📡.</summary>
     /// <param name="options">The API options (for the hub URL).</param>
-    /// <param name="auth">The auth state (for the access token).</param>
-    public RealTimeClient(ApiClientOptions options, AuthState auth)
+    /// <param name="session">Where the access token comes from.</param>
+    public RealTimeClient(ApiClientOptions options, SessionClient session)
     {
         this.options = options;
-        this.auth = auth;
+        this.session = session;
     }
 
     /// <summary>Raised when an execution starts~ 🚀.</summary>
@@ -41,6 +44,9 @@ public sealed class RealTimeClient : IAsyncDisposable
     /// <summary>Raised when an execution fails~ 😿.</summary>
     public event Action<ExecutionFailedEvent>? ExecutionFailed;
 
+    /// <summary>Raised when a user cancels an execution~ 🛑.</summary>
+    public event Action<ExecutionCancelledEvent>? ExecutionCancelled;
+
     /// <summary>Raised when a node starts~ ⚡.</summary>
     public event Action<NodeStartedEvent>? NodeStarted;
 
@@ -50,8 +56,20 @@ public sealed class RealTimeClient : IAsyncDisposable
     /// <summary>Raised when a node fails~ ⚠️.</summary>
     public event Action<NodeFailedEvent>? NodeFailed;
 
+    /// <summary>Raised when a node begins to wait for an answer or a deadline.</summary>
+    public event Action<NodeWaitingEvent>? NodeWaiting;
+
+    /// <summary>Raised when only waits are left of an execution.</summary>
+    public event Action<ExecutionWaitingEvent>? ExecutionWaiting;
+
+    /// <summary>Raised when an execution goes on after a wait.</summary>
+    public event Action<ExecutionContinuedEvent>? ExecutionContinued;
+
     /// <summary>Raised on progress updates~ 💫.</summary>
     public event Action<ExecutionProgressEvent>? ExecutionProgress;
+
+    /// <summary>📡 Stage 7.6 — raised with streaming-region item counts (live and final).</summary>
+    public event Action<StreamProgressEvent>? StreamProgress;
 
     /// <summary>Raised with the initial snapshot after subscribing~ 📸.</summary>
     public event Action<ExecutionSnapshotEvent>? ExecutionSnapshot;
@@ -70,48 +88,15 @@ public sealed class RealTimeClient : IAsyncDisposable
     /// <returns>A task.</returns>
     public async Task ConnectAsync(CancellationToken ct = default)
     {
-        if (this.connection is not null)
+        await this.connecting.WaitAsync(ct).ConfigureAwait(false);
+        try
         {
-            if (this.connection.State == HubConnectionState.Disconnected)
-            {
-                await this.connection.StartAsync(ct).ConfigureAwait(false);
-            }
-
-            return;
+            await this.ConnectOnceAsync(ct).ConfigureAwait(false);
         }
-
-        var builder = new HubConnectionBuilder()
-            .WithUrl(this.options.HubUrl, o =>
-            {
-                o.AccessTokenProvider = () => Task.FromResult(this.auth.Token);
-            })
-            .WithAutomaticReconnect();
-
-        this.connection = builder.Build();
-        this.RegisterHandlers(this.connection);
-
-        this.connection.Reconnecting += _ =>
+        finally
         {
-            this.Reconnecting?.Invoke();
-            return Task.CompletedTask;
-        };
-        this.connection.Reconnected += async _ =>
-        {
-            // Re-subscribe: the server holds no durable per-connection state across reconnects (3.2 D9)~
-            if (this.subscribedExecution is Guid execId)
-            {
-                await this.connection!.InvokeAsync("SubscribeToExecution", execId).ConfigureAwait(false);
-            }
-
-            if (this.subscribedAll)
-            {
-                await this.connection!.InvokeAsync("SubscribeToAll").ConfigureAwait(false);
-            }
-
-            this.Reconnected?.Invoke();
-        };
-
-        await this.connection.StartAsync(ct).ConfigureAwait(false);
+            this.connecting.Release();
+        }
     }
 
     /// <summary>Subscribes to a specific execution's events~ ⚡.</summary>
@@ -175,15 +160,67 @@ public sealed class RealTimeClient : IAsyncDisposable
         }
     }
 
+    private async Task ConnectOnceAsync(CancellationToken ct)
+    {
+        if (this.connection is not null)
+        {
+            if (this.connection.State == HubConnectionState.Disconnected)
+            {
+                await this.connection.StartAsync(ct).ConfigureAwait(false);
+            }
+
+            return;
+        }
+
+        var builder = new HubConnectionBuilder()
+            .WithUrl(this.options.HubUrl, o =>
+            {
+                // SignalR asks again for every connect and reconnect, so an expired token is renewed by then.
+                o.AccessTokenProvider = () => this.session.GetTokenAsync();
+            })
+            .WithAutomaticReconnect();
+
+        this.connection = builder.Build();
+        this.RegisterHandlers(this.connection);
+
+        this.connection.Reconnecting += _ =>
+        {
+            this.Reconnecting?.Invoke();
+            return Task.CompletedTask;
+        };
+        this.connection.Reconnected += async _ =>
+        {
+            // Re-subscribe: the server holds no durable per-connection state across reconnects (3.2 D9)~
+            if (this.subscribedExecution is Guid execId)
+            {
+                await this.connection!.InvokeAsync("SubscribeToExecution", execId).ConfigureAwait(false);
+            }
+
+            if (this.subscribedAll)
+            {
+                await this.connection!.InvokeAsync("SubscribeToAll").ConfigureAwait(false);
+            }
+
+            this.Reconnected?.Invoke();
+        };
+
+        await this.connection.StartAsync(ct).ConfigureAwait(false);
+    }
+
     private void RegisterHandlers(HubConnection conn)
     {
         conn.On<ExecutionStartedEvent>("ExecutionStarted", e => this.ExecutionStarted?.Invoke(e));
         conn.On<ExecutionCompletedEvent>("ExecutionCompleted", e => this.ExecutionCompleted?.Invoke(e));
         conn.On<ExecutionFailedEvent>("ExecutionFailed", e => this.ExecutionFailed?.Invoke(e));
+        conn.On<ExecutionCancelledEvent>("ExecutionCancelled", e => this.ExecutionCancelled?.Invoke(e));
         conn.On<NodeStartedEvent>("NodeStarted", e => this.NodeStarted?.Invoke(e));
         conn.On<NodeCompletedEvent>("NodeCompleted", e => this.NodeCompleted?.Invoke(e));
         conn.On<NodeFailedEvent>("NodeFailed", e => this.NodeFailed?.Invoke(e));
+        conn.On<NodeWaitingEvent>("NodeWaiting", e => this.NodeWaiting?.Invoke(e));
+        conn.On<ExecutionWaitingEvent>("ExecutionWaiting", e => this.ExecutionWaiting?.Invoke(e));
+        conn.On<ExecutionContinuedEvent>("ExecutionContinued", e => this.ExecutionContinued?.Invoke(e));
         conn.On<ExecutionProgressEvent>("ExecutionProgress", e => this.ExecutionProgress?.Invoke(e));
+        conn.On<StreamProgressEvent>("StreamProgress", e => this.StreamProgress?.Invoke(e));
         conn.On<ExecutionSnapshotEvent>("ExecutionSnapshot", e => this.ExecutionSnapshot?.Invoke(e));
     }
 }

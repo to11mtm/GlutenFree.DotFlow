@@ -1,0 +1,38 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+    <PropertyGroup>
+        <Description>The task service: systems ask for decisions, people decide.</Description>
+        <UserSecretsId>dotflow-processes</UserSecretsId>
+        <!-- Log messages here are rare; readable code matters more than saving an allocation. -->
+        <NoWarn>$(NoWarn);CA1848;CA1873</NoWarn>
+    </PropertyGroup>
+
+    <!-- For the demo. -->
+    <ItemGroup>
+        <Content Include="..\examples\types\**\*" Link="examples\types\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    </ItemGroup>
+
+    <!-- In the program, so that they are there however it is started. -->
+    <ItemGroup>
+        <EmbeddedResource Include="Pages\site.css" LogicalName="site.css" />
+        <EmbeddedResource Include="Pages\site.js" LogicalName="site.js" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <InternalsVisibleTo Include="Processes.Tests.Api" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <PackageReference Include="MailKit" />
+        <PackageReference Include="Microsoft.AspNetCore.Authentication.Negotiate" />
+        <PackageReference Include="Microsoft.AspNetCore.Authentication.OpenIdConnect" />
+        <!-- Newer than what the one above asks for, which brings a vulnerable library. -->
+        <PackageReference Include="Microsoft.IdentityModel.Protocols.OpenIdConnect" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <ProjectReference Include="..\Processes.Store\Processes.Store.csproj" />
+        <ProjectReference Include="..\Processes.Types\Processes.Types.csproj" />
+    </ItemGroup>
+
+</Project>

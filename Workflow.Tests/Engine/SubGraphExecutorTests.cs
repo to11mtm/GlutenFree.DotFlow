@@ -19,9 +19,11 @@ using Workflow.Engine.Actors;
 using Workflow.Engine.Messages;
 using Workflow.Modules;
 using Workflow.Modules.Abstractions;
+using Workflow.Modules.Builtin.Flow;
 using Workflow.Persistence.Abstractions;
 using Workflow.Persistence.Models;
 using Xunit;
+using Workflow.Tests.Persistence;
 
 /// <summary>
 /// Tests for Phase 2.2.0a SubGraphExecutor — the contained sub-graph execution primitive~ 🌿✨
@@ -135,7 +137,7 @@ public class SubGraphExecutorTests : TestKit
     {
         // Arrange
         var captured = new List<NodeExecutionRecord>();
-        var historyMock = new CapturingHistoryRepository(captured);
+        var historyMock = new InMemoryExecutionHistory(captured);
 
         var modules = RegisterModules("sg.p1", "sg.p2");
         var sp = new ServiceCollection()
@@ -185,7 +187,7 @@ public class SubGraphExecutorTests : TestKit
         // Arrange
         const string SubGraphId = "meta-tag-test";
         var captured = new List<NodeExecutionRecord>();
-        var historyMock = new CapturingHistoryRepository(captured);
+        var historyMock = new InMemoryExecutionHistory(captured);
 
         var modules = RegisterModules("sg.m1", "sg.m2");
         var sp = new ServiceCollection()
@@ -245,7 +247,7 @@ public class SubGraphExecutorTests : TestKit
         const int BranchIndex = 2;
 
         var captured = new List<NodeExecutionRecord>();
-        var historyMock = new CapturingHistoryRepository(captured);
+        var historyMock = new InMemoryExecutionHistory(captured);
 
         var modules = RegisterModules("sg.par1", "sg.par2");
         var sp = new ServiceCollection()
@@ -312,7 +314,7 @@ public class SubGraphExecutorTests : TestKit
     {
         // Arrange
         var captured = new List<NodeExecutionRecord>();
-        var historyMock = new CapturingHistoryRepository(captured);
+        var historyMock = new InMemoryExecutionHistory(captured);
 
         var modules = RegisterModules("sg.np1", "sg.np2");
         var sp = new ServiceCollection()
@@ -401,6 +403,172 @@ public class SubGraphExecutorTests : TestKit
         // Act — sub-graph should complete (yes fires, no is skipped)
         parentProbe.ExpectMsg<SubGraphCompleted>(TimeSpan.FromSeconds(5))
             .Should().NotBeNull("port-aware routing inside sub-graph should complete normally");
+    }
+
+    /// <summary>
+    /// J2 regression: a <c>builtin.fanin</c> inside a sub-graph receives scoped
+    /// <c>__incomingBranches__</c> and does not silently aggregate zero branches~ 🪄✅
+    /// </summary>
+    [Fact]
+    public void SubGraph_FanInConcat_AggregatesBothScopedIncomingBranches()
+    {
+        var registry = new InMemoryModuleRegistry(skipValidation: true);
+        registry.RegisterModule(new StubOutputModule("sg.srcA", new Dictionary<string, object?> { ["value"] = "A" }));
+        registry.RegisterModule(new StubOutputModule("sg.srcB", new Dictionary<string, object?> { ["value"] = "B" }));
+        registry.RegisterModule(new FanInModule());
+
+        var sp = BuildServiceProvider(registry);
+        var fanInProps = new Dictionary<string, System.Text.Json.JsonElement>
+        {
+            ["mode"] = System.Text.Json.JsonSerializer.SerializeToElement("concat"),
+        }.ToHashMap();
+
+        var definition = new WorkflowDefinition(
+            Id: Guid.NewGuid(),
+            Name: "sg-fanin-concat",
+            Description: null,
+            Version: new Version(1, 0),
+            Nodes: new[]
+            {
+                new NodeDefinition("srcA", "sg.srcA", "Source A", HashMap<string, System.Text.Json.JsonElement>.Empty),
+                new NodeDefinition("srcB", "sg.srcB", "Source B", HashMap<string, System.Text.Json.JsonElement>.Empty),
+                new NodeDefinition("fanin", "builtin.fanin", "FanIn", fanInProps),
+            }.ToArr(),
+            Connections: new[]
+            {
+                new ConnectionDefinition("srcA", "value", "fanin", "branches"),
+                new ConnectionDefinition("srcB", "value", "fanin", "branches"),
+            }.ToArr(),
+            Variables: HashMap<string, VariableDefinition>.Empty);
+
+        var parentProbe = CreateTestProbe("sg-fanin-concat-parent");
+        parentProbe.ChildActorOf(SubGraphExecutor.Props(
+            Guid.NewGuid(),
+            definition,
+            scopeNodeIds: new[] { "srcA", "srcB", "fanin" },
+            entryNodeIds: new[] { "srcA", "srcB" },
+            inputs: new Dictionary<string, object?>(),
+            serviceProvider: sp,
+            subGraphId: "sg-fanin-concat"), "sg-fanin-concat");
+
+        var completed = parentProbe.ExpectMsg<SubGraphCompleted>(TimeSpan.FromSeconds(5));
+
+        completed.Outputs["fanin.count"].Should().Be(2);
+        var result = completed.Outputs["fanin.result"].Should().BeAssignableTo<List<object?>>().Which;
+        result.Should().HaveCount(2);
+        result[0].Should().BeAssignableTo<Dictionary<string, object?>>().Which["value"].Should().Be("A");
+        result[1].Should().BeAssignableTo<Dictionary<string, object?>>().Which["value"].Should().Be("B");
+    }
+
+    /// <summary>
+    /// J2 regression: scoped FanIn named mode receives index-aligned source port metadata~ 🏷️✅
+    /// </summary>
+    [Fact]
+    public void SubGraph_FanInNamed_UsesScopedSourcePortNames()
+    {
+        var registry = new InMemoryModuleRegistry(skipValidation: true);
+        registry.RegisterModule(new StubOutputModule("sg.twoPort", new Dictionary<string, object?>
+        {
+            ["foo"] = "F",
+            ["bar"] = "B",
+        }));
+        registry.RegisterModule(new FanInModule());
+
+        var sp = BuildServiceProvider(registry);
+        var fanInProps = new Dictionary<string, System.Text.Json.JsonElement>
+        {
+            ["mode"] = System.Text.Json.JsonSerializer.SerializeToElement("named"),
+        }.ToHashMap();
+
+        var definition = new WorkflowDefinition(
+            Id: Guid.NewGuid(),
+            Name: "sg-fanin-named",
+            Description: null,
+            Version: new Version(1, 0),
+            Nodes: new[]
+            {
+                new NodeDefinition("src", "sg.twoPort", "Source", HashMap<string, System.Text.Json.JsonElement>.Empty),
+                new NodeDefinition("fanin", "builtin.fanin", "FanIn", fanInProps),
+            }.ToArr(),
+            Connections: new[]
+            {
+                new ConnectionDefinition("src", "foo", "fanin", "branches"),
+                new ConnectionDefinition("src", "bar", "fanin", "branches"),
+            }.ToArr(),
+            Variables: HashMap<string, VariableDefinition>.Empty);
+
+        var parentProbe = CreateTestProbe("sg-fanin-named-parent");
+        parentProbe.ChildActorOf(SubGraphExecutor.Props(
+            Guid.NewGuid(),
+            definition,
+            scopeNodeIds: new[] { "src", "fanin" },
+            entryNodeIds: new[] { "src" },
+            inputs: new Dictionary<string, object?>(),
+            serviceProvider: sp,
+            subGraphId: "sg-fanin-named"), "sg-fanin-named");
+
+        var completed = parentProbe.ExpectMsg<SubGraphCompleted>(TimeSpan.FromSeconds(5));
+
+        completed.Outputs["fanin.count"].Should().Be(2);
+        var named = completed.Outputs["fanin.result"].Should().BeAssignableTo<Dictionary<string, object?>>().Which;
+        named.Keys.Should().BeEquivalentTo(new[] { "foo", "bar" });
+        named["foo"].Should().Be("F");
+        named["bar"].Should().Be("B");
+    }
+
+    /// <summary>
+    /// Guard: top-level <c>WorkflowExecutor</c> FanIn still provides the same ordered branch payloads~ 🛡️
+    /// </summary>
+    [Fact]
+    public void TopLevel_FanInConcat_StillAggregatesIncomingBranches()
+    {
+        var capture = new StubCaptureModule("tl.capture");
+        var registry = new InMemoryModuleRegistry(skipValidation: true);
+        registry.RegisterModule(new StubOutputModule("tl.srcA", new Dictionary<string, object?> { ["value"] = "A" }));
+        registry.RegisterModule(new StubOutputModule("tl.srcB", new Dictionary<string, object?> { ["value"] = "B" }));
+        registry.RegisterModule(new FanInModule());
+        registry.RegisterModule(capture);
+
+        var sp = BuildServiceProvider(registry);
+        var fanInProps = new Dictionary<string, System.Text.Json.JsonElement>
+        {
+            ["mode"] = System.Text.Json.JsonSerializer.SerializeToElement("concat"),
+        }.ToHashMap();
+
+        var definition = new WorkflowDefinition(
+            Id: Guid.NewGuid(),
+            Name: "top-level-fanin-concat",
+            Description: null,
+            Version: new Version(1, 0),
+            Nodes: new[]
+            {
+                new NodeDefinition("srcA", "tl.srcA", "Source A", HashMap<string, System.Text.Json.JsonElement>.Empty),
+                new NodeDefinition("srcB", "tl.srcB", "Source B", HashMap<string, System.Text.Json.JsonElement>.Empty),
+                new NodeDefinition("fanin", "builtin.fanin", "FanIn", fanInProps),
+                new NodeDefinition("cap", "tl.capture", "Capture", HashMap<string, System.Text.Json.JsonElement>.Empty),
+            }.ToArr(),
+            Connections: new[]
+            {
+                new ConnectionDefinition("srcA", "value", "fanin", "branches"),
+                new ConnectionDefinition("srcB", "value", "fanin", "branches"),
+                new ConnectionDefinition("fanin", "result", "cap", "input"),
+            }.ToArr(),
+            Variables: HashMap<string, VariableDefinition>.Empty);
+
+        var parentProbe = CreateTestProbe("top-level-fanin-parent");
+        var executor = parentProbe.ChildActorOf(
+            WorkflowExecutor.Props(Guid.NewGuid(), definition, new Dictionary<string, object?>(), sp),
+            "top-level-fanin");
+
+        executor.Tell(new StartExecution(Guid.NewGuid()));
+
+        var completed = parentProbe.FishForMessage(m => m is WorkflowCompleted or WorkflowFailed, TimeSpan.FromSeconds(5));
+        completed.Should().BeOfType<WorkflowCompleted>();
+
+        var result = capture.Received.Should().BeAssignableTo<List<object?>>().Which;
+        result.Should().HaveCount(2);
+        result[0].Should().BeAssignableTo<Dictionary<string, object?>>().Which["value"].Should().Be("A");
+        result[1].Should().BeAssignableTo<Dictionary<string, object?>>().Which["value"].Should().Be("B");
     }
 
     // ── Helpers ──────────────────────────────────────────────────────────────────────────────────
@@ -499,43 +667,57 @@ public class SubGraphExecutorTests : TestKit
                 _activePorts));
     }
 
-    /// <summary>Thread-safe capturing history repository for persistence tests~ 💾</summary>
-    private sealed class CapturingHistoryRepository : IExecutionHistoryRepository
+    private sealed class StubOutputModule : IWorkflowModule
     {
-        private readonly List<NodeExecutionRecord> _records;
+        private readonly Dictionary<string, object?> _outputs;
 
-        public CapturingHistoryRepository(List<NodeExecutionRecord> records) => _records = records;
-
-        public Task<Guid> CreateExecutionAsync(ExecutionRecord record, CancellationToken ct = default)
-            => Task.FromResult(record.ExecutionId);
-
-        public Task RecordNodeExecutionAsync(NodeExecutionRecord nodeRecord, CancellationToken ct = default)
+        public StubOutputModule(string moduleId, Dictionary<string, object?> outputs)
         {
-            lock (_records) _records.Add(nodeRecord);
-            return Task.CompletedTask;
+            ModuleId = moduleId;
+            _outputs = outputs;
         }
 
-        public Task UpdateExecutionStatusAsync(Guid executionId, ExecutionState state,
-            DateTimeOffset? endTime = null, string? error = null, CancellationToken ct = default)
-            => Task.CompletedTask;
+        public string ModuleId { get; }
+        public string DisplayName => ModuleId;
+        public string Category => "Test";
+        public string Description => "Emits configured outputs";
+        public string Icon => "🎁";
+        public Version Version => new(1, 0);
 
-        public Task<IReadOnlyList<NodeExecutionRecord>> GetNodeExecutionsAsync(Guid executionId,
-            CancellationToken ct = default)
-            => Task.FromResult<IReadOnlyList<NodeExecutionRecord>>(new List<NodeExecutionRecord>());
+        public ModuleSchema Schema => new(
+            Inputs: Arr<PortDefinition>.Empty,
+            Outputs: _outputs.Keys.Select(k => PortDefinition.Create<object>(k, isRequired: false)).ToArr(),
+            Properties: Arr<ModulePropertyDefinition>.Empty);
 
-        public Task<ExecutionRecord?> GetExecutionAsync(Guid executionId, CancellationToken ct = default)
-            => Task.FromResult<ExecutionRecord?>(null);
+        public Task<ModuleResult> ExecuteAsync(ModuleExecutionContext ctx, CancellationToken ct = default)
+            => Task.FromResult(ModuleResult.Ok(new Dictionary<string, object?>(_outputs)));
+    }
 
-        public Task<PagedResult<ExecutionRecord>> GetExecutionsForWorkflowAsync(
-            Guid workflowId,
-            ExecutionFilter filter,
-            Pagination pagination,
-            CancellationToken ct = default)
-            => Task.FromResult(new PagedResult<ExecutionRecord>(new List<ExecutionRecord>(), 0, pagination.Page, pagination.PageSize));
+    private sealed class StubCaptureModule : IWorkflowModule
+    {
+        public StubCaptureModule(string moduleId) => ModuleId = moduleId;
+
+        public object? Received { get; private set; }
+
+        public string ModuleId { get; }
+        public string DisplayName => ModuleId;
+        public string Category => "Test";
+        public string Description => "Captures input";
+        public string Icon => "🎁";
+        public Version Version => new(1, 0);
+
+        public ModuleSchema Schema => new(
+            Inputs: Arr.create(PortDefinition.Create<object>("input", isRequired: false)),
+            Outputs: Arr.create(PortDefinition.Create<object>("output", isRequired: false)),
+            Properties: Arr<ModulePropertyDefinition>.Empty);
+
+        public Task<ModuleResult> ExecuteAsync(ModuleExecutionContext ctx, CancellationToken ct = default)
+        {
+            Received = ctx.Inputs.TryGetValue("input", out var value) ? value : null;
+            return Task.FromResult(ModuleResult.Ok(new Dictionary<string, object?> { ["output"] = Received }));
+        }
     }
 }
-
-
 
 
 

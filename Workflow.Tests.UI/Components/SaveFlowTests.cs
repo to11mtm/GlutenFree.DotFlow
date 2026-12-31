@@ -24,7 +24,7 @@ using Xunit;
 /// <summary>
 /// 🧪 Phase 3.3.b.4 — Save-pipeline + shortcut specs on the Designer page~ ✨.
 /// </summary>
-public sealed class SaveFlowTests : TestContext
+public sealed class SaveFlowTests : UiTestContext
 {
     private static readonly Guid WfId = Guid.NewGuid();
 
@@ -36,8 +36,9 @@ public sealed class SaveFlowTests : TestContext
         this.Services.AddSingleton(new PaletteDragState());
         this.Services.AddSingleton(new DesignerClipboard());
         this.Services.AddSingleton(new Workflow.UI.Client.Scripts.State.ScriptStudioHandoff());
+        this.Services.AddSingleton(new Workflow.UI.Client.Linq.State.LinqStudioHandoff());
         this.Services.AddSingleton(new ApiClientOptions { BaseUrl = "http://localhost" });
-        this.Services.AddSingleton(sp => new RealTimeClient(sp.GetRequiredService<ApiClientOptions>(), sp.GetRequiredService<AuthState>()));
+        this.Services.AddSingleton(sp => new RealTimeClient(sp.GetRequiredService<ApiClientOptions>(), TestSession.For(sp.GetRequiredService<AuthState>())));
     }
 
     private static string J(object o) => JsonSerializer.Serialize(o, ApiHttp.Json);
@@ -93,6 +94,9 @@ public sealed class SaveFlowTests : TestContext
         var client = handler.CreateClient();
         this.Services.AddSingleton(new WorkflowsClient(client));
         this.Services.AddSingleton(new ModulesClient(client));
+        this.Services.AddSingleton(new VariablesClient(client));
+        this.Services.AddSingleton(new Workflow.UI.Client.Designer.State.WorkflowImportHandoff());
+        this.Services.AddSingleton<Workflow.UI.Client.Services.IFileDownloader>(new NoopFileDownloader());
         this.Services.AddSingleton(new ExecutionsClient(client));
         return handler;
 
@@ -104,7 +108,7 @@ public sealed class SaveFlowTests : TestContext
     public void Save_ClientValid_CallsServerValidate_ThenPut()
     {
         var handler = this.Setup("builtin.http.request", serverValid: true);
-        var cut = this.RenderComponent<Designer>(p => p.Add(x => x.Id, WfId.ToString()));
+        var cut = this.Render<Designer>(p => p.Add(x => x.Id, WfId.ToString()));
         cut.WaitForAssertion(() => cut.FindAll("[data-testid=save]").Should().NotBeEmpty());
 
         cut.Find("[data-testid=save]").Click();
@@ -116,12 +120,30 @@ public sealed class SaveFlowTests : TestContext
         });
     }
 
+    [Theory]
+    [InlineData(0, "Workflow saved")]
+    [InlineData(1, "Workflow saved. Its runs have 1 open wait: they go on with the revision they started with.")]
+    [InlineData(3, "Workflow saved. Its runs have 3 open waits: they go on with the revision they started with.")]
+    public void Save_SaysWhenRunsWaitWithTheOldRevision(int waiting, string expected)
+    {
+        this.Setup("builtin.http.request");
+        var waits = FakeHttpMessageHandler.Json($$"""{"items":[],"totalCount":{{waiting}}}""");
+        this.Services.AddSingleton(new WaitsClient(waits.CreateClient()));
+        var cut = this.Render<Designer>(p => p.Add(x => x.Id, WfId.ToString()));
+        cut.WaitForAssertion(() => cut.FindAll("[data-testid=save]").Should().NotBeEmpty());
+
+        cut.Find("[data-testid=save]").Click();
+
+        cut.WaitForAssertion(() => cut.Markup.Should().Contain(expected));
+        waits.Requests.Should().Contain(r => r.RequestUri!.PathAndQuery == $"/api/v1/waits?workflowId={WfId}&pageSize=1");
+    }
+
     [Fact]
     public void Save_ClientValidatorError_BlocksWithDialog_NoPut()
     {
         // Node uses a module the server doesn't list → client GraphValidator flags "unknown module".
         var handler = this.Setup("unknown.module");
-        var cut = this.RenderComponent<Designer>(p => p.Add(x => x.Id, WfId.ToString()));
+        var cut = this.Render<Designer>(p => p.Add(x => x.Id, WfId.ToString()));
         cut.WaitForAssertion(() => cut.FindAll("[data-testid=save]").Should().NotBeEmpty());
 
         cut.Find("[data-testid=save]").Click();
@@ -135,7 +157,7 @@ public sealed class SaveFlowTests : TestContext
     {
         var issues = new List<WorkflowValidationIssueDto> { new("error", "bad config", "n1") };
         var handler = this.Setup("builtin.http.request", serverValid: false, serverIssues: issues);
-        var cut = this.RenderComponent<Designer>(p => p.Add(x => x.Id, WfId.ToString()));
+        var cut = this.Render<Designer>(p => p.Add(x => x.Id, WfId.ToString()));
         cut.WaitForAssertion(() => cut.FindAll("[data-testid=save]").Should().NotBeEmpty());
 
         cut.Find("[data-testid=save]").Click();
@@ -148,7 +170,7 @@ public sealed class SaveFlowTests : TestContext
     public void Shortcut_Delete_RemovesSelectedNode()
     {
         this.Setup("builtin.http.request");
-        var cut = this.RenderComponent<Designer>(p => p.Add(x => x.Id, WfId.ToString()));
+        var cut = this.Render<Designer>(p => p.Add(x => x.Id, WfId.ToString()));
         cut.WaitForAssertion(() => cut.FindAll("[data-node-id=n1]").Should().NotBeEmpty());
 
         // Select the node, then fire the Delete shortcut.
@@ -162,7 +184,7 @@ public sealed class SaveFlowTests : TestContext
     public void Shortcut_Undo_RestoresDelete()
     {
         this.Setup("builtin.http.request");
-        var cut = this.RenderComponent<Designer>(p => p.Add(x => x.Id, WfId.ToString()));
+        var cut = this.Render<Designer>(p => p.Add(x => x.Id, WfId.ToString()));
         cut.WaitForAssertion(() => cut.FindAll("[data-node-id=n1]").Should().NotBeEmpty());
 
         cut.Find("[data-node-id=n1]").PointerDown(new PointerEventArgs { ClientX = 100, ClientY = 100 });

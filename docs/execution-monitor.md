@@ -33,8 +33,8 @@ already persists.
 └──────────────────────────────────────────────────────────────────────────────┘
 ```
 
-The **LIVE** section shows in-flight executions; the **RECENT** section shows finished ones. Each
-row's **open →** opens the [execution detail](#execution-detail); running rows offer **cancel**.
+The **LIVE** section shows in-flight executions, waiting ones included; the **RECENT** section shows finished ones. Each
+row's **open →** opens the [execution detail](#execution-detail); running and waiting rows offer **cancel**.
 
 ## Live vs polling
 
@@ -53,11 +53,16 @@ Sort the RECENT list by **Started** or **Duration** (click again to flip directi
 
 ## Execution detail
 
-`/monitor/{executionId}` shows a run's header (workflow, state, duration, cancel-if-running) and a
+`/monitor/{executionId}` shows a run's header (workflow, revision, state, duration, cancel-if-running) and a
 **node inspector**: the list of nodes with per-node state + timing, and — for the selected node —
-its **inputs**, **outputs**, **error**, and loop iteration (from the persisted node records). For a
+its **inputs**, **outputs**, **error**, and loop iteration (from the persisted node records). A node
+has **a row per run**: one per loop iteration or branch, and one per retry attempt — a failed
+attempt that was retried is tagged **↻ retried**, and each row opens that run's own inputs, outputs
+and error. A body node's row shows **where** it ran: the whole path through its constructs, so in a
+loop inside a loop the rows read `#1 › #2`, `#2 › #1`… and the detail says *in outer#2 › inner#1*
+(also `par[1]` for a parallel branch, `tc:catch` for a try/catch branch). For a
 **running** execution it seeds from the live snapshot and updates as node events arrive; on
-completion it fetches the final records to fill in I/O.
+completion it fetches the final records to fill in I/O. A **waiting** run lists what it waits for, since when, and until when.
 
 ## The log viewer
 
@@ -75,7 +80,8 @@ later phase.
 ## From the designer
 
 The designer's inline **🕘 Executions** list has a **📡** button per row that deep-links to
-`/monitor/{id}`; the monitor's detail view offers **"open workflow in designer →"**.
+`/monitor/{id}`; the monitor's detail view offers **"open workflow in designer →"** and
+**"view workflow as it ran →"**, which shows the revision the run used.
 
 ## API surface
 
@@ -86,7 +92,7 @@ The monitor uses the existing execution endpoints plus two read-only additions (
 | `GET /api/v1/executions?workflowId=…` | Workflow-scoped history (status/date filters) |
 | `GET /api/v1/executions/{id}` | Live status |
 | `GET /api/v1/executions/{id}/detail` 🆕 | Persisted execution record (renders after the run leaves memory) |
-| `GET /api/v1/executions/{id}/nodes` 🆕 | Persisted node records (state, timing, inputs, outputs, error, loop) |
+| `GET /api/v1/executions/{id}/nodes` 🆕 | Persisted node records (state, timing, inputs, outputs, error, loop) — a record per run of a node (each loop iteration / branch, each retry attempt), ordered by start. Body nodes carry `scope` (the constructs they ran in, outermost first: `nodeId`, `kind`, `iteration` / `branchIndex` / `branch`) and `scopePath` (e.g. `outer#2/inner#1`); `loopId` / `loopIteration` name only the innermost loop |
 | `POST /api/v1/executions/{id}/cancel` | Cancel a running execution |
 | hub `SubscribeToAll` (admin) / `SubscribeToExecution` | Live event streams |
 

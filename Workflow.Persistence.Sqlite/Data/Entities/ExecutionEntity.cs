@@ -56,5 +56,54 @@ public class ExecutionEntity
     [Column("triggered_by")]
     [Nullable]
     public string? TriggeredBy { get; set; }
-}
 
+    /// <summary>Gets or sets the workflow revision that ran (null: unknown).</summary>
+    [Column("workflow_revision")]
+    [Nullable]
+    public int? WorkflowRevision { get; set; }
+
+    /// <summary>Gets or sets which executor began the run (null: none yet, or a run from before this was kept).</summary>
+    [Column("begin_token")]
+    [Nullable]
+    public string? BeginToken { get; set; }
+
+    /// <summary>Gets or sets part of the run's <c>RunRequest</c>.</summary>
+    [Column("request_caller")]
+    [Nullable]
+    public string? RequestCaller { get; set; }
+
+    /// <summary>Gets or sets part of the run's <c>RunRequest</c>.</summary>
+    [Column("request_key")]
+    [Nullable]
+    public string? RequestKey { get; set; }
+
+    /// <summary>Gets or sets part of the run's <c>RunRequest</c>.</summary>
+    [Column("request_salt")]
+    [Nullable]
+    public string? RequestSalt { get; set; }
+
+    /// <summary>Gets or sets part of the run's <c>RunRequest</c>.</summary>
+    [Column("request_hash")]
+    [Nullable]
+    public string? RequestHash { get; set; }
+
+    /// <summary>Gets or sets part of the run's <c>RunRequest</c>.</summary>
+    [Column("correlation_id")]
+    [Nullable]
+    public string? CorrelationId { get; set; }
+
+    /// <summary>Gets or sets part of the run's <c>RunRequest</c>.</summary>
+    [Column("on_behalf_of")]
+    [Nullable]
+    public string? OnBehalfOf { get; set; }
+
+    /// <summary>Gets or sets part of the run's <c>RunRequest</c>.</summary>
+    [Column("callback_endpoint")]
+    [Nullable]
+    public string? CallbackEndpoint { get; set; }
+
+    /// <summary>Gets or sets how the run's last approval ended.</summary>
+    [Column("decision")]
+    [Nullable]
+    public string? Decision { get; set; }
+}

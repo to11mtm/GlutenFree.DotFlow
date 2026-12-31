@@ -30,6 +30,13 @@ public static class AuthServiceCollectionExtensions
     {
         services.Configure<ApiAuthOptions>(configuration.GetSection("Api").GetSection("Auth"));
 
+        services.AddOptions<ApiAuthOptions>()
+            .Validate(
+                o => o.Session.AccessTokenMinutes is > 0 and <= 1440 && o.Session.RefreshTokenDays is > 0 and <= 365,
+                "Api:Auth:Session needs AccessTokenMinutes from 1 to 1440 and RefreshTokenDays from 1 to 365.")
+            .ValidateOnStart();
+        services.AddSingleton<SessionTokens>();
+
         services
             .AddAuthentication(AuthConstants.ApiKeyScheme)
             .AddScheme<ApiKeyOptions, ApiKeyAuthenticationHandler>(AuthConstants.ApiKeyScheme, _ => { })
@@ -51,6 +58,13 @@ public static class AuthServiceCollectionExtensions
                 p, AuthConstants.AdminRole, AuthConstants.DeveloperRole));
             authz.AddPolicy(AuthConstants.AdminPolicy, p => BuildPolicy(
                 p, AuthConstants.AdminRole));
+            authz.AddPolicy(AuthConstants.DelegatePolicy, p => BuildPolicy(
+                p, AuthConstants.DelegateRole));
+            authz.AddPolicy(AuthConstants.WaitAnswerPolicy, p => BuildPolicy(p));
+            authz.AddPolicy(AuthConstants.ScriptApprovePolicy, p => BuildPolicy(
+                p, AuthConstants.AdminRole, AuthConstants.ScriptApproverRole));
+            authz.AddPolicy(AuthConstants.ScriptApprovalReadPolicy, p => BuildPolicy(
+                p, AuthConstants.AdminRole, AuthConstants.DeveloperRole, AuthConstants.ViewerRole, AuthConstants.ScriptApproverRole));
         });
 
         return services;

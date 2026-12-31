@@ -25,6 +25,10 @@
                 <span class="df-history__id">@e.ExecutionId.ToString()[..8]…</span>
                 <span class="df-history__time">@e.StartedAt.ToString("HH:mm")</span>
                 <span class="df-history__dur">@Duration(e)</span>
+                @if (Workflow.UI.Client.Designer.State.Approvals.Describe(e.Decision) is { } decision)
+                {
+                    <span class="df-token-badge" data-testid="exec-decision-@e.ExecutionId">@decision</span>
+                }
                 <button class="df-btn df-btn--small" data-testid="open-in-monitor" title="Open in Monitor"
                         @onclick:stopPropagation="true" @onclick="() => OpenInMonitor(e.ExecutionId)">📡</button>
             </div>
@@ -71,6 +75,7 @@
         "Failed" => "❌",
         "Cancelled" => "🛑",
         "Running" => "🔄",
+        "Waiting" => "⏳",
         _ => "⬜",
     };
 

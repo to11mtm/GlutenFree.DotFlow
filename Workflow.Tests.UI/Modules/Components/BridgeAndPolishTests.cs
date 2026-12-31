@@ -22,7 +22,7 @@ using Xunit;
 /// <summary>
 /// 🔗 Phase 3.6.4 — bUnit tests for the designer bridge + enabled-only persistence + error retry~ ✨.
 /// </summary>
-public sealed class BridgeAndPolishTests : TestContext
+public sealed class BridgeAndPolishTests : UiTestContext
 {
     private readonly InMemoryLocalStorage storage = new();
 
@@ -44,7 +44,7 @@ public sealed class BridgeAndPolishTests : TestContext
         this.UseModules(FakeHttpMessageHandler.Json("[]"));
         this.Services.AddSingleton(new PaletteDragState());
 
-        var cut = this.RenderComponent<ModulePalette>();
+        var cut = this.Render<ModulePalette>();
         cut.Find("[data-testid=palette-manage]").Click();
 
         this.Services.GetRequiredService<NavigationManager>().Uri.Should().EndWith("/modules");
@@ -56,7 +56,7 @@ public sealed class BridgeAndPolishTests : TestContext
         this.UseModules(FakeHttpMessageHandler.Json(
             "[{\"id\":\"m\",\"displayName\":\"M\",\"category\":\"C\",\"description\":\"d\",\"icon\":\"🔧\",\"version\":\"1.0.0\",\"enabled\":true}]"));
 
-        var cut = this.RenderComponent<ModuleManager>();
+        var cut = this.Render<ModuleManager>();
         cut.WaitForAssertion(() => cut.Find("[data-testid=mod-enabled-only]"));
         cut.Find("[data-testid=mod-enabled-only]").Change(true);
 
@@ -75,7 +75,7 @@ public sealed class BridgeAndPolishTests : TestContext
             "[{\"id\":\"on\",\"displayName\":\"On\",\"category\":\"C\",\"description\":\"d\",\"icon\":\"🔧\",\"version\":\"1.0.0\",\"enabled\":true}," +
             "{\"id\":\"off\",\"displayName\":\"Off\",\"category\":\"C\",\"description\":\"d\",\"icon\":\"🔧\",\"version\":\"1.0.0\",\"enabled\":false}]"));
 
-        var cut = this.RenderComponent<ModuleManager>();
+        var cut = this.Render<ModuleManager>();
 
         // Restored EnabledOnly=true hides the disabled module.
         cut.WaitForAssertion(() =>
@@ -94,7 +94,7 @@ public sealed class BridgeAndPolishTests : TestContext
         });
         this.UseModules(handler);
 
-        var cut = this.RenderComponent<ModuleManager>();
+        var cut = this.Render<ModuleManager>();
 
         cut.WaitForAssertion(() =>
         {

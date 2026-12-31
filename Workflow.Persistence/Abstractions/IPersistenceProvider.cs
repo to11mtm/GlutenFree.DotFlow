@@ -44,6 +44,36 @@ public interface IPersistenceProvider : IAsyncDisposable
     /// </remarks>
     IWebhookRegistrationRepository? Webhooks { get; }
 
+    /// <summary>Gets the cluster execution ownership store, or <c>null</c> if this provider doesn't support it.</summary>
+    IExecutionOwnershipStore? ExecutionOwnership { get; }
+
+    /// <summary>
+    /// Gets the distributed lock backed by this provider's database, or <c>null</c> if unsupported (Phase 4.4.5).
+    /// When <c>null</c>, the API falls back to <see cref="InProcessDistributedLock"/>.
+    /// </summary>
+    IDistributedLock? Locks => null;
+
+    /// <summary>
+    /// Gets the audit log, or <c>null</c> if this provider keeps none. When it has one, <see cref="Workflows"/> writes
+    /// every change to it in the same transaction.
+    /// </summary>
+    IAuditLog? Audit => null;
+
+    /// <summary>
+    /// Gets the notices about ended runs, or <c>null</c> if this provider keeps none; a run can't ask for one then.
+    /// When it has them, <see cref="ExecutionHistory"/> writes each in the transaction of the run's end.
+    /// </summary>
+    ICompletionNotices? CompletionNotices => null;
+
+    /// <summary>
+    /// Gets the waits of runs, or <c>null</c> if this provider keeps none; a workflow with a wait can't run then.
+    /// They are in one database with <see cref="ExecutionHistory"/> and <see cref="ExecutionOwnership"/>.
+    /// </summary>
+    IRunWaitStore? RunWaits => null;
+
+    /// <summary>Gets the types of waits; <c>null</c> exactly when <see cref="RunWaits"/> is.</summary>
+    IWaitTypeStore? WaitTypes => null;
+
     /// <summary>
     /// Initializes the provider: runs migrations, creates buckets, verifies connectivity~ .
     /// Must be called before using any repository.

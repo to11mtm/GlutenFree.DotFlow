@@ -24,7 +24,7 @@ using Xunit;
 /// <summary>
 /// 🔘🔢🗑 Phase 3.6.3 — bUnit tests for enable/disable, version panel, and uninstall~ ✨.
 /// </summary>
-public sealed class VersionsAndToggleTests : TestContext
+public sealed class VersionsAndToggleTests : UiTestContext
 {
     public VersionsAndToggleTests() => this.JSInterop.Mode = JSRuntimeMode.Loose;
 
@@ -47,7 +47,7 @@ public sealed class VersionsAndToggleTests : TestContext
         var changed = false;
         var known = new List<ModuleDetailsDto> { Details("other", true, "my.mod") };
 
-        var cut = this.RenderComponent<ModuleActions>(p => p
+        var cut = this.Render<ModuleActions>(p => p
             .Add(x => x.Doc, Doc(enabled: true))
             .Add(x => x.Modules, new ModulesClient(handler.CreateClient()))
             .Add(x => x.KnownDetails, known)
@@ -70,7 +70,7 @@ public sealed class VersionsAndToggleTests : TestContext
     public void Toggle_Enable_CallsClient()
     {
         var handler = FakeHttpMessageHandler.Json(Toggle("my.mod", true));
-        var cut = this.RenderComponent<ModuleActions>(p => p
+        var cut = this.Render<ModuleActions>(p => p
             .Add(x => x.Doc, Doc(enabled: false))
             .Add(x => x.Modules, new ModulesClient(handler.CreateClient())));
 
@@ -84,7 +84,7 @@ public sealed class VersionsAndToggleTests : TestContext
     {
         var handler = new FakeHttpMessageHandler(_ => new HttpResponseMessage(HttpStatusCode.NoContent));
         var uninstalled = false;
-        var cut = this.RenderComponent<ModuleActions>(p => p
+        var cut = this.Render<ModuleActions>(p => p
             .Add(x => x.Doc, Doc())
             .Add(x => x.Modules, new ModulesClient(handler.CreateClient()))
             .Add(x => x.OnUninstalled, () => uninstalled = true));
@@ -106,7 +106,7 @@ public sealed class VersionsAndToggleTests : TestContext
         {
             Content = new StringContent("{\"title\":\"Conflict\",\"detail\":\"required by: other.mod\"}", Encoding.UTF8, "application/problem+json"),
         });
-        var cut = this.RenderComponent<ModuleActions>(p => p
+        var cut = this.Render<ModuleActions>(p => p
             .Add(x => x.Doc, Doc())
             .Add(x => x.Modules, new ModulesClient(handler.CreateClient())));
 
@@ -122,7 +122,7 @@ public sealed class VersionsAndToggleTests : TestContext
     public void Versions_ListsAll_FlagsActive()
     {
         (string, bool)? toggled = null;
-        var cut = this.RenderComponent<VersionPanel>(p => p
+        var cut = this.Render<VersionPanel>(p => p
             .Add(x => x.Versions, Doc().Versions)
             .Add(x => x.OnToggle, r => toggled = (r.Version, r.Enable)));
 
@@ -158,7 +158,7 @@ public sealed class VersionsAndToggleTests : TestContext
         this.Services.AddSingleton(new ModulesClient(handler.CreateClient()));
         this.Services.AddSingleton<ILocalStorage>(new Workflow.Tests.UI.Scripts.Components.InMemoryLocalStorage());
 
-        var cut = this.RenderComponent<ModuleManager>();
+        var cut = this.Render<ModuleManager>();
         cut.WaitForAssertion(() => cut.Find("[data-testid='modcard-builtin.script']"));
         cut.Find("[data-testid='modcard-builtin.script']").Click();
         cut.WaitForAssertion(() => cut.Find("[data-testid='ver-enable-0.9.0']"));

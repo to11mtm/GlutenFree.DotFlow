@@ -28,8 +28,9 @@ DotFlow lets you build **workflows** — directed graphs of **nodes** (each back
 - **📡 Real-time hub** — a SignalR hub streaming execution & node lifecycle events to clients.
 - **🖥️ Web UI** (Blazor WebAssembly) — a **visual designer**, a **Script Studio**, an **execution
   monitor**, and a **module manager**.
-- **💾 Pluggable persistence** — SQLite, PostgreSQL, NATS, and S3 providers, individually or
-  **composed** (e.g. workflows in Postgres, variables in NATS).
+- **💾 Pluggable persistence** — SQLite, PostgreSQL, SQL Server and NATS providers, individually or
+  **composed** (e.g. workflows in Postgres, variables in NATS). An S3 blob provider exists, but the API can't select it yet.
+  See [how the stores work](architecture/05-persistence.md).
 
 > **Status:** the engine, REST API, real-time hub, scripting, and the four web-UI areas are
 > implemented and tested. **Client SDKs (C#/TS/Python)** are planned — see
@@ -39,8 +40,8 @@ DotFlow lets you build **workflows** — directed graphs of **nodes** (each back
 
 ## Prerequisites
 
-- **.NET 8 SDK** (the whole solution targets `net8.0`).
-- Optional, only for non-default persistence: **PostgreSQL**, a **NATS** server, or an **S3**-compatible
+- **.NET 10 SDK** (the whole solution targets `net10.0`).
+- Optional, only for non-default persistence: **PostgreSQL**, **SQL Server**, a **NATS** server, or an **S3**-compatible
   store. The default configuration uses **in-memory SQLite** and needs nothing extra.
 
 ---
@@ -122,11 +123,14 @@ Configured via `Workflow.Api/appsettings*.json` (and environment variables). The
 
 | Section | Purpose |
 |---------|---------|
-| `Persistence:Provider` | `sqlite` (default), `postgres`, `nats`, or `composite` |
+| `Persistence:Provider` | `sqlite` (default), `postgres`, `sqlserver`, `nats`, or `composite` |
 | `Persistence:ConnectionString` | provider connection string (default `:memory:`) |
-| `Persistence:Composite` | per-concern providers (Workflows / ExecutionHistory / Variables) |
+| `Persistence:ServerVersion` | SQL Server only: `auto` (default), `2019`, `2022` or `2025`. See [SQL Server](architecture/changes/sql-server.md) |
+| `Persistence:WriteAheadLog` | SQLite only: `true` (default) or `false`. See [write-ahead log](architecture/changes/sqlite-write-ahead-log.md), also for backups |
+| `Persistence:Composite` | per-concern providers (Workflows / ExecutionHistory / Variables / Blobs) |
 | `Api:Auth:Require` | `false` in dev (anonymous); set `true` to enforce policies |
 | `Api:Auth:ApiKeys` | hashed API keys for the `X-API-Key` header |
+| `Api:Auth:Session` | how long a sign-in with an API key lasts: `AccessTokenMinutes` (15), `RefreshTokenDays` (14) |
 | `Api:Auth:Jwt` | JWT bearer validation settings |
 | `Api:RealTime:AllowedOrigins` | CORS origins allowed to connect to the SignalR hub |
 | `Scripting` | host ceilings for the script sandbox (timeout/memory/network/file) |
@@ -142,7 +146,7 @@ Workflow.Core            domain models (workflows, nodes, connections, variables
 Workflow.Engine          Akka.NET execution engine (executors, error boundaries, loops)
 Workflow.Modules*        module abstractions + built-ins (HTTP, database, transform, …)
 Workflow.Scripting*      scripting engine + JS/C#/Lua executors + libraries
-Workflow.Persistence*    persistence abstractions + SQLite/Postgres/NATS/S3 providers
+Workflow.Persistence*    persistence abstractions + SQLite/Postgres/SQL Server/NATS/S3 providers
 Workflow.Api             the REST API + SignalR hub + OpenAPI (the app you run)
 Workflow.UI              Blazor Web App host  ─┐  the web UI
 Workflow.UI.Client       Blazor WebAssembly    ─┘  (designer, script studio, monitor, modules)
@@ -161,8 +165,17 @@ phases/                  the phased build roadmap (design breakdowns + status)
 
 **The web UI**
 - [Visual Designer](designer.md) — building workflows on the canvas
+- [Workflow Variables](variables.md) — scopes, precedence, bindings, and what expands templates
+- [Error Handling](error-handling.md) — Fail / Continue / Retry / error handler, with diagrams and the alternatives we could switch to
+- [Secrets](secrets.md) — how secret variables, connection strings and spill are protected at rest, and where the encryption keys live
+- [Module signing](module-signing.md) — signed module packages, trusted publishers, the `dotflow-module` pack/sign tool, and the alternatives
+- [Clustering](clustering.md) — running on several nodes: what you need, configuration, what happens when a node dies
+- [Outbound HTTP](outbound-http.md) — which addresses HTTP Request and script HTTP may call (SSRF protection), the setup screen, and the alternatives
+- [Conditional Edges](conditional-edges.md) — conditions on connections, `value`, and Priority if / else-if / else chains (plus the alternatives)
+- [Import & Export](import-export.md) — saving workflows to files and loading them back
 - [Designer Architecture & React-Port Guide](designer-architecture.md) — the framework-free boundary
 - [Script Studio](script-studio.md) — writing/testing/managing scripts
+- [Linq Studio](linq-studio.md) — typed LINQ query authoring with a table catalog
 - [Execution Monitor](execution-monitor.md) — watching runs live + replay
 - [Module Manager](module-manager.md) — browse/upload/enable/uninstall modules
 

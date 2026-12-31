@@ -7,7 +7,6 @@ using System.Text.Json;
 using FluentAssertions;
 using LanguageExt;
 using MessagePack;
-using MessagePack.Resolvers;
 using Workflow.Core.Models;
 using Workflow.Engine.Messages;
 using Workflow.Engine.Serialization;
@@ -40,12 +39,8 @@ public class SerializationTests
     /// MessagePack options matching the Akka.NET serializer configuration~ 📦
     /// </summary>
     private static readonly MessagePackSerializerOptions _messagePackOptions =
-        MessagePackSerializerOptions.Standard
-            .WithResolver(CompositeResolver.Create(
-                MyResolver.Instance,
-                ContractlessStandardResolver.Instance,
-                StandardResolver.Instance))
-            .WithSecurity(MessagePackSecurity.UntrustedData);
+        new MessagePackSerializerOptions(
+            new MessagePackFormatterResolver(MessagePackFormatterFactory.Default.WithContractless()));
 
     #endregion
 

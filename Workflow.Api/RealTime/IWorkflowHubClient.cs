@@ -30,6 +30,11 @@ public interface IWorkflowHubClient
     /// <returns>A task.</returns>
     Task ExecutionFailed(ExecutionFailedEvent e);
 
+    /// <summary>Pushed when a user cancels an execution (instead of <c>ExecutionFailed</c>)~ 🛑.</summary>
+    /// <param name="e">The event payload.</param>
+    /// <returns>A task.</returns>
+    Task ExecutionCancelled(ExecutionCancelledEvent e);
+
     /// <summary>Pushed when a node starts executing~ ⚡.</summary>
     /// <param name="e">The event payload.</param>
     /// <returns>A task.</returns>
@@ -45,10 +50,33 @@ public interface IWorkflowHubClient
     /// <returns>A task.</returns>
     Task NodeFailed(NodeFailedEvent e);
 
+    /// <summary>Pushed when a node begins to wait for an answer or a deadline.</summary>
+    /// <param name="e">The event payload.</param>
+    /// <returns>A task.</returns>
+    Task NodeWaiting(NodeWaitingEvent e);
+
+    /// <summary>Pushed when an execution has only waits left.</summary>
+    /// <param name="e">The event payload.</param>
+    /// <returns>A task.</returns>
+    Task ExecutionWaiting(ExecutionWaitingEvent e);
+
+    /// <summary>Pushed when an execution goes on after a wait.</summary>
+    /// <param name="e">The event payload.</param>
+    /// <returns>A task.</returns>
+    Task ExecutionContinued(ExecutionContinuedEvent e);
+
     /// <summary>Pushed on execution progress updates~ 💫.</summary>
     /// <param name="e">The event payload.</param>
     /// <returns>A task.</returns>
     Task ExecutionProgress(ExecutionProgressEvent e);
+
+    /// <summary>
+    /// 📡 Stage 7.6 — pushed while a streaming region runs (every <c>Streaming:ProgressIntervalMs</c>,
+    /// only when the counts changed) and once more when it finishes (<c>Completed</c> = true).
+    /// </summary>
+    /// <param name="e">The event payload.</param>
+    /// <returns>A task.</returns>
+    Task StreamProgress(StreamProgressEvent e);
 
     /// <summary>Pushed to the caller right after subscribing to an execution (initial snapshot)~ 📸.</summary>
     /// <param name="e">The snapshot payload.</param>

@@ -143,6 +143,19 @@ public record ModuleExecutionContext
     /// Gets the node instance ID within the workflow. 🆔.
     /// </summary>
     public required string NodeId { get; init; }
+
+    /// <summary>
+    /// Gets the named connections whose ambient transaction this node runs inside (null = it runs in no
+    /// transaction body). Set by the engine, not visible to the workflow. A database node that asks for
+    /// one of these and finds no ambient connection must fail rather than open its own. 💼.
+    /// </summary>
+    public IReadOnlyCollection<string>? TransactionConnectionIds { get; init; }
+
+    /// <summary>
+    /// Gets the types of the workflow's waits, by the id of the waiting node. The engine sets it for nodes that make addresses for
+    /// answers; for others, and when no wait has a type, it is <c>null</c>.
+    /// </summary>
+    public IReadOnlyDictionary<string, string>? WaitTypes { get; init; }
 }
 
 /// <summary>
@@ -334,6 +347,18 @@ public record ModuleResult
         => new() { Success = true, Outputs = outputs, ActivePorts = activePorts };
 
     /// <summary>
+    /// Gets the request to wait. When set, the node doesn't complete now: the engine completes it when the answer or the
+    /// deadline comes. The other parts of the result are ignored.
+    /// </summary>
+    public WaitRequest? Wait { get; init; }
+
+    /// <summary>Creates a result that makes the node wait for an answer or a deadline.</summary>
+    /// <param name="wait">What to wait for.</param>
+    /// <returns>The result.</returns>
+    public static ModuleResult WithWait(WaitRequest wait)
+        => new() { Success = true, Wait = wait };
+
+    /// <summary>
     /// Creates a successful result that requests loop execution by the engine~ 🔁✨
     /// </summary>
     /// <param name="outputs">Initial outputs (e.g. collection metadata).</param>
@@ -403,6 +428,17 @@ public record ModuleResult
     public TryCatchRequest? TryCatch { get; init; }
 
     /// <summary>
+    /// Gets the transaction execution request emitted by the <c>builtin.database.transaction</c> module~ 💼✨
+    /// When non-null, <c>WorkflowExecutor</c> spawns a <c>TransactionExecutorActor</c>
+    /// to orchestrate the transaction body and commit/rollback routing.
+    /// </summary>
+    /// <remarks>
+    /// CopilotNote: Set via <see cref="WithTransaction"/>. Engine checks this
+    /// in NodeExecutionCompleted and delegates the body to TransactionExecutorActor~ 💖.
+    /// </remarks>
+    public TransactionRequest? Transaction { get; init; }
+
+    /// <summary>
     /// Creates a successful result that requests try/catch execution by the engine~ 🛡️✨
     /// </summary>
     /// <param name="outputs">Initial outputs (typically empty for trycatch modules).</param>
@@ -414,4 +450,17 @@ public record ModuleResult
     /// </remarks>
     public static ModuleResult WithTryCatch(Dictionary<string, object?> outputs, TryCatchRequest tryCatch)
         => new() { Success = true, Outputs = outputs, TryCatch = tryCatch };
+
+    /// <summary>
+    /// Creates a successful result that requests transaction execution by the engine~ 💼✨
+    /// </summary>
+    /// <param name="outputs">Initial outputs (typically empty for transaction modules).</param>
+    /// <param name="transaction">The transaction specification (ports, connection, isolation, timeout).</param>
+    /// <returns>A ModuleResult with a TransactionRequest for the engine to process.</returns>
+    /// <remarks>
+    /// CopilotNote: Use this in DatabaseTransactionModule structural mode.
+    /// WorkflowExecutor detects Transaction != null and spawns TransactionExecutorActor~ 🌸.
+    /// </remarks>
+    public static ModuleResult WithTransaction(Dictionary<string, object?> outputs, TransactionRequest transaction)
+        => new() { Success = true, Outputs = outputs, Transaction = transaction };
 }

@@ -6,6 +6,7 @@ namespace Workflow.Persistence.Nats;
 
 using System.Diagnostics;
 using NATS.Client.KeyValueStore;
+using NATS.Client.ObjectStore;
 using Workflow.Persistence.Abstractions;
 using Workflow.Persistence.Models;
 using Workflow.Persistence.Nats.Repositories;
@@ -15,12 +16,13 @@ using Workflow.Persistence.Nats.Repositories;
 /// </summary>
 /// <remarks>
 /// CopilotNote: All repositories are backed by NATS KV buckets created during <see cref="InitializeAsync"/>.
-/// Blobs are not supported — returns <c>null</c> for <see cref="Blobs"/>; use S3 provider for blob storage.
+/// Blobs are backed by a JetStream **Object Store** bucket (also created during initialisation).
 /// The provider manages one <see cref="NatsConnectionManager"/> for the lifetime of the application~
 /// </remarks>
 public sealed class NatsPersistenceProvider : IPersistenceProvider
 {
     private readonly NatsConnectionManager _connectionManager;
+    private INatsObjStore? _blobBucket;
     private bool _initialized;
 
     /// <summary>
@@ -38,6 +40,11 @@ public sealed class NatsPersistenceProvider : IPersistenceProvider
         Workflows = null!;
         ExecutionHistory = null!;
         Variables = null!;
+
+        // Not this one: the host asks whether there is a blob store before it initialises the provider, and would
+        // use one in memory instead.
+        Blobs = new NatsBlobStore(() => _blobBucket
+            ?? throw new InvalidOperationException("The NATS provider isn't initialised yet: call InitializeAsync first."));
     }
 
     /// <inheritdoc/>
@@ -56,12 +63,18 @@ public sealed class NatsPersistenceProvider : IPersistenceProvider
     public IVariableStore Variables { get; private set; }
 
     /// <inheritdoc/>
-    /// <remarks>NATS KV is not suitable for large binary blobs — use S3 provider instead~ ☁️.</remarks>
-    public IBlobStore? Blobs => null;
+    /// <remarks>
+    /// CopilotNote: Backed by the JetStream **Object Store**, not KV — KV really isn't suitable for
+    /// binaries, but the Object Store chunks them properly. Can be used after <see cref="InitializeAsync"/>~ 🪣.
+    /// </remarks>
+    public IBlobStore? Blobs { get; }
 
     /// <inheritdoc />
     /// <remarks>CopilotNote: NATS webhook repo is not implemented in V1 — deferred to Phase 4~ </remarks>
     public IWebhookRegistrationRepository? Webhooks => null;
+
+    /// <inheritdoc />
+    public IExecutionOwnershipStore? ExecutionOwnership => null;
 
     /// <summary>Gets the NATS server URL~ .</summary>
     public string NatsUrl { get; }
@@ -75,7 +88,7 @@ public sealed class NatsPersistenceProvider : IPersistenceProvider
         var workflowStore = await kv.CreateOrUpdateStoreAsync(
             new NatsKVConfig(NatsWorkflowRepository.BucketName)
             {
-                // No history needed for workflow documents (we store IsActive flag instead of revisions)
+                // No KV history: each earlier workflow revision has a key of its own
                 History = 1,
             },
             ct).ConfigureAwait(false);
@@ -101,6 +114,11 @@ public sealed class NatsPersistenceProvider : IPersistenceProvider
                 History = 64,
             },
             ct).ConfigureAwait(false);
+
+        // 🪣 Object Store bucket for blobs — CreateObjectStoreAsync is idempotent like the KV variant~
+        _blobBucket = await _connectionManager.ObjectStore
+            .CreateObjectStoreAsync(new NatsObjConfig(NatsBlobStore.BucketName), ct)
+            .ConfigureAwait(false);
 
         Workflows = new NatsWorkflowRepository(workflowStore);
         ExecutionHistory = new NatsExecutionHistoryRepository(execStore, nodeStore);

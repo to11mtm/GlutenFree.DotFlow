@@ -24,9 +24,18 @@ public interface IWorkflowMetrics
     /// <summary>Records that an execution was cancelled (decrements active)~ 🛑.</summary>
     void RecordCancelled();
 
+    /// <summary>
+    /// Records that an execution stopped running on this node without ending (its row was released or taken by
+    /// another node): decrements active, counts no outcome~ 🚪.
+    /// </summary>
+    void RecordAbandoned();
+
     /// <summary>Gets a snapshot of the current counter values~ 📊.</summary>
     /// <returns>An immutable snapshot.</returns>
     WorkflowMetricsSnapshot Snapshot();
+
+    /// <summary>Records that a run which was started before goes on here: it is active again, and not another start.</summary>
+    void RecordContinued();
 }
 
 /// <summary>

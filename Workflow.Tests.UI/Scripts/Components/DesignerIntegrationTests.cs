@@ -23,7 +23,7 @@ using Xunit;
 /// <summary>
 /// 🔗 Phase 3.4.5 — Designer ↔ Script Studio round-trip + keyboard-shortcut tests~ ✨.
 /// </summary>
-public sealed class DesignerIntegrationTests : TestContext
+public sealed class DesignerIntegrationTests : UiTestContext
 {
     private readonly ScriptStudioHandoff handoff = new();
 
@@ -35,6 +35,7 @@ public sealed class DesignerIntegrationTests : TestContext
         this.Services.AddSingleton(new ApiClientOptions { BaseUrl = "http://localhost" });
         this.Services.AddSingleton<ILocalStorage>(new InMemoryLocalStorage());
         this.Services.AddSingleton(this.handoff);
+        this.Services.AddSingleton(new Workflow.UI.Client.Linq.State.LinqStudioHandoff());
     }
 
     private static JsonElement El(string j) => JsonDocument.Parse(j).RootElement.Clone();
@@ -66,7 +67,7 @@ public sealed class DesignerIntegrationTests : TestContext
         var sel = new SelectionState();
         sel.SelectNode("script-1");
 
-        var cut = this.RenderComponent<PropertiesPanel>(p => p
+        var cut = this.Render<PropertiesPanel>(p => p
             .Add(x => x.Document, doc)
             .Add(x => x.Selection, sel)
             .Add(x => x.Commands, new CommandStack(doc)));
@@ -85,7 +86,7 @@ public sealed class DesignerIntegrationTests : TestContext
         this.UseLanguages();
         this.handoff.Request("script-1", "return 1;", "javascript", "/designer/abc");
 
-        var cut = this.RenderComponent<ClientScriptStudio>();
+        var cut = this.Render<ClientScriptStudio>();
         // The studio seeds from the request and offers "Apply to node".
         cut.WaitForAssertion(() => cut.Find("[data-testid=script-textarea]").GetAttribute("value").Should().Contain("return 1;"));
 
@@ -117,7 +118,7 @@ public sealed class DesignerIntegrationTests : TestContext
     {
         this.UseLanguages();
 
-        var cut = this.RenderComponent<ClientScriptStudio>();
+        var cut = this.Render<ClientScriptStudio>();
         cut.WaitForAssertion(() => cut.Find("[data-testid=language-select]"));
         cut.FindAll("[data-testid=save-dialog]").Should().BeEmpty();
 
@@ -137,7 +138,7 @@ public sealed class DesignerIntegrationTests : TestContext
                 : new System.Net.Http.HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new System.Net.Http.StringContent(testResult) });
         this.Services.AddSingleton(new ScriptsClient(handler.CreateClient()));
 
-        var cut = this.RenderComponent<ClientScriptStudio>();
+        var cut = this.Render<ClientScriptStudio>();
         cut.WaitForAssertion(() => cut.Find("[data-testid=script-textarea]"));
         cut.Find("[data-testid=script-textarea]").Input("return 1;");
 

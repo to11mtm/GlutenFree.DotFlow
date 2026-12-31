@@ -10,7 +10,7 @@
         <span class="df-execrow__progress">
             <span class="df-execrow__bar" style="width:@(Row.Progress)%;"></span>
         </span>
-        <span class="df-execrow__node">@(Row.CurrentNode ?? "…")</span>
+        <span class="df-execrow__node">@(Row.State == "Waiting" ? "waiting" : Row.CurrentNode ?? "…")</span>
     }
     else
     {
@@ -22,6 +22,10 @@
     }
     <span class="df-execrow__id">@Row.ExecutionId.ToString()[..8]…</span>
     <span class="df-execrow__actions">
+        @if (Row.State == "Waiting")
+        {
+            <button class="df-btn df-btn--small" data-testid="row-answer" title="See what it waits for, and answer" @onclick="() => OnOpen.InvokeAsync(Row.ExecutionId)">answer →</button>
+        }
         <button class="df-btn df-btn--small" data-testid="row-open" @onclick="() => OnOpen.InvokeAsync(Row.ExecutionId)">open →</button>
         @if (Row.IsRunning)
         {
@@ -59,6 +63,7 @@
         "Failed" => "❌",
         "Cancelled" => "🛑",
         "Running" => "⏱",
+        "Waiting" => "⏳",
         _ => "⬜",
     };
 }

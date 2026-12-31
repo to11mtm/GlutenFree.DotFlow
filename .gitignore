@@ -417,3 +417,11 @@ FodyWeavers.xsd
 *.msm
 *.msp
 .idea/
+
+# ?? Local persisted connection store (Workflow:Database:ConnectionStore)
+App_Data/
+*.db-shm
+*.db-wal
+
+# Results of benchmarks/
+benchmark-results/

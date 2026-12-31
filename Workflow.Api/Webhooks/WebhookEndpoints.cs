@@ -10,6 +10,7 @@ using LanguageExt;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
+using Workflow.Api.Auth;
 using Workflow.Core.Models;
 using Workflow.Persistence.Abstractions;
 
@@ -39,6 +40,9 @@ using Workflow.Persistence.Abstractions;
 /// </remarks>
 public static class WebhookEndpoints
 {
+    /// <summary>What responses show instead of a signing secret. Sent back in an update, it keeps the stored one.</summary>
+    public const string SecretMask = Workflow.Api.Contracts.VariableDto.Mask;
+
     // =========================================================================
     // Route extension method 🗺️
     // =========================================================================
@@ -57,6 +61,7 @@ public static class WebhookEndpoints
                 await dispatcher.DispatchAsync(webhookId, ctx, strategy, ct).ConfigureAwait(false);
             })
             .WithName("TriggerWebhook")
+            .AllowAnonymous() // Other systems call it. The signature check protects it.
             .WithTags("Webhooks")
             .WithSummary("Trigger a registered webhook")
             .Produces(StatusCodes.Status202Accepted)
@@ -68,6 +73,7 @@ public static class WebhookEndpoints
 
         group.MapPost("/", RegisterWebhookHandler)
             .WithName("RegisterWebhook")
+            .RequireAuthorization(AuthConstants.WorkflowWritePolicy)
             .WithSummary("Register a new webhook")
             .Produces<WebhookRegistration>(StatusCodes.Status201Created)
             .Produces(StatusCodes.Status400BadRequest)
@@ -75,23 +81,27 @@ public static class WebhookEndpoints
 
         group.MapGet("/", ListWebhooksHandler)
             .WithName("ListWebhooks")
+            .RequireAuthorization(AuthConstants.WorkflowReadPolicy)
             .WithSummary("List all registered webhooks")
             .Produces<WebhookRegistration[]>(StatusCodes.Status200OK);
 
         group.MapGet("/{webhookId}", GetWebhookHandler)
             .WithName("GetWebhook")
+            .RequireAuthorization(AuthConstants.WorkflowReadPolicy)
             .WithSummary("Get a webhook by ID")
             .Produces<WebhookRegistration>(StatusCodes.Status200OK)
             .Produces(StatusCodes.Status404NotFound);
 
         group.MapPut("/{webhookId}", UpdateWebhookHandler)
             .WithName("UpdateWebhook")
+            .RequireAuthorization(AuthConstants.WorkflowWritePolicy)
             .WithSummary("Update an existing webhook")
             .Produces<WebhookRegistration>(StatusCodes.Status200OK)
             .Produces(StatusCodes.Status404NotFound);
 
         group.MapDelete("/{webhookId}", DeleteWebhookHandler)
             .WithName("DeleteWebhook")
+            .RequireAuthorization(AuthConstants.WorkflowWritePolicy)
             .WithSummary("Delete a webhook by ID")
             .Produces(StatusCodes.Status204NoContent)
             .Produces(StatusCodes.Status404NotFound);
@@ -116,6 +126,11 @@ public static class WebhookEndpoints
         if (req.WorkflowDefinitionId == Guid.Empty)
         {
             return Results.BadRequest(new { error = "WorkflowDefinitionId must not be Guid.Empty." });
+        }
+
+        if (req.SecretKey == SecretMask || IsReservedSecret(req.SecretKey))
+        {
+            return InvalidSecret();
         }
 
         // 🔒 Phase 2.3.7 — Validate signature scheme at registration time~
@@ -152,7 +167,7 @@ public static class WebhookEndpoints
         var result = await repo.RegisterAsync(registration, ct).ConfigureAwait(false);
 
         return result.Success
-            ? Results.Created($"/api/webhooks/{registration.WebhookId}", result.Registration)
+            ? Results.Created($"/api/webhooks/{registration.WebhookId}", Masked(result.Registration!))
             : Results.Conflict(new { error = result.Error });
     }
 
@@ -161,7 +176,7 @@ public static class WebhookEndpoints
         CancellationToken ct)
     {
         var list = await repo.ListAsync(ct).ConfigureAwait(false);
-        return Results.Ok(list);
+        return Results.Ok(list.Select(Masked));
     }
 
     private static async Task<IResult> GetWebhookHandler(
@@ -172,7 +187,7 @@ public static class WebhookEndpoints
         var registration = await repo.GetAsync(webhookId, ct).ConfigureAwait(false);
         return registration is null
             ? Results.NotFound(new { error = $"Webhook '{webhookId}' not found." })
-            : Results.Ok(registration);
+            : Results.Ok(Masked(registration));
     }
 
     private static async Task<IResult> UpdateWebhookHandler(
@@ -187,10 +202,20 @@ public static class WebhookEndpoints
             return Results.NotFound(new { error = $"Webhook '{webhookId}' not found." });
         }
 
+        if (IsReservedSecret(req.SecretKey))
+        {
+            return InvalidSecret();
+        }
+
+        // Nobody can read the stored secret back, so leaving it out, or sending the mask, keeps it~
+        var secretKey = req.SecretKey is { Length: > 0 } sk && sk != SecretMask
+            ? Option<string>.Some(sk)
+            : existing.SecretKey;
+
         // 🔒 Phase 2.3.7 — Validate signature scheme on update too~
         if (req.SignatureScheme is { Length: > 0 })
         {
-            if (string.IsNullOrWhiteSpace(req.SecretKey))
+            if (string.IsNullOrWhiteSpace(secretKey.IfNone(string.Empty)))
             {
                 return Results.BadRequest(new { error = "SecretKey is required when SignatureScheme is specified." });
             }
@@ -211,9 +236,7 @@ public static class WebhookEndpoints
         {
             Enabled = req.Enabled ?? existing.Enabled,
             CreatedAt = existing.CreatedAt,
-            SecretKey = req.SecretKey is { Length: > 0 } sk
-                ? Option<string>.Some(sk)
-                : existing.SecretKey,
+            SecretKey = secretKey,
             SignatureScheme = req.SignatureScheme is { Length: > 0 } ss
                 ? Option<string>.Some(ss)
                 : existing.SignatureScheme,
@@ -221,7 +244,7 @@ public static class WebhookEndpoints
 
         var result = await repo.UpdateAsync(updated, ct).ConfigureAwait(false);
         return result.Success
-            ? Results.Ok(result.Registration)
+            ? Results.Ok(Masked(result.Registration!))
             : Results.NotFound(new { error = result.Error });
     }
 
@@ -235,6 +258,17 @@ public static class WebhookEndpoints
             ? Results.NoContent()
             : Results.NotFound(new { error = $"Webhook '{webhookId}' not found." });
     }
+
+    private static WebhookRegistration Masked(WebhookRegistration registration)
+        => registration with { SecretKey = registration.SecretKey.Map(_ => SecretMask) };
+
+    private static bool IsReservedSecret(string? secret)
+        => secret is not null && SecretWebhookRegistrationRepository.IsEncrypted(secret);
+
+    private static IResult InvalidSecret() => Results.BadRequest(new
+    {
+        error = $"SecretKey must be the secret itself, not the mask shown in responses or a value starting with '{SecretWebhookRegistrationRepository.Prefix}'.",
+    });
 }
 
 // =========================================================================
@@ -247,7 +281,8 @@ public static class WebhookEndpoints
 /// <param name="AllowedMethods">Optional HTTP methods (default <c>["POST"]</c>).</param>
 /// <param name="Enabled">Whether the webhook is active (default <c>true</c>).</param>
 /// <param name="SecretKey">
-/// Optional HMAC secret — required when <paramref name="SignatureScheme"/> is set~ 🔒.
+/// Optional HMAC secret — required when <paramref name="SignatureScheme"/> is set~ 🔒. Stored encrypted and
+/// never returned. An update that leaves it out keeps the stored one.
 /// </param>
 /// <param name="SignatureScheme">
 /// Optional signature scheme: <c>"hmac-sha256"</c>, <c>"github"</c>, or <c>"stripe"</c>~ 🔐.

@@ -5,7 +5,8 @@
 namespace Workflow.Persistence.Postgres;
 
 using System.Diagnostics;
-using Npgsql;
+using LinqToDB;
+using Workflow.Modules.Database.Abstractions;
 using Workflow.Persistence.Abstractions;
 using Workflow.Persistence.Models;
 using Workflow.Persistence.Postgres.Data;
@@ -19,7 +20,7 @@ using Workflow.Persistence.Postgres.Repositories;
 /// Run <see cref="InitializeAsync"/> once at startup — it applies FluentMigrator migrations.
 /// For tests use <c>Testcontainers.PostgreSql</c> to spin up a real Postgres instance~
 /// </remarks>
-public sealed class PostgresPersistenceProvider : IPersistenceProvider
+public sealed class PostgresPersistenceProvider : IPersistenceProvider, ISharedDatabaseRegistries
 {
     private readonly WorkflowDataConnectionFactory _factory;
     private bool _initialized;
@@ -35,8 +36,16 @@ public sealed class PostgresPersistenceProvider : IPersistenceProvider
         _factory = new WorkflowDataConnectionFactory(connectionString);
 
         Workflows = new PostgresWorkflowRepository(_factory);
+        Audit = new PostgresAuditLog(_factory);
+        CompletionNotices = new PostgresCompletionNotices(_factory);
         ExecutionHistory = new PostgresExecutionHistoryRepository(_factory);
         Variables = new PostgresVariableStore(_factory);
+        Blobs = new PostgresBlobStore(_factory);
+        Webhooks = new PostgresWebhookRegistrationRepository(_factory);
+        Locks = new PostgresDistributedLock(_factory);
+        RunWaits = new PostgresRunWaitStore(_factory);
+        WaitTypes = new PostgresWaitTypeStore(_factory);
+        ExecutionOwnership = new PostgresExecutionOwnershipStore(_factory);
     }
 
     /// <inheritdoc/>
@@ -55,14 +64,49 @@ public sealed class PostgresPersistenceProvider : IPersistenceProvider
     public IVariableStore Variables { get; }
 
     /// <inheritdoc/>
-    public IBlobStore? Blobs => null;
+    public IBlobStore? Blobs { get; }
 
     /// <inheritdoc />
-    /// <remarks>CopilotNote: Postgres webhook repo is not implemented in V1 — deferred to Phase 4~ </remarks>
-    public IWebhookRegistrationRepository? Webhooks => null;
+    public IWebhookRegistrationRepository? Webhooks { get; }
+
+    /// <inheritdoc/>
+    public IDistributedLock? Locks { get; }
+
+    /// <inheritdoc/>
+    public IAuditLog? Audit { get; }
+
+    /// <inheritdoc/>
+    public ICompletionNotices? CompletionNotices { get; }
+
+    /// <inheritdoc/>
+    public IRunWaitStore? RunWaits { get; }
+
+    /// <inheritdoc/>
+    public IWaitTypeStore? WaitTypes { get; }
+
+    /// <inheritdoc />
+    public IExecutionOwnershipStore? ExecutionOwnership { get; }
 
     /// <summary>Gets the connection string used by this provider~ .</summary>
     public string ConnectionString { get; }
+
+    /// <summary>
+    /// Creates the registry of named database connections stored in this database, shared by every node.
+    /// </summary>
+    /// <param name="protector">Encrypts the stored connection strings.</param>
+    /// <returns>The registry. Its table is created by <see cref="InitializeAsync"/>.</returns>
+    /// <remarks>
+    /// Kept out of <see cref="IPersistenceProvider"/> so that the abstraction doesn't depend on the modules
+    /// layer; the host calls it once its protector is available.
+    /// </remarks>
+    public IDbConnectionRegistry CreateDbConnectionRegistry(IConnectionStringProtector protector)
+        => new PostgresDbConnectionRegistry(_factory, protector);
+
+    /// <summary>
+    /// Creates the catalog of table definitions (Linq Studio) stored in this database, shared by every node.
+    /// </summary>
+    /// <returns>The catalog. Its table is created by <see cref="InitializeAsync"/>.</returns>
+    public IWorkflowTableCatalog CreateTableCatalog() => new PostgresWorkflowTableCatalog(_factory);
 
     /// <inheritdoc/>
     public async Task InitializeAsync(CancellationToken ct = default)
@@ -77,11 +121,8 @@ public sealed class PostgresPersistenceProvider : IPersistenceProvider
         var sw = Stopwatch.StartNew();
         try
         {
-            await using var conn = new NpgsqlConnection(ConnectionString);
-            await conn.OpenAsync(ct).ConfigureAwait(false);
-            await using var cmd = conn.CreateCommand();
-            cmd.CommandText = "SELECT 1;";
-            await cmd.ExecuteScalarAsync(ct).ConfigureAwait(false);
+            await using var db = _factory.Create();
+            await db.SelectAsync(() => PostgresFunctions.Clock(), ct).ConfigureAwait(false); // any answer will do
             sw.Stop();
             return new HealthCheckResult(true, ProviderName, sw.Elapsed);
         }

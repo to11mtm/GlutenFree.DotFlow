@@ -1,0 +1,5 @@
+{"kind":"machine","command":"growth --out benchmarks/results/2026-12-27","smoke":false,"at":"2026-12-27T02:27:28.3307339\u002B00:00","commit":"a93c1a7","cpu":"AMD64 Family 25 Model 97 Stepping 2, AuthenticAMD","logicalProcessors":32,"memoryGb":63.2,"os":"Microsoft Windows 10.0.22631","runtime":".NET 10.0.11","serverGc":true,"build":"Release"}
+{"kind":"result","scenario":"growth","name":"none, snapshots off","runs":5000,"liveMb":1.754,"kbPerRun":0.001,"databaseKbPerRun":0}
+{"kind":"result","scenario":"growth","name":"none, snapshots kept (as in the API host)","runs":5000,"liveMb":13.9,"kbPerRun":2.067,"databaseKbPerRun":0}
+{"kind":"result","scenario":"growth","name":"postgres, snapshots kept (as in the API host)","runs":5000,"liveMb":26.185,"kbPerRun":2.444,"databaseKbPerRun":4.115}
+{"kind":"result","scenario":"growth","name":"none, finished executors in their grace period","runs":5000,"kbPerRun":26.982}

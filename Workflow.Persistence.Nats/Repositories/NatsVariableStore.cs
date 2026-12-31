@@ -4,6 +4,9 @@
 
 namespace Workflow.Persistence.Nats.Repositories;
 
+using NATS.Client.Core;
+using NATS.Client.JetStream;
+using NATS.Client.JetStream.Models;
 using NATS.Client.KeyValueStore;
 using Workflow.Persistence.Abstractions;
 using Workflow.Persistence.Models;
@@ -13,7 +16,7 @@ using Workflow.Persistence.Nats.Internal;
 /// 💾 NATS KV-backed implementation of <see cref="IVariableStore"/>~ ✨💖
 /// </summary>
 /// <remarks>
-/// CopilotNote: Uses bucket <c>WF_VARIABLES</c> with <c>History = 100</c> to retain versions.
+/// CopilotNote: Uses bucket <c>WF_VARIABLES</c> with <c>History = 64</c>, the most NATS allows, to retain versions.
 /// Key format:
 /// <list type="bullet">
 ///   <item>Global scope:    <c>global::{name}</c></item>
@@ -22,12 +25,16 @@ using Workflow.Persistence.Nats.Internal;
 /// </list>
 /// Each <c>SetVariableAsync</c> call creates a new NATS KV revision (version). The
 /// <see cref="NatsVariableDocument.Version"/> field is the sequential 1-based version counter.
+/// <see cref="ReplaceVariableAsync"/> starts again at 1.
 /// NATS KV <c>PurgeAsync</c> is used for <see cref="DeleteVariableAsync"/> (removes all revisions).
 /// </remarks>
 public sealed class NatsVariableStore : IVariableStore
 {
     /// <summary>NATS KV bucket name for variables~ 💾.</summary>
     public const string BucketName = "WF_VARIABLES";
+
+    // The most subjects that the server puts into one answer.
+    private const int SubjectsPerPage = 100_000;
 
     private readonly INatsKVStore _store;
 
@@ -49,20 +56,62 @@ public sealed class NatsVariableStore : IVariableStore
     {
         var key = BuildKey(scope, name);
 
-        // CopilotNote: Get current version to compute next version number~ 🧠
-        var history = await GetAllHistoryDocsAsync(key, ct).ConfigureAwait(false);
-        var nextVersion = history.Count + 1;
+        while (true)
+        {
+            var found = await _store.TryGetEntryAsync<string>(key, cancellationToken: ct).ConfigureAwait(false);
+            if (!found.Success && !IsNotFoundOrDeleted(found.Error))
+            {
+                throw found.Error;
+            }
 
+            // From the last version, not from how many there are: the bucket keeps only the last 64.
+            var last = found.Success && found.Value.Value is { } json ? NatsJsonHelper.Deserialize<NatsVariableDocument>(json) : null;
+            var now = DateTimeOffset.UtcNow.ToString("O");
+            var doc = NatsJsonHelper.Serialize(new NatsVariableDocument(
+                Value: value,
+                ValueTypeName: value is null ? "null" : value.GetType().FullName ?? "unknown",
+                Version: (last?.Version ?? 0) + 1,
+                CreatedAt: last?.CreatedAt ?? now,
+                UpdatedAt: now));
+
+            // Only if nobody wrote since: otherwise two writes would get the same version.
+            var written = found.Success
+                ? await _store.TryUpdateAsync(key, doc, found.Value.Revision, cancellationToken: ct).ConfigureAwait(false)
+                : await _store.TryCreateAsync(key, doc, cancellationToken: ct).ConfigureAwait(false);
+            if (written.Success)
+            {
+                return;
+            }
+
+            if (written.Error is not (NatsKVCreateException or NatsKVWrongLastRevisionException))
+            {
+                throw written.Error;
+            }
+        }
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// The client's key-value API can only write a value or purge, not both. So this publishes the value to the key's
+    /// subject itself, with the header with which a purge drops what was before it: the server does both in one step.
+    /// </remarks>
+    public async Task ReplaceVariableAsync(VariableScope scope, string name, object? value, CancellationToken ct = default)
+    {
         var now = DateTimeOffset.UtcNow.ToString("O");
-        var doc = new NatsVariableDocument(
+        var doc = NatsJsonHelper.Serialize(new NatsVariableDocument(
             Value: value,
             ValueTypeName: value is null ? "null" : value.GetType().FullName ?? "unknown",
-            Version: nextVersion,
-            CreatedAt: history.Count == 0 ? now : history[0].CreatedAt,
-            UpdatedAt: now);
+            Version: 1,
+            CreatedAt: now,
+            UpdatedAt: now));
 
-        await _store.PutAsync(key, NatsJsonHelper.Serialize(doc), cancellationToken: ct)
-            .ConfigureAwait(false);
+        // Whatever is there goes, so it doesn't matter who wrote last. A SetVariableAsync at the same time notices the new revision.
+        var ack = await _store.JetStreamContext.PublishAsync(
+            $"$KV.{_store.Bucket}.{BuildKey(scope, name)}",
+            doc,
+            headers: new NatsHeaders { ["Nats-Rollup"] = "sub" },
+            cancellationToken: ct).ConfigureAwait(false);
+        ack.EnsureSuccess();
     }
 
     /// <inheritdoc/>
@@ -125,13 +174,8 @@ public sealed class NatsVariableStore : IVariableStore
         var prefix = BuildScopePrefix(scope);
         var result = new Dictionary<string, object?>();
 
-        await foreach (var key in _store.GetKeysAsync(cancellationToken: ct).ConfigureAwait(false))
+        foreach (var key in await GetKeysAsync(prefix, ct).ConfigureAwait(false))
         {
-            if (!key.StartsWith(prefix, StringComparison.Ordinal))
-            {
-                continue;
-            }
-
             var varName = ExtractNameFromKey(key, prefix);
             var entry = await GetLatestEntryAsync(key, scope, varName, ct).ConfigureAwait(false);
 
@@ -151,9 +195,9 @@ public sealed class NatsVariableStore : IVariableStore
     {
         return scope.Kind switch
         {
-            VariableScopeKind.Global => $"global.{name}",
-            VariableScopeKind.Workflow => $"workflow.{scope.WorkflowId}.{name}",
-            VariableScopeKind.Execution => $"execution.{scope.ExecutionId}.{name}",
+            VariableScopeKind.Global => $"global.{NatsKeyText.Encode(name)}",
+            VariableScopeKind.Workflow => $"workflow.{scope.WorkflowId}.{NatsKeyText.Encode(name)}",
+            VariableScopeKind.Execution => $"execution.{scope.ExecutionId}.{NatsKeyText.Encode(name)}",
             _ => throw new ArgumentOutOfRangeException(nameof(scope), $"Unknown scope kind: {scope.Kind}"),
         };
     }
@@ -163,7 +207,7 @@ public sealed class NatsVariableStore : IVariableStore
     {
         return scope.Kind switch
         {
-            VariableScopeKind.Global => "global..",
+            VariableScopeKind.Global => "global.",
             VariableScopeKind.Workflow => $"workflow.{scope.WorkflowId}.",
             VariableScopeKind.Execution => $"execution.{scope.ExecutionId}.",
             _ => throw new ArgumentOutOfRangeException(nameof(scope), $"Unknown scope kind: {scope.Kind}"),
@@ -172,13 +216,13 @@ public sealed class NatsVariableStore : IVariableStore
 
     /// <summary>Extracts the variable name from a full KV key given the scope prefix~ 🔑.</summary>
     private static string ExtractNameFromKey(string key, string prefix)
-        => key.Length > prefix.Length ? key[prefix.Length..] : key;
+        => NatsKeyText.Decode(key[prefix.Length..]);
 
     // ── Data Helpers ──────────────────────────────────────────────────────────
 
     private static bool IsNotFoundOrDeleted(Exception ex)
     {
-	    return ex is NatsKVKeyNotFoundException or NatsKVKeyDeletedException;
+        return ex is NatsKVKeyNotFoundException or NatsKVKeyDeletedException;
     }
 
     private async Task<VariableEntry?> GetLatestEntryAsync(
@@ -204,6 +248,29 @@ public sealed class NatsVariableStore : IVariableStore
         catch (NatsKVKeyNotFoundException)
         {
             return null;
+        }
+    }
+
+    /// <summary>
+    /// The keys that start with a prefix, also deleted ones. From the stream itself, because <c>GetKeysAsync</c> of the
+    /// bucket reads message by message, and misses a key whose message is replaced meanwhile.
+    /// </summary>
+    private async Task<List<string>> GetKeysAsync(string prefix, CancellationToken ct)
+    {
+        var subjectPrefix = $"$KV.{_store.Bucket}.";
+        var keys = new List<string>();
+        while (true)
+        {
+            var stream = await _store.JetStreamContext.GetStreamAsync(
+                $"KV_{_store.Bucket}",
+                new StreamInfoRequest { SubjectsFilter = $"{subjectPrefix}{prefix}>", Offset = keys.Count },
+                ct).ConfigureAwait(false);
+            var page = stream.Info.State.Subjects;
+            keys.AddRange((page?.Keys ?? Enumerable.Empty<string>()).Select(subject => subject[subjectPrefix.Length..]));
+            if (page is null || page.Count < SubjectsPerPage)
+            {
+                return keys;
+            }
         }
     }
 

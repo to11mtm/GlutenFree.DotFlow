@@ -1,0 +1,10 @@
+{"kind":"machine","command":"due --store postgres --out benchmarks/results/2026-12-27","smoke":false,"at":"2026-12-27T02:01:31.7575734\u002B00:00","commit":"d3da03b","cpu":"AMD64 Family 25 Model 97 Stepping 2, AuthenticAMD","logicalProcessors":32,"memoryGb":63.2,"os":"Microsoft Windows 10.0.22631","runtime":".NET 10.0.11","serverGc":true,"build":"Release"}
+{"kind":"result","scenario":"due","name":"nothing due, 100 parked, postgres","calls":50,"p50Ms":0.961,"p95Ms":1.41,"maxMs":1.584,"allocatedKbPerCall":25.973,"statementsPerCall":1}
+{"kind":"result","scenario":"due","name":"all due, 100 parked, postgres","calls":50,"p50Ms":1.033,"p95Ms":1.461,"maxMs":1.582,"allocatedKbPerCall":34.724,"statementsPerCall":1}
+{"kind":"result","scenario":"due","name":"orphan scan, 100 parked, postgres","calls":50,"p50Ms":0.715,"p95Ms":0.995,"maxMs":1.047,"allocatedKbPerCall":12.88,"statementsPerCall":1}
+{"kind":"result","scenario":"due","name":"nothing due, 10000 parked, postgres","calls":50,"p50Ms":0.893,"p95Ms":1.194,"maxMs":1.332,"allocatedKbPerCall":25.955,"statementsPerCall":1}
+{"kind":"result","scenario":"due","name":"all due, 10000 parked, postgres","calls":50,"p50Ms":6.956,"p95Ms":8.519,"maxMs":9.036,"allocatedKbPerCall":43.458,"statementsPerCall":1}
+{"kind":"result","scenario":"due","name":"orphan scan, 10000 parked, postgres","calls":50,"p50Ms":1.277,"p95Ms":1.496,"maxMs":1.886,"allocatedKbPerCall":12.876,"statementsPerCall":1}
+{"kind":"result","scenario":"due","name":"nothing due, 100000 parked, postgres","calls":50,"p50Ms":0.929,"p95Ms":1.315,"maxMs":1.42,"allocatedKbPerCall":25.944,"statementsPerCall":1}
+{"kind":"result","scenario":"due","name":"all due, 100000 parked, postgres","calls":50,"p50Ms":74.943,"p95Ms":87.925,"maxMs":103.965,"allocatedKbPerCall":34.832,"statementsPerCall":1}
+{"kind":"result","scenario":"due","name":"orphan scan, 100000 parked, postgres","calls":50,"p50Ms":8.442,"p95Ms":10.595,"maxMs":15.45,"allocatedKbPerCall":12.077,"statementsPerCall":1}

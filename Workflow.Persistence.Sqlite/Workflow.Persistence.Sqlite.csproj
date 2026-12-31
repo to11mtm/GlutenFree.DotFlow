@@ -1,7 +1,7 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <TargetFramework>net8.0</TargetFramework>
+    <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
   </PropertyGroup>
@@ -18,8 +18,8 @@
     <PackageReference Include="linq2db" />
     <PackageReference Include="Microsoft.Data.Sqlite" />
     <!-- 🔄 FluentMigrator for schema migrations -->
+    <!-- Not FluentMigrator.Runner: it brings every database, and with SQL Server a vulnerable package. -->
     <PackageReference Include="FluentMigrator" />
-    <PackageReference Include="FluentMigrator.Runner" />
     <PackageReference Include="FluentMigrator.Runner.SQLite" />
     <!-- 💉 DI + logging -->
     <PackageReference Include="Microsoft.Extensions.DependencyInjection" />

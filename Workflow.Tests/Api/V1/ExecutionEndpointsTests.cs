@@ -16,6 +16,7 @@ using FluentAssertions;
 using LanguageExt;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Workflow.Core.Models;
 using Workflow.Persistence.Sqlite.Serialization;
 using Xunit;
@@ -57,6 +58,44 @@ public sealed class ExecutionEndpointsTests : IClassFixture<ExecutionEndpointsTe
         resp.StatusCode.Should().Be(HttpStatusCode.Created);
         var body = await resp.Content.ReadFromJsonAsync<JsonElement>();
         return body.GetProperty("id").GetGuid();
+    }
+
+    [Fact]
+    public async Task ARunThatWaits_ShowsAsWaiting_AndAnAnswerCompletesIt_WithoutACluster()
+    {
+        var client = this.factory.CreateClient();
+        var definition = Findings.FindingDefs.Definition(new[] { Findings.FindingDefs.Node("approval", "builtin.wait", new[] { ("deadline", (object?)"2d") }) });
+        var services = this.factory.Services;
+        var workflow = await services.GetRequiredService<Workflow.Persistence.Abstractions.IWorkflowRepository>().CreateAsync(definition);
+        var started = await client.PostAsJsonAsync($"/api/v1/workflows/{workflow}/execute", new { });
+        var run = (await started.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("executionId").GetGuid();
+        async Task StateAsync(string state)
+        {
+            for (var i = 0; (await client.GetFromJsonAsync<JsonElement>($"/api/v1/executions/{run}")).GetProperty("state").GetString() != state; i++)
+            {
+                i.Should().BeLessThan(200, "it should become {0}", state);
+                await Task.Delay(100);
+            }
+        }
+
+        await StateAsync("Waiting");
+        var answer = services.GetRequiredService<Workflow.Engine.Cluster.IExecutionCheckpointProtector>().Protect("\"yes\""u8.ToArray());
+        await services.GetRequiredService<Workflow.Persistence.Abstractions.IPersistenceProvider>().RunWaits!.SignalAsync(run, "approval", answer, Workflow.Persistence.Abstractions.Answerer.ByAddress, DateTimeOffset.UtcNow);
+        services.GetRequiredService<Workflow.Api.Webhooks.WorkflowSupervisorActorRef>().ActorRef.Tell(new Workflow.Engine.Messages.WaitAnswered(run, "approval"), Akka.Actor.ActorRefs.NoSender);
+
+        await StateAsync("Completed");
+        (await client.GetFromJsonAsync<JsonElement>($"/api/v1/executions/{run}")).GetProperty("outputs").GetProperty("approval.received").GetString().Should().Be("yes");
+    }
+
+    [Fact]
+    public async Task AWorkflowWithAWaitingRun_CannotBePurged()
+    {
+        var client = this.factory.CreateClient();
+        var wfId = await this.CreateWorkflowAsync(client, "waiting-" + Guid.NewGuid().ToString("N"));
+        var history = this.factory.Services.GetRequiredService<Workflow.Persistence.Abstractions.IExecutionHistoryRepository>();
+        await history.CreateExecutionAsync(new Workflow.Persistence.Models.ExecutionRecord(Guid.NewGuid(), wfId, ExecutionState.Waiting, DateTimeOffset.UtcNow));
+
+        (await client.DeleteAsync($"/api/v1/workflows/{wfId}?purge=true")).StatusCode.Should().Be(HttpStatusCode.Conflict);
     }
 
     [Fact]
@@ -213,6 +252,62 @@ public sealed class ExecutionEndpointsTests : IClassFixture<ExecutionEndpointsTe
         body.GetProperty("durationMs").GetDouble().Should().BeGreaterThanOrEqualTo(0);
     }
 
+    [Theory]
+    [InlineData("execute")]
+    [InlineData("execute/sync")]
+    public async Task Execute_WhenTheServerCannotStartRuns_Returns503(string endpoint)
+    {
+        var refused = new Workflow.Api.Execution.StartResult(false, Guid.Empty, new[] { "The server is shutting down." }) { Unavailable = true };
+        var service = new Moq.Mock<Workflow.Api.Execution.IWorkflowExecutionService>();
+        service.SetReturnsDefault(Task.FromResult(refused));
+        service.SetReturnsDefault(Task.FromResult<(Workflow.Api.Execution.StartResult, Workflow.Api.Execution.ExecutionStatusResult?, bool)>((refused, null, false)));
+        using var host = this.factory.WithWebHostBuilder(b => b.ConfigureServices(s => s.AddSingleton(service.Object)));
+
+        var resp = await host.CreateClient().PostAsJsonAsync($"/api/v1/workflows/{Guid.NewGuid()}/{endpoint}", new { inputs = new { } });
+
+        resp.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+        (await resp.Content.ReadAsStringAsync()).Should().Contain("shutting down");
+    }
+
+    [Fact]
+    public async Task ExecuteSync_ReturnsTheOutputs_AndSoDoStatusAndDetail()
+    {
+        var client = this.factory.CreateClient();
+        var wfId = await this.CreateWorkflowAsync(client, "outputs-" + Guid.NewGuid().ToString("N"));
+
+        var start = await client.PostAsJsonAsync($"/api/v1/workflows/{wfId}/execute/sync?timeoutSeconds=30", new { inputs = new { greeting = "hi" } });
+        var result = await start.Content.ReadFromJsonAsync<JsonElement>();
+        var id = result.GetProperty("executionId").GetGuid();
+
+        foreach (var body in new[]
+        {
+            result,
+            await client.GetFromJsonAsync<JsonElement>($"/api/v1/executions/{id}"),
+            await client.GetFromJsonAsync<JsonElement>($"/api/v1/executions/{id}/detail"),
+        })
+        {
+            body.GetProperty("state").GetString().Should().Be("Completed");
+            body.GetProperty("outputsSaved").GetBoolean().Should().BeTrue();
+            body.GetProperty("outputs").EnumerateObject().Should().NotBeEmpty().And.OnlyContain(o => o.Name.StartsWith("n1."));
+            body.GetProperty("outputs").GetRawText().Should().Contain("hi");
+        }
+    }
+
+    [Fact]
+    public async Task ARun_HasOneRecord_UnderTheIdItWasAcceptedWith()
+    {
+        var client = this.factory.CreateClient();
+        var wfId = await this.CreateWorkflowAsync(client, "one-record-" + Guid.NewGuid().ToString("N"));
+        var start = await client.PostAsJsonAsync($"/api/v1/workflows/{wfId}/execute/sync?timeoutSeconds=30", new { inputs = new { } });
+        var execId = (await start.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("executionId").GetGuid();
+
+        var history = this.factory.Services.GetRequiredService<Workflow.Persistence.Abstractions.IExecutionHistoryRepository>();
+        var runs = await history.GetExecutionsForWorkflowAsync(
+            wfId, Workflow.Persistence.Models.ExecutionFilter.None, new Workflow.Persistence.Models.Pagination(1, 10));
+
+        runs.Items.Should().ContainSingle().Which.ExecutionId.Should().Be(execId);
+    }
+
     [Fact]
     public async Task Detail_UnknownExecution_Returns404()
     {
@@ -273,7 +368,7 @@ public sealed class ExecutionEndpointsTests : IClassFixture<ExecutionEndpointsTe
                 config.AddInMemoryCollection(new Dictionary<string, string?>
                 {
                     ["Persistence:Provider"] = "sqlite",
-                    ["Persistence:ConnectionString"] = ":memory:",
+                    ["Persistence:ConnectionString"] = Workflow.Tests.TestSqlite.InMemory(),
                 });
             });
         }

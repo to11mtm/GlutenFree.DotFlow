@@ -1,0 +1,9 @@
+﻿@if (Text is not null)
+{
+    <p class="wrong" role="alert">@Text</p>
+}
+
+@code {
+    [Parameter]
+    public string? Text { get; set; }
+}

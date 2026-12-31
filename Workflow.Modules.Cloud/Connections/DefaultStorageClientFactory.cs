@@ -97,6 +97,14 @@ public sealed class DefaultStorageClientFactory : IStorageClientFactory
             throw new CloudModuleException("☁️ Azure Blob requires a storageConnectionId or connectionString~ 💔");
         }
 
-        return new BlobServiceClient(connectionString);
+        try
+        {
+            return new BlobServiceClient(connectionString);
+        }
+        catch (FormatException ex)
+        {
+            // Without the string itself: it has the account's key~ 🛡️
+            throw new CloudModuleException("☁️ The Azure Blob connection string isn't valid~ 💔", ex);
+        }
     }
 }

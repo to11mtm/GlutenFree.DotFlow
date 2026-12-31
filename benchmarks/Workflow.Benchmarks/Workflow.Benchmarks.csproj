@@ -1,0 +1,37 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+    <PropertyGroup>
+        <OutputType>Exe</OutputType>
+        <TargetFramework>net10.0</TargetFramework>
+        <RootNamespace>Workflow.Benchmarks</RootNamespace>
+        <IsPackable>false</IsPackable>
+        <IsTestProject>false</IsTestProject>
+        <GenerateDocumentationFile>false</GenerateDocumentationFile>
+        <AnalysisMode>None</AnalysisMode>
+        <EnforceCodeStyleInBuild>false</EnforceCodeStyleInBuild>
+        <!-- As the API host runs -->
+        <ServerGarbageCollection>true</ServerGarbageCollection>
+        <ConcurrentGarbageCollection>true</ConcurrentGarbageCollection>
+        <TieredPGO>true</TieredPGO>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <FrameworkReference Include="Microsoft.AspNetCore.App" />
+        <PackageReference Include="BenchmarkDotNet" />
+        <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" />
+        <PackageReference Include="Testcontainers.PostgreSql" />
+        <PackageReference Include="Testcontainers.MsSql" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <ProjectReference Include="..\..\Workflow.Api\Workflow.Api.csproj" />
+        <ProjectReference Include="..\..\Workflow.Core\Workflow.Core.csproj" />
+        <ProjectReference Include="..\..\Workflow.Engine\Workflow.Engine.csproj" />
+        <ProjectReference Include="..\..\Workflow.Modules\Workflow.Modules.csproj" />
+        <ProjectReference Include="..\..\Workflow.Persistence\Workflow.Persistence.csproj" />
+        <ProjectReference Include="..\..\Workflow.Persistence.Sqlite\Workflow.Persistence.Sqlite.csproj" />
+        <ProjectReference Include="..\..\Workflow.Persistence.Postgres\Workflow.Persistence.Postgres.csproj" />
+        <ProjectReference Include="..\..\Workflow.Persistence.SqlServer\Workflow.Persistence.SqlServer.csproj" />
+    </ItemGroup>
+
+</Project>

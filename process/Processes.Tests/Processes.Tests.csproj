@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+    <PropertyGroup>
+        <IsPackable>false</IsPackable>
+        <IsTestProject>true</IsTestProject>
+        <!-- Random tests don't need secure numbers, and a test reads better with First and Last. -->
+        <NoWarn>$(NoWarn);CA5394;CA1826</NoWarn>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <PackageReference Include="Microsoft.NET.Test.Sdk" />
+        <PackageReference Include="xunit" />
+        <PackageReference Include="xunit.runner.visualstudio" />
+        <PackageReference Include="FluentAssertions" />
+        <Using Include="Xunit" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <!-- The browser's engine has to pass the same examples. -->
+        <Content Include="..\..\docs\architecture\mockups\process\template.examples.json" Link="template.examples.json" CopyToOutputDirectory="PreserveNewest" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <Content Include="stored-events.json" CopyToOutputDirectory="PreserveNewest" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <ProjectReference Include="..\Processes.Core\Processes.Core.csproj" />
+        <ProjectReference Include="..\Processes.Types\Processes.Types.csproj" />
+        <ProjectReference Include="..\Processes.Templates\Processes.Templates.csproj" />
+    </ItemGroup>
+
+</Project>

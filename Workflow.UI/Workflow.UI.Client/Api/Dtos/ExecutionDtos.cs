@@ -46,13 +46,15 @@ public sealed record ExecutionStatusDto(
 /// <param name="StartedAt">Started timestamp.</param>
 /// <param name="CompletedAt">Completed timestamp.</param>
 /// <param name="TriggeredBy">Caller id / trigger source.</param>
+/// <param name="Decision">How its last approval ended; null: it had none.</param>
 public sealed record ExecutionDto(
     Guid ExecutionId,
     Guid WorkflowId,
     string State,
     DateTimeOffset StartedAt,
     DateTimeOffset? CompletedAt,
-    string? TriggeredBy);
+    string? TriggeredBy,
+    string? Decision = null);
 
 /// <summary>📊 Phase 3.5.0 — Persisted execution detail (mirrors <c>ExecutionDetailDto</c>)~ ✨.</summary>
 /// <param name="ExecutionId">The execution id.</param>
@@ -65,6 +67,7 @@ public sealed record ExecutionDto(
 /// <param name="Outputs">The execution outputs (if complete).</param>
 /// <param name="Error">The error (if failed).</param>
 /// <param name="TriggeredBy">Caller id / trigger source.</param>
+/// <param name="WorkflowRevision">The workflow revision that ran (null: unknown).</param>
 public sealed record ExecutionDetailDto(
     Guid ExecutionId,
     Guid WorkflowId,
@@ -75,7 +78,38 @@ public sealed record ExecutionDetailDto(
     Dictionary<string, JsonElement>? Inputs,
     Dictionary<string, JsonElement>? Outputs,
     string? Error,
-    string? TriggeredBy);
+    string? TriggeredBy,
+    int? WorkflowRevision = null)
+{
+    /// <summary>Gets what the run waits for now, also while other branches work.</summary>
+    public List<RunWaitDto>? Waits { get; init; }
+
+    /// <summary>Gets how the last approval ended: approved, rejected, timedOut or replaced; null: it had none.</summary>
+    public string? Decision { get; init; }
+}
+
+/// <summary>An open wait of a run.</summary>
+/// <param name="NodeId">The waiting node.</param>
+/// <param name="Since">Since when.</param>
+/// <param name="Deadline">When it ends without an answer; null: never.</param>
+/// <param name="Type">The wait's type; null: none.</param>
+/// <param name="MayAnswer">Whether the user may answer it.</param>
+/// <param name="Reason">Why not.</param>
+/// <param name="Question">What an approval asks; null for a plain wait.</param>
+/// <param name="Values">What an approval shows with it.</param>
+/// <param name="IsApproval">Whether the answer has to say yes or no.</param>
+/// <param name="Reference">An approval's own reference.</param>
+public sealed record RunWaitDto(
+    string NodeId,
+    DateTimeOffset Since,
+    DateTimeOffset? Deadline,
+    string? Type = null,
+    bool MayAnswer = false,
+    string? Reason = null,
+    string? Question = null,
+    JsonElement? Values = null,
+    bool IsApproval = false,
+    string? Reference = null);
 
 /// <summary>🌸 Phase 3.5.0 — Persisted node-execution record (mirrors <c>NodeExecutionRecordDto</c>)~ ✨.</summary>
 /// <param name="NodeId">The node id.</param>
@@ -98,4 +132,15 @@ public sealed record NodeExecutionRecordDto(
     Dictionary<string, JsonElement>? Outputs,
     string? Error,
     string? LoopId,
-    int? LoopIteration);
+    int? LoopIteration)
+{
+    /// <summary>🧯 Stage 7.8 — gets why the node was skipped, when it was (e.g. an earlier region stage failed).</summary>
+    public string? SkipReason { get; init; }
+
+    /// <summary>
+    /// Gets the constructs a body node ran inside in short form, outermost first — e.g.
+    /// <c>outer#2/inner#1</c> or <c>par[1]/tc:catch</c>; null at top level. (The server also sends
+    /// the structured <c>scope</c>; the inspector only needs this.)
+    /// </summary>
+    public string? ScopePath { get; init; }
+}

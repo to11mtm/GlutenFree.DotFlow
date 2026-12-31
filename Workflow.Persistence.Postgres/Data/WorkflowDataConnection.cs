@@ -25,6 +25,42 @@ public class WorkflowDataConnection : DataConnection
     /// <summary>Gets the <c>workflows</c> table~ 📋.</summary>
     public ITable<WorkflowEntity> Workflows => this.GetTable<WorkflowEntity>();
 
+    /// <summary>Gets the <c>workflow_revisions</c> table.</summary>
+    public ITable<WorkflowRevisionEntity> WorkflowRevisions => this.GetTable<WorkflowRevisionEntity>();
+
+    /// <summary>Gets the <c>audit_log</c> table.</summary>
+    public ITable<AuditEntity> AuditLog => this.GetTable<AuditEntity>();
+
+    /// <summary>Gets the <c>run_waits</c> table.</summary>
+    public ITable<RunWaitEntity> RunWaits => this.GetTable<RunWaitEntity>();
+
+    /// <summary>Gets the <c>wait_types</c> table.</summary>
+    public ITable<WaitTypeEntity> WaitTypes => this.GetTable<WaitTypeEntity>();
+
+    /// <summary>Gets the <c>wait_type_responders</c> table.</summary>
+    public ITable<WaitTypeResponderEntity> WaitTypeResponders => this.GetTable<WaitTypeResponderEntity>();
+
+    /// <summary>Gets the <c>wait_type_ways</c> table.</summary>
+    public ITable<WaitTypeWayEntity> WaitTypeWays => this.GetTable<WaitTypeWayEntity>();
+
+    /// <summary>Gets the <c>execution_ownership</c> table.</summary>
+    public ITable<ExecutionOwnerEntity> ExecutionOwners => this.GetTable<ExecutionOwnerEntity>();
+
+    /// <summary>Gets the <c>distributed_locks</c> table.</summary>
+    public ITable<DistributedLockEntity> DistributedLocks => this.GetTable<DistributedLockEntity>();
+
+    /// <summary>Gets the <c>table_catalog</c> table.</summary>
+    public ITable<TableCatalogEntity> TableCatalog => this.GetTable<TableCatalogEntity>();
+
+    /// <summary>Gets the <c>webhook_registrations</c> table.</summary>
+    public ITable<WebhookRegistrationEntity> WebhookRegistrations => this.GetTable<WebhookRegistrationEntity>();
+
+    /// <summary>Gets the <c>db_connections</c> table.</summary>
+    public ITable<DbConnectionEntity> DbConnections => this.GetTable<DbConnectionEntity>();
+
+    /// <summary>Gets the <c>completion_notices</c> table.</summary>
+    public ITable<CompletionNoticeEntity> CompletionNotices => this.GetTable<CompletionNoticeEntity>();
+
     /// <summary>Gets the <c>executions</c> table~ 📊.</summary>
     public ITable<ExecutionEntity> Executions => this.GetTable<ExecutionEntity>();
 
@@ -33,5 +69,8 @@ public class WorkflowDataConnection : DataConnection
 
     /// <summary>Gets the <c>variables</c> table~ 💾.</summary>
     public ITable<VariableEntity> Variables => this.GetTable<VariableEntity>();
+
+    /// <summary>Gets the <c>blobs</c> table~ 🗃️.</summary>
+    public ITable<BlobEntity> Blobs => this.GetTable<BlobEntity>();
 }
 

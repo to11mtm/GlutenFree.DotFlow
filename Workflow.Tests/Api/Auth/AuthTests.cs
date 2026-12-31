@@ -7,6 +7,7 @@ namespace Workflow.Tests.Api.Auth;
 using System;
 using System.Collections.Generic;
 using System.IdentityModel.Tokens.Jwt;
+using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Json;
@@ -106,6 +107,28 @@ public sealed class AuthTests
         found.Should().BeTrue();
     }
 
+    [Theory]
+    [InlineData(AuthConstants.AdminRole, null, HttpStatusCode.Forbidden)]
+    [InlineData(AuthConstants.DeveloperRole, AuthConstants.DelegateRole, HttpStatusCode.OK)]
+    [InlineData(AuthConstants.DelegateRole, null, HttpStatusCode.Forbidden)]
+    public async Task OnlyADelegate_MayNameThePersonARunIsFor_AndMustBeAllowedToStartIt(string role, string? also, HttpStatusCode expected)
+    {
+        using var factory = new AuthFactory(require: true);
+        var admin = factory.CreateClient();
+        admin.DefaultRequestHeaders.Add(AuthConstants.ApiKeyHeader, AdminKey);
+        var create = await admin.PostAsync("/api/v1/workflows", ExecutionEndpointsTests.PassthroughWorkflowJson("behalf-" + Guid.NewGuid().ToString("N")));
+        var workflow = (await create.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid();
+        var caller = factory.CreateClient();
+        caller.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue(
+            "Bearer", MakeJwt(also is null ? role : $"{role},{also}", JwtAudience, DateTime.UtcNow.AddMinutes(10)));
+
+        var run = await caller.PostAsJsonAsync($"/api/v1/workflows/{workflow}/execute/sync", new { inputs = new { }, onBehalfOf = "bob" });
+
+        run.StatusCode.Should().Be(expected);
+        var runs = await admin.GetFromJsonAsync<JsonElement>($"/api/v1/executions?workflowId={workflow}");
+        runs.GetProperty("totalCount").GetInt32().Should().Be(expected == HttpStatusCode.OK ? 1 : 0);
+    }
+
     // ---------- JWT ----------
     [Fact]
     public async Task Jwt_ValidToken_Authenticates()
@@ -191,10 +214,9 @@ public sealed class AuthTests
         var token = new JwtSecurityToken(
             issuer: JwtIssuer,
             audience: audience,
-            claims: new[]
+            claims: new List<Claim>(roles.Split(',').Select(r => new Claim(ClaimTypes.Role, r)))
             {
                 new Claim(JwtRegisteredClaimNames.Sub, "jwt-user"),
-                new Claim(ClaimTypes.Role, roles),
             },
             notBefore: expires.AddMinutes(-30),
             expires: expires,
@@ -219,7 +241,7 @@ public sealed class AuthTests
                 config.AddInMemoryCollection(new Dictionary<string, string?>
                 {
                     ["Persistence:Provider"] = "sqlite",
-                    ["Persistence:ConnectionString"] = ":memory:",
+                    ["Persistence:ConnectionString"] = Workflow.Tests.TestSqlite.InMemory(),
                     ["Api:Auth:Require"] = this.require ? "true" : "false",
 
                     ["Api:Auth:ApiKeys:0:KeyHash"] = ApiKeyHasher.Hash(ViewerKey),

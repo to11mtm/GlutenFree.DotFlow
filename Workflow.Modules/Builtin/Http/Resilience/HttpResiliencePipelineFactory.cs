@@ -37,6 +37,17 @@ public sealed class HttpResiliencePipelineFactory
     public static readonly ResiliencePropertyKey<ResilienceCallState> StateKey = new("dotflow.http.resilience.state");
 
     private readonly ConcurrentDictionary<string, ResiliencePipeline<HttpResponseMessage>> _cache = new();
+    private readonly TimeProvider? _timeProvider;
+    private readonly Func<double>? _jitter;
+
+    /// <summary>Initializes a new instance of the <see cref="HttpResiliencePipelineFactory"/> class~ 🛠️.</summary>
+    /// <param name="timeProvider">The clock the pipelines wait on. Null = the system clock.</param>
+    /// <param name="jitter">The source of retry jitter, 0 to 1. Null = random. Tests pin it.</param>
+    public HttpResiliencePipelineFactory(TimeProvider? timeProvider = null, Func<double>? jitter = null)
+    {
+        _timeProvider = timeProvider;
+        _jitter = jitter;
+    }
 
     /// <summary>Get-or-build a pipeline for the given config~ 🛠️.</summary>
     public ResiliencePipeline<HttpResponseMessage> GetOrBuild(HttpResilienceConfig config, ILogger? logger = null)
@@ -104,19 +115,19 @@ public sealed class HttpResiliencePipelineFactory
             TimeSpan.FromSeconds(cbSamplingSeconds));
     }
 
-    private static ResiliencePipeline<HttpResponseMessage> Build(HttpResilienceConfig config, ILogger? logger)
+    private ResiliencePipeline<HttpResponseMessage> Build(HttpResilienceConfig config, ILogger? logger)
     {
-        var builder = new ResiliencePipelineBuilder<HttpResponseMessage>();
+        var builder = new ResiliencePipelineBuilder<HttpResponseMessage> { TimeProvider = _timeProvider };
 
         // 🔁 Retry strategy~
         if (config.RetryCount > 0)
         {
-            builder.AddRetry(new RetryStrategyOptions<HttpResponseMessage>
+            var retry = new RetryStrategyOptions<HttpResponseMessage>
             {
                 MaxRetryAttempts = config.RetryCount,
                 ShouldHandle = args =>
                 {
-                    if (args.Outcome.Exception is HttpRequestException)
+                    if (args.Outcome.Exception is HttpRequestException and not Workflow.Core.Http.OutboundHttpBlockedException) // 🌐 7.3: a policy block isn't transient
                     {
                         return ValueTask.FromResult(true);
                     }
@@ -160,7 +171,13 @@ public sealed class HttpResiliencePipelineFactory
 
                     return default;
                 },
-            });
+            };
+            if (_jitter is not null)
+            {
+                retry.Randomizer = _jitter;
+            }
+
+            builder.AddRetry(retry);
         }
 
         // 🛑 Circuit breaker~
@@ -174,7 +191,7 @@ public sealed class HttpResiliencePipelineFactory
                 BreakDuration = TimeSpan.FromMilliseconds(500), // Short for V1; configurable later~
                 ShouldHandle = args =>
                 {
-                    if (args.Outcome.Exception is HttpRequestException)
+                    if (args.Outcome.Exception is HttpRequestException and not Workflow.Core.Http.OutboundHttpBlockedException) // 🌐 7.3: a policy block isn't transient
                     {
                         return ValueTask.FromResult(true);
                     }

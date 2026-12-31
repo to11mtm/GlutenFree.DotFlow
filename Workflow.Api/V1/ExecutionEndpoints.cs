@@ -1,4 +1,4 @@
-// <copyright file="ExecutionEndpoints.cs" company="GlutenFree">
+﻿// <copyright file="ExecutionEndpoints.cs" company="GlutenFree">
 // Copyright (c) GlutenFree. All rights reserved.
 // </copyright>
 
@@ -9,6 +9,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
@@ -27,6 +28,14 @@ using Workflow.Persistence.Models;
 /// </summary>
 public static class ExecutionEndpoints
 {
+    /// <summary>The request header that makes repeating a start safe: the same caller and key is the same run.</summary>
+    public const string IdempotencyKeyHeader = "Idempotency-Key";
+
+    /// <summary>The response header of a start that was answered with an earlier run.</summary>
+    public const string ReplayedHeader = "Idempotency-Replayed";
+
+    private const int MaxReferenceLength = 200;
+
     /// <summary>Registers the execution endpoints under <c>/api/v1</c>~ ⚡.</summary>
     /// <param name="app">The endpoint route builder.</param>
     /// <returns>The same <paramref name="app"/> for chaining.</returns>
@@ -49,9 +58,19 @@ public static class ExecutionEndpoints
         return app;
     }
 
+    /// <summary>Says why a text can't be a caller's reference, such as the person it acts for.</summary>
+    /// <param name="name">The field, for the message.</param>
+    /// <param name="value">The text.</param>
+    /// <returns>The reason; <c>null</c> when it is fine.</returns>
+    internal static string? ReferenceProblem(string name, string value)
+        => string.IsNullOrWhiteSpace(value) || value.Length > MaxReferenceLength || value.Any(char.IsControl)
+            ? $"{name} must have 1 to {MaxReferenceLength} characters, and no control characters."
+            : null;
+
     private static async Task<IResult> ExecuteHandler(
         HttpContext http,
         Guid id,
+        int? revision,
         StartExecutionRequest? request,
         CancellationToken ct)
     {
@@ -61,12 +80,20 @@ public static class ExecutionEndpoints
             return ApiResults.ServiceUnavailableProblem("No persistence provider is configured.");
         }
 
+        var (reference, problem) = await ReadReferenceAsync(http, id.ToString(), request).ConfigureAwait(false);
+        if (problem is not null)
+        {
+            return problem;
+        }
+
         var (inputs, options) = BuildStart(http, request);
-        var result = await service.StartAsync(id, inputs, options, ct).ConfigureAwait(false);
+        var result = await service.StartAsync(id, inputs, options, revision, reference, ct).ConfigureAwait(false);
         if (!result.Success)
         {
             return MapStartFailure(id, result);
         }
+
+        MarkReplayed(http, result);
 
         http.Response.Headers["Location"] = $"/api/v1/executions/{result.ExecutionId}";
         return Results.Accepted(
@@ -77,6 +104,7 @@ public static class ExecutionEndpoints
     private static async Task<IResult> ExecuteSyncHandler(
         HttpContext http,
         Guid id,
+        int? revision,
         StartExecutionRequest? request,
         int? timeoutSeconds,
         CancellationToken ct)
@@ -87,14 +115,22 @@ public static class ExecutionEndpoints
             return ApiResults.ServiceUnavailableProblem("No persistence provider is configured.");
         }
 
+        var (reference, problem) = await ReadReferenceAsync(http, id.ToString(), request).ConfigureAwait(false);
+        if (problem is not null)
+        {
+            return problem;
+        }
+
         var (inputs, options) = BuildStart(http, request);
         var timeout = TimeSpan.FromSeconds(Math.Clamp(timeoutSeconds ?? 30, 1, 300));
 
-        var (start, final, timedOut) = await service.StartAndWaitAsync(id, inputs, options, timeout, ct).ConfigureAwait(false);
+        var (start, final, timedOut) = await service.StartAndWaitAsync(id, inputs, options, timeout, revision, reference, ct).ConfigureAwait(false);
         if (!start.Success)
         {
             return MapStartFailure(id, start);
         }
+
+        MarkReplayed(http, start);
 
         if (timedOut)
         {
@@ -112,6 +148,7 @@ public static class ExecutionEndpoints
         HttpContext http,
         string name,
         string? version,
+        int? revision,
         StartExecutionRequest? request,
         CancellationToken ct)
     {
@@ -122,18 +159,34 @@ public static class ExecutionEndpoints
             return ApiResults.ServiceUnavailableProblem("No persistence provider is configured.");
         }
 
-        var definition = await ResolveByNameAsync(repo, name, version, ct).ConfigureAwait(false);
-        if (definition is null)
+        var (reference, problem) = await ReadReferenceAsync(http, $"{name}@{version}", request).ConfigureAwait(false);
+        if (problem is not null)
         {
-            return ApiResults.NotFoundProblem($"No active workflow named '{name}'{(version is null ? string.Empty : $" v{version}")} was found.");
+            return problem;
         }
 
+        // Before the name is looked up: it may have come to mean another workflow since, or none.
         var (inputs, options) = BuildStart(http, request);
-        var result = await service.StartAsync(definition.Id, inputs, options, ct).ConfigureAwait(false);
+        var result = await service.FindRepeatedAsync(inputs, options, revision, reference, ct).ConfigureAwait(false);
+        var workflowId = Guid.Empty;
+        if (result is null)
+        {
+            var definition = await ResolveByNameAsync(repo, name, version, ct).ConfigureAwait(false);
+            if (definition is null)
+            {
+                return ApiResults.NotFoundProblem($"No active workflow named '{name}'{(version is null ? string.Empty : $" v{version}")} was found.");
+            }
+
+            workflowId = definition.Id;
+            result = await service.StartAsync(definition.Id, inputs, options, revision, reference, ct).ConfigureAwait(false);
+        }
+
         if (!result.Success)
         {
-            return MapStartFailure(definition.Id, result);
+            return MapStartFailure(workflowId, result);
         }
+
+        MarkReplayed(http, result);
 
         http.Response.Headers["Location"] = $"/api/v1/executions/{result.ExecutionId}";
         return Results.Accepted(
@@ -164,9 +217,24 @@ public static class ExecutionEndpoints
         }
 
         var record = await history.GetExecutionAsync(executionId, ct).ConfigureAwait(false);
-        return record is null
-            ? ApiResults.NotFoundProblem($"Execution '{executionId}' was not found.")
-            : Results.Ok(ExecutionDetailDto.From(record));
+        if (record is null)
+        {
+            return ApiResults.NotFoundProblem($"Execution '{executionId}' was not found.");
+        }
+
+        var detail = ExecutionDetailDto.From(record);
+        if (record.State is ExecutionState.Waiting or ExecutionState.Running or ExecutionState.Paused
+            && http.RequestServices.GetService<IPersistenceProvider>()?.RunWaits is { } store)
+        {
+            var open = await store.ListAsync(new WaitFilter(ExecutionId: executionId), new Pagination(1, Pagination.MaxPageSize), ct).ConfigureAwait(false);
+            if (open.Items.Count > 0 || record.State == ExecutionState.Waiting)
+            {
+                var waits = await WaitEndpoints.DescribeAsync(http, open.Items, ct).ConfigureAwait(false);
+                detail = detail with { Waits = waits.Select(w => new RunWaitDto(w.NodeId, w.Since, w.Deadline, w.Type, w.MayAnswer, w.Reason, w.Question, w.Values, w.IsApproval, w.Reference)).ToList() };
+            }
+        }
+
+        return Results.Ok(detail);
     }
 
     private static async Task<IResult> NodesHandler(HttpContext http, Guid executionId, CancellationToken ct)
@@ -194,7 +262,7 @@ public static class ExecutionEndpoints
             return ApiResults.ServiceUnavailableProblem("No persistence provider is configured.");
         }
 
-        var cancelled = await service.CancelAsync(executionId, ct).ConfigureAwait(false);
+        var cancelled = await service.CancelAsync(executionId, http.ResolveChange(), ct).ConfigureAwait(false);
         return cancelled
             ? Results.Ok(new { executionId, cancelled = true })
             : ApiResults.NotFoundProblem($"Execution '{executionId}' was not found.");
@@ -202,7 +270,8 @@ public static class ExecutionEndpoints
 
     private static async Task<IResult> ListHandler(
         HttpContext http,
-        Guid workflowId,
+        Guid? workflowId,
+        string? correlationId,
         string? status,
         DateTimeOffset? from,
         DateTimeOffset? to,
@@ -216,9 +285,14 @@ public static class ExecutionEndpoints
             return ApiResults.ServiceUnavailableProblem("No persistence provider is configured.");
         }
 
+        if (workflowId is null && string.IsNullOrEmpty(correlationId))
+        {
+            return ApiResults.BadRequestProblem("A workflowId or correlationId query parameter is required.");
+        }
+
         if (workflowId == Guid.Empty)
         {
-            return ApiResults.BadRequestProblem("A workflowId query parameter is required.");
+            return ApiResults.BadRequestProblem("The workflowId query parameter is empty.");
         }
 
         ExecutionState[]? states = null;
@@ -227,11 +301,11 @@ public static class ExecutionEndpoints
             states = new[] { parsed };
         }
 
-        var filter = new ExecutionFilter(States: states, StartedAfter: from, StartedBefore: to);
-        var paged = await history.GetExecutionsForWorkflowAsync(workflowId, filter, PaginationBinding.From(page, pageSize), ct).ConfigureAwait(false);
+        var filter = new ExecutionFilter(States: states, StartedAfter: from, StartedBefore: to, CorrelationId: string.IsNullOrEmpty(correlationId) ? null : correlationId);
+        var paged = await history.FindExecutionsAsync(workflowId, filter, PaginationBinding.From(page, pageSize), ct).ConfigureAwait(false);
 
         var dto = new PageDto<ExecutionDto>(
-            paged.Items.Select(r => new ExecutionDto(r.ExecutionId, r.WorkflowId, r.State.ToString(), r.StartedAt, r.CompletedAt, r.TriggeredBy)).ToList(),
+            paged.Items.Select(r => new ExecutionDto(r.ExecutionId, r.WorkflowId, r.State.ToString(), r.StartedAt, r.CompletedAt, r.TriggeredBy, r.WorkflowRevision, r.Request?.CorrelationId, r.Decision)).ToList(),
             paged.TotalCount,
             paged.Page,
             paged.PageSize,
@@ -256,6 +330,62 @@ public static class ExecutionEndpoints
         var writeMode = ParseWriteMode(request?.VariableWriteMode);
         var options = new ExecutionStartOptions(http.ResolveCallerId(), writeMode);
         return (inputs, options);
+    }
+
+    // Before anything starts: what the caller tells about the run, or why it may not.
+    private static async Task<(StartReference Reference, IResult? Problem)> ReadReferenceAsync(
+        HttpContext http,
+        string target,
+        StartExecutionRequest? request)
+    {
+        string? key = http.Request.Headers.TryGetValue(IdempotencyKeyHeader, out var header) ? header.ToString() : null;
+        var reference = new StartReference(target, key, request?.CorrelationId, request?.OnBehalfOf);
+        if (request?.Callback is { } callback)
+        {
+            if (http.RequestServices.GetRequiredService<CompletionOptions>().Find(callback) is not { } endpoint)
+            {
+                return (reference, ApiResults.BadRequestProblem("This server has no callback endpoint of that name. An administrator configures them."));
+            }
+
+            if (http.RequestServices.GetService<IPersistenceProvider>()?.CompletionNotices is null)
+            {
+                return (reference, ApiResults.BadRequestProblem("This server's store can't keep completion notices, so it takes no request with a callback. It needs SQLite or Postgres for the run history."));
+            }
+
+            reference = reference with { Callback = endpoint };
+        }
+
+        foreach (var (name, value) in new[]
+        {
+            (IdempotencyKeyHeader, key),
+            ("correlationId", reference.CorrelationId),
+            ("onBehalfOf", reference.OnBehalfOf),
+        })
+        {
+            if (value is not null && ReferenceProblem(name, value) is { } wrong)
+            {
+                return (reference, ApiResults.BadRequestProblem(wrong));
+            }
+        }
+
+        if (reference.OnBehalfOf is not null)
+        {
+            var authorization = http.RequestServices.GetRequiredService<IAuthorizationService>();
+            if (!(await authorization.AuthorizeAsync(http.User, AuthConstants.DelegatePolicy).ConfigureAwait(false)).Succeeded)
+            {
+                return (reference, ApiResults.ForbiddenProblem($"Only a caller with the role {AuthConstants.DelegateRole} can start a run on behalf of somebody."));
+            }
+        }
+
+        return (reference, null);
+    }
+
+    private static void MarkReplayed(HttpContext http, StartResult result)
+    {
+        if (result.Replayed)
+        {
+            http.Response.Headers[ReplayedHeader] = "true";
+        }
     }
 
     private static VariableWriteMode ParseWriteMode(string? value)
@@ -291,6 +421,21 @@ public static class ExecutionEndpoints
     private static IResult MapStartFailure(Guid workflowId, StartResult result)
     {
         var detail = result.Errors.Count > 0 ? string.Join("; ", result.Errors) : "Failed to start execution.";
+        if (result.RevisionMissing)
+        {
+            return ApiResults.NotFoundProblem(detail);
+        }
+
+        if (result.KeyReused)
+        {
+            return ApiResults.Problem422(detail);
+        }
+
+        if (result.Unavailable)
+        {
+            return ApiResults.ServiceUnavailableProblem(detail);
+        }
+
         return detail.Contains("not found", StringComparison.OrdinalIgnoreCase)
             ? ApiResults.NotFoundProblem($"Workflow '{workflowId}' was not found.")
             : ApiResults.BadRequestProblem(detail);

@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
     <PropertyGroup>
-        <TargetFramework>net8.0</TargetFramework>
+        <TargetFramework>net10.0</TargetFramework>
         <ImplicitUsings>enable</ImplicitUsings>
         <Nullable>enable</Nullable>
     </PropertyGroup>
@@ -19,6 +19,10 @@
         <PackageReference Include="Npgsql" />
         <!-- 🪶 SQLite via Microsoft.Data.Sqlite (ProviderName.SQLiteMS)~ -->
         <PackageReference Include="Microsoft.Data.Sqlite" />
+        <!-- SQL Server; linq2db has it built in and only needs the driver -->
+        <PackageReference Include="Microsoft.Data.SqlClient" />
+        <!-- 🅾️ Oracle (linq2db provider adapter + Oracle.ManagedDataAccess ADO driver)~ -->
+        <PackageReference Include="linq2db.Oracle" />
         <PackageReference Include="Microsoft.Extensions.DependencyInjection" />
         <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" />
         <PackageReference Include="Microsoft.Extensions.Options" />

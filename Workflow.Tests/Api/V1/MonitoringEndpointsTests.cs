@@ -141,7 +141,7 @@ public sealed class MonitoringEndpointsTests
                 config.AddInMemoryCollection(new Dictionary<string, string?>
                 {
                     ["Persistence:Provider"] = "sqlite",
-                    ["Persistence:ConnectionString"] = ":memory:",
+                    ["Persistence:ConnectionString"] = Workflow.Tests.TestSqlite.InMemory(),
                 });
             });
         }
@@ -162,6 +162,8 @@ public sealed class MonitoringEndpointsTests
         public IBlobStore? Blobs => null;
 
         public IWebhookRegistrationRepository? Webhooks => null;
+
+        public IExecutionOwnershipStore? ExecutionOwnership => null;
 
         public Task InitializeAsync(CancellationToken ct = default) => Task.CompletedTask;
 

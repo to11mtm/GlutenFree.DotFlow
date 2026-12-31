@@ -12,7 +12,13 @@ using Akka.Event;
 using Akka.Pattern;
 using Microsoft.Extensions.DependencyInjection;
 using Workflow.Core.Models;
+using Workflow.Engine.Cluster;
 using Workflow.Engine.Messages;
+using Workflow.Engine.Models;
+using Workflow.Engine.Serialization;
+using Workflow.Modules.Abstractions;
+using Workflow.Modules.Builtin.Flow;
+using Workflow.Modules.Validation;
 using Workflow.Persistence.Abstractions;
 
 /// <summary>
@@ -31,13 +37,14 @@ using Workflow.Persistence.Abstractions;
 /// enables independent failure handling and resource management~ 💖.
 /// </para>
 /// </remarks>
-public class WorkflowSupervisor : ReceiveActor
+public partial class WorkflowSupervisor : ReceiveActor
 {
     private readonly ILoggingAdapter log;
     private readonly IServiceProvider serviceProvider;
-    private readonly Dictionary<Guid, IActorRef> activeWorkflows;
+    private readonly ActiveExecutors activeWorkflows = new();
     private readonly IActorLifecycleHooks _lifecycleHooks;
     private readonly IWorkflowRepository? _workflowRepository;
+    private readonly ExecutionRegionHandle? executionRegion;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="WorkflowSupervisor"/> class.
@@ -48,20 +55,34 @@ public class WorkflowSupervisor : ReceiveActor
     {
         this.serviceProvider = serviceProvider;
         this.log = Context.GetLogger();
-        this.activeWorkflows = new Dictionary<Guid, IActorRef>();
         this._lifecycleHooks = serviceProvider.GetService(typeof(IActorLifecycleHooks)) as IActorLifecycleHooks
             ?? NullActorLifecycleHooks.Instance;
         this._workflowRepository = serviceProvider.GetService(typeof(IWorkflowRepository)) as IWorkflowRepository;
 
+        // Present only when clustering is on: runs then live in sharded entities, not in this actor.
+        this.executionRegion = serviceProvider.GetService(typeof(ExecutionRegionHandle)) as ExecutionRegionHandle;
+        this.localWaits = this.executionRegion is null ? serviceProvider.GetService(typeof(LocalWaitServices)) as LocalWaitServices : null;
+
         // Handle workflow instance creation
         Receive<CreateWorkflowInstance>(msg => HandleCreateWorkflowInstance(msg));
         Receive<CreateWorkflowInstanceResolved>(msg => HandleCreateWorkflowInstanceResolved(msg));
+        Receive<RevisionUnavailable>(msg => msg.Requester.Tell(new Status.Failure(msg.Error)));
 
         // Handle workflow status queries
         Receive<GetWorkflowStatus>(msg => HandleGetWorkflowStatus(msg));
 
         // Handle workflow cancellation
         Receive<CancelExecution>(msg => HandleCancelExecution(msg));
+
+        // Waits: WorkflowSupervisor.Waits.cs
+        Receive<WaitAnswered>(HandleWaitAnswered);
+        Receive<WakeExecution>(HandleWakeExecution);
+        Receive<ParkedRunCancelled>(msg => msg.Publish(Context.System.EventStream));
+        Receive<ExecutionParked>(HandleExecutionParked);
+        Receive<ParkedRunTaken>(HandleParkedRunTaken);
+        Receive<ParkedCancelTried>(HandleParkedCancelTried);
+        Receive<FindDue>(_ => StartFindingDue());
+        Receive<DueFound>(HandleDueFound);
 
         // Handle child actor termination (death watch)
         Receive<Terminated>(msg => HandleTerminated(msg));
@@ -71,6 +92,10 @@ public class WorkflowSupervisor : ReceiveActor
 
         this.log.Info("🎭 WorkflowSupervisor started and ready to manage workflows! UwU");
     }
+
+    /// <summary>Gets what the supervisor still remembers about runs, for tests: all 0 when no run is in memory.</summary>
+    internal (int Executions, int Actors, int Waits, int Undecided) Remembered
+        => (this.activeWorkflows.Count, this.activeWorkflows.ActorCount, this.waitsOfRuns.Count, this.undecided.Count);
 
     /// <summary>
     /// Creates Props for spawning a WorkflowSupervisor actor.
@@ -90,55 +115,7 @@ public class WorkflowSupervisor : ReceiveActor
     /// <returns>The supervision strategy.</returns>
     protected override SupervisorStrategy SupervisorStrategy()
     {
-        return new OneForOneStrategy(
-            maxNrOfRetries: 3,
-            withinTimeRange: TimeSpan.FromMinutes(1),
-            localOnlyDecider: ex =>
-            {
-                // Helper to publish a supervision event to the EventStream for observability~ 📡
-                void PublishSupervisionEvent(string directive)
-                {
-                    var supervisionEvent = new SupervisionEvent(
-                        ActorPath: Sender.Path.ToString(),
-                        ExceptionType: ex.GetType().Name,
-                        ExceptionMessage: ex.Message,
-                        Directive: directive,
-                        Timestamp: DateTimeOffset.UtcNow,
-                        ExecutionId: LanguageExt.Option<Guid>.None);
-                    Context.System.EventStream.Publish(supervisionEvent);
-                }
-
-                switch (ex)
-                {
-                    // Transient failures - restart the actor
-                    case TimeoutException:
-                    case System.IO.IOException:
-                        this.log.Warning(
-                            "⚠️ Transient failure in workflow executor: {ErrorType}. Restarting...",
-                            ex.GetType().Name);
-                        PublishSupervisionEvent("Restart");
-                        return Directive.Restart;
-
-                    // Critical failures - stop the actor
-                    case InvalidOperationException:
-                    case ArgumentException:
-                        this.log.Error(
-                            ex,
-                            "❌ Critical failure in workflow executor: {ErrorType}. Stopping actor.",
-                            ex.GetType().Name);
-                        PublishSupervisionEvent("Stop");
-                        return Directive.Stop;
-
-                    // Unknown failures - escalate to parent
-                    default:
-                        this.log.Error(
-                            ex,
-                            "🔥 Unknown failure in workflow executor: {ErrorType}. Escalating...",
-                            ex.GetType().Name);
-                        PublishSupervisionEvent("Escalate");
-                        return Directive.Escalate;
-                }
-            });
+        return ExecutorSupervision.Create(this.log, Context);
     }
 
     /// <summary>
@@ -149,6 +126,7 @@ public class WorkflowSupervisor : ReceiveActor
     {
         base.PreStart();
         this.log.Info("✨ WorkflowSupervisor initializing...");
+        StartLookingForDueRuns();
         this._lifecycleHooks.OnPreStart(CreateLifecycleContext());
     }
 
@@ -161,6 +139,8 @@ public class WorkflowSupervisor : ReceiveActor
         this.log.Info(
             "👋 WorkflowSupervisor stopping. Active workflows: {Count}",
             this.activeWorkflows.Count);
+
+        StopLookingForDueRuns();
 
         // Cancel all active workflows on shutdown
         foreach (var (executionId, executor) in this.activeWorkflows)
@@ -221,7 +201,7 @@ public class WorkflowSupervisor : ReceiveActor
             var name = child.Path.Name;
             if (name.StartsWith("executor-") && Guid.TryParse(name.Substring("executor-".Length), out var executionId))
             {
-                this.activeWorkflows[executionId] = child;
+                this.activeWorkflows.Set(executionId, child);
                 Context.Watch(child);
                 this.log.Info("🔄 Re-tracked surviving workflow executor: {ExecutionId}", executionId);
             }
@@ -242,6 +222,12 @@ public class WorkflowSupervisor : ReceiveActor
     private void HandleCreateWorkflowInstance(CreateWorkflowInstance message)
     {
         var requester = Sender;
+
+        if (message.Revision is { } revision)
+        {
+            this.ResolveRevision(requester, message, revision);
+            return;
+        }
 
         if (this._workflowRepository == null)
         {
@@ -270,8 +256,58 @@ public class WorkflowSupervisor : ReceiveActor
             }).PipeTo(Self);
     }
 
+    // The caller asked for one particular revision: run that or nothing. Falling back to another definition, as a
+    // normal start may, would silently run something else.
+    private void ResolveRevision(IActorRef requester, CreateWorkflowInstance message, int revision)
+    {
+        var repository = this._workflowRepository;
+        Task.Run(
+            async () =>
+            {
+                try
+                {
+                    var definition = repository is { SupportsRevisions: true }
+                        ? await repository.GetRevisionAsync(message.WorkflowId, revision).ConfigureAwait(false)
+                        : throw new NotSupportedException("This server's store keeps no workflow revisions.");
+                    return definition is null
+                        ? new RevisionUnavailable(requester, new InvalidOperationException($"Workflow '{message.WorkflowId}' has no revision {revision}."))
+                        : (object)new CreateWorkflowInstanceResolved(requester, message, definition);
+                }
+                catch (Exception ex)
+                {
+                    return new RevisionUnavailable(
+                        requester,
+                        new InvalidOperationException($"Revision {revision} of workflow '{message.WorkflowId}' could not be loaded: {ex.Message}", ex));
+                }
+            }).PipeTo(Self);
+    }
+
+    // The types of its waits are in the database, so they are looked up before the rest is checked.
+    private void CheckWaitTypes(CreateWorkflowInstanceResolved resolution, IWaitTypes types)
+        => Task.Run(
+            async () =>
+            {
+                try
+                {
+                    var errors = await WaitTypeChecker.CheckAsync(resolution.Definition, types).ConfigureAwait(false);
+                    return resolution with { WaitTypeErrors = errors.Select(e => e.Message).ToList() };
+                }
+                catch (Exception ex)
+                {
+                    return resolution with { WaitTypeErrors = new[] { $"The types of its waits could not be looked up: {ex.Message}" } };
+                }
+            }).PipeTo(Self);
+
     private void HandleCreateWorkflowInstanceResolved(CreateWorkflowInstanceResolved resolution)
     {
+        if (resolution.WaitTypeErrors is null
+            && WaitModule.TypesIn(resolution.Definition).Count > 0
+            && this.serviceProvider.GetService(typeof(IWaitTypes)) is IWaitTypes types)
+        {
+            this.CheckWaitTypes(resolution, types);
+            return;
+        }
+
         try
         {
             if (!string.IsNullOrWhiteSpace(resolution.Error))
@@ -290,10 +326,17 @@ public class WorkflowSupervisor : ReceiveActor
             // Validate workflow definition
             var validator = this.serviceProvider.GetRequiredService<Workflow.Core.Abstractions.WorkflowValidator>();
             var validationResult = validator.Validate(resolution.Definition);
+            var unknownModuleErrors = this.UnknownModuleErrors(resolution.Definition);
+            unknownModuleErrors.AddRange(this.ModuleConfigurationErrors(resolution.Definition));
+            unknownModuleErrors.AddRange(Workflow.Modules.Validation.WaitPlacementChecker.Check(resolution.Definition).Select(e => e.Message));
+            unknownModuleErrors.AddRange(Workflow.Modules.Validation.SignalAddressChecker.Check(resolution.Definition).Select(e => e.Message));
+            unknownModuleErrors.AddRange(resolution.WaitTypeErrors ?? Array.Empty<string>());
 
-            if (!validationResult.IsValid)
+            if (!validationResult.IsValid || unknownModuleErrors.Count > 0)
             {
-                var errorMessages = string.Join(", ", validationResult.Errors.Select(e => e.ToString()));
+                var errorMessages = string.Join(
+                    ", ",
+                    validationResult.Errors.Select(e => e.ToString()).Concat(unknownModuleErrors));
                 this.log.Error(
                     "❌ Workflow validation failed for {WorkflowId}: {Errors}",
                     resolution.Message.WorkflowId,
@@ -304,27 +347,26 @@ public class WorkflowSupervisor : ReceiveActor
                 return;
             }
 
-            // Generate unique execution ID
-            var executionId = Guid.NewGuid();
+            // The id the run was accepted under, if somebody did
+            var executionId = resolution.Message.ExecutionId ?? Guid.NewGuid();
 
-            // Create child WorkflowExecutor actor
-            var executorName = $"executor-{executionId:N}";
+            if (this.executionRegion is not null)
+            {
+                this.PlaceInCluster(executionId, resolution);
+                return;
+            }
+
+            // Asked for twice (a repeated request): it is one run. Checked here, because two requests can both
+            // have waited for the definition.
+            if (this.activeWorkflows.Contains(executionId) || this.undecided.ContainsKey(executionId))
+            {
+                resolution.Requester.Tell(new WorkflowInstanceCreated(executionId, resolution.Message.WorkflowId, AlreadyStarted: true));
+                return;
+            }
+
             var inputsDict = new Dictionary<string, object?>(
                 resolution.Message.Inputs.Select(kv => new KeyValuePair<string, object?>(kv.Key, kv.Value)));
-            var executor = Context.ActorOf(
-                WorkflowExecutor.Props(
-                    executionId,
-                    resolution.Definition,
-                    inputsDict,
-                    this.serviceProvider,
-                    resolution.Message.StartOptions),
-                executorName);
-
-            // Watch for child termination
-            Context.Watch(executor);
-
-            // Store actor reference
-            this.activeWorkflows[executionId] = executor;
+            var executor = this.CreateExecutor(executionId, resolution.Definition, inputsDict, resolution.Message.StartOptions, resumeFrom: null);
 
             this.log.Info(
                 "✅ Workflow executor created for execution {ExecutionId}. Total active: {Count}",
@@ -344,11 +386,60 @@ public class WorkflowSupervisor : ReceiveActor
         }
     }
 
+    // Creates the child of a run, watches it and remembers it.
+    private IActorRef CreateExecutor(
+        Guid executionId,
+        WorkflowDefinition definition,
+        Dictionary<string, object?> inputs,
+        ExecutionStartOptions? startOptions,
+        ExecutionCheckpoint? resumeFrom)
+    {
+        var waits = this.WaitsOf(executionId, definition.Id, parkedBefore: resumeFrom is not null);
+        var executor = Context.ActorOf(
+            WorkflowExecutor.Props(executionId, definition, inputs, this.serviceProvider, startOptions, resumeFrom: resumeFrom, waits: waits),
+            $"executor-{executionId:N}");
+        Context.Watch(executor);
+        this.activeWorkflows.Set(executionId, executor);
+        return executor;
+    }
+
+    /// <summary>
+    /// Clustering on: hands the run to the shard region; the entity answers the requester directly.
+    /// The message is checked here first because remoting only logs a serialization failure, which
+    /// would leave the caller waiting for a timeout.
+    /// </summary>
+    private void PlaceInCluster(Guid executionId, CreateWorkflowInstanceResolved resolution)
+    {
+        var place = new PlaceExecution(
+            executionId,
+            new CreateWorkflowInstance(
+                resolution.Message.WorkflowId,
+                resolution.Definition,
+                resolution.Message.Inputs,
+                resolution.Message.StartOptions));
+
+        try
+        {
+            WorkflowMessagePackSerializer.EnsureSendable(place);
+        }
+        catch (Exception ex)
+        {
+            this.log.Warning("⚠️ Workflow {WorkflowId} can't be sent to another node: {Error}", resolution.Message.WorkflowId, ex.Message);
+            resolution.Requester.Tell(new Status.Failure(ex));
+            return;
+        }
+
+        this.executionRegion!.Region.Tell(place, resolution.Requester);
+    }
+
+    private sealed record RevisionUnavailable(IActorRef Requester, Exception Error);
+
     private sealed record CreateWorkflowInstanceResolved(
         IActorRef Requester,
         CreateWorkflowInstance Message,
         WorkflowDefinition Definition,
-        string? Error = null);
+        string? Error = null,
+        IReadOnlyList<string>? WaitTypeErrors = null);
 
     /// <summary>
     /// Handles the GetWorkflowStatus message.
@@ -357,7 +448,18 @@ public class WorkflowSupervisor : ReceiveActor
     /// <param name="message">The status query message.</param>
     private void HandleGetWorkflowStatus(GetWorkflowStatus message)
     {
-        if (this.activeWorkflows.TryGetValue(message.ExecutionId, out var executor))
+        if (this.executionRegion is not null)
+        {
+            this.executionRegion.Region.Forward(message);
+            return;
+        }
+
+        if (this.HoldWhileUndecided(message.ExecutionId, message))
+        {
+            return;
+        }
+
+        if (this.activeWorkflows.TryGet(message.ExecutionId, out var executor))
         {
             this.log.Debug("🔍 Forwarding status request for execution {ExecutionId}", message.ExecutionId);
             executor.Forward(message);
@@ -377,12 +479,23 @@ public class WorkflowSupervisor : ReceiveActor
     /// <param name="message">The cancel execution message.</param>
     private void HandleCancelExecution(CancelExecution message)
     {
-        if (this.activeWorkflows.TryGetValue(message.ExecutionId, out var executor))
+        if (this.executionRegion is not null)
+        {
+            this.executionRegion.Region.Forward(message);
+            return;
+        }
+
+        if (this.HoldWhileUndecided(message.ExecutionId, message))
+        {
+            return;
+        }
+
+        if (this.activeWorkflows.TryGet(message.ExecutionId, out var executor))
         {
             this.log.Info("🛑 Forwarding cancellation request for execution {ExecutionId}", message.ExecutionId);
             executor.Forward(message);
         }
-        else
+        else if (!this.CancelIfParked(message))
         {
             this.log.Warning("⚠️ Cancellation requested for unknown execution {ExecutionId}", message.ExecutionId);
             Sender.Tell(new Status.Failure(
@@ -397,24 +510,13 @@ public class WorkflowSupervisor : ReceiveActor
     /// <param name="message">The termination message.</param>
     private void HandleTerminated(Terminated message)
     {
-        // Find and remove the terminated executor
-        Guid? terminatedExecutionId = null;
-        foreach (var (executionId, executor) in this.activeWorkflows)
+        if (this.activeWorkflows.TryRemove(message.ActorRef, out var executionId))
         {
-            if (executor.Equals(message.ActorRef))
-            {
-                terminatedExecutionId = executionId;
-                break;
-            }
-        }
-
-        if (terminatedExecutionId.HasValue)
-        {
-            this.activeWorkflows.Remove(terminatedExecutionId.Value);
             this.log.Info(
                 "💀 Workflow executor terminated for execution {ExecutionId}. Active workflows: {Count}",
-                terminatedExecutionId.Value,
+                executionId,
                 this.activeWorkflows.Count);
+            this.AfterExecutorStopped(executionId);
         }
         else
         {
@@ -482,5 +584,54 @@ public class WorkflowSupervisor : ReceiveActor
             ActorPath: Self.Path.ToString(),
             ActorType: nameof(WorkflowSupervisor),
             Services: this.serviceProvider);
+    }
+
+    /// <summary>
+    /// §12.5: lists nodes whose <c>ModuleId</c> isn't registered, so the run is rejected at submit
+    /// time instead of failing mid-run. Only the unknown-id check (MA001) — not the full
+    /// module-aware validation. Skipped when no <see cref="Workflow.Modules.Abstractions.IModuleRegistry"/> is registered.
+    /// </summary>
+    private List<string> UnknownModuleErrors(WorkflowDefinition definition)
+    {
+        var registry = this.serviceProvider.GetService<Workflow.Modules.Abstractions.IModuleRegistry>();
+        if (registry is null)
+        {
+            return new List<string>();
+        }
+
+        return definition.Nodes
+            .Where(n => !registry.HasModule(n.ModuleId))
+            .Select(n => $"Node '{n.Id}' references unknown ModuleId '{n.ModuleId}'")
+            .ToList();
+    }
+
+    /// <summary>
+    /// §9.4: each node's module checks its own configuration before a run starts (on save these are
+    /// only warnings). Unknown modules are reported by <see cref="UnknownModuleErrors"/> instead.
+    /// </summary>
+    private IEnumerable<string> ModuleConfigurationErrors(WorkflowDefinition definition)
+    {
+        var registry = this.serviceProvider.GetService<Workflow.Modules.Abstractions.IModuleRegistry>();
+        if (registry is null)
+        {
+            yield break;
+        }
+
+        foreach (var node in definition.Nodes)
+        {
+            // Check the version the node will actually run (§9.4 — pins included). Unknown modules are
+            // reported by UnknownModuleErrors; a missing pinned version fails the node at run time~
+            var module = Workflow.Modules.ModuleResolution.Resolve(registry, node).Module;
+            if (module is null)
+            {
+                continue;
+            }
+
+            foreach (var e in Workflow.Modules.Validation.ModuleConfigurationChecker.Check(node, module, atRunTime: true))
+            {
+                var property = e.PropertyName is { } p ? $" '{p}'" : string.Empty;
+                yield return $"Node '{node.Id}'{property}: {e.Message}";
+            }
+        }
     }
 }

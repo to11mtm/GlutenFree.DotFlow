@@ -1,4 +1,4 @@
-﻿// <copyright file="ShellAndListTests.cs" company="GlutenFree">
+// <copyright file="ShellAndListTests.cs" company="GlutenFree">
 // Copyright (c) GlutenFree. All rights reserved.
 // </copyright>
 
@@ -22,9 +22,9 @@ using Workflow.UI.Client.Services;
 using Xunit;
 
 /// <summary>
-/// ðŸ§ª Phase 3.3.a.1 â€” bUnit tests for the app shell, auth pane, and workflow list~ âœ¨.
+/// 🧪 Phase 3.3.a.1 — bUnit tests for the app shell, auth pane, and workflow list~ ✨.
 /// </summary>
-public sealed class ShellAndListTests : TestContext
+public sealed class ShellAndListTests : UiTestContext
 {
     private readonly AuthState auth = new();
     private readonly ToastService toasts = new();
@@ -34,6 +34,7 @@ public sealed class ShellAndListTests : TestContext
     {
         this.JSInterop.Mode = JSRuntimeMode.Loose;
         this.Services.AddSingleton(this.auth);
+        this.Services.AddSingleton(sp => TestSession.For(sp.GetRequiredService<AuthState>()));
         this.Services.AddSingleton(this.toasts);
         this.Services.AddSingleton<ILocalStorage>(this.storage);
         this.Services.AddSingleton(new ApiClientOptions { BaseUrl = "http://localhost" });
@@ -45,6 +46,27 @@ public sealed class ShellAndListTests : TestContext
         this.Services.AddSingleton(new WorkflowsClient(client));
         this.Services.AddSingleton(new ExecutionsClient(client));
         this.Services.AddSingleton(new SystemClient(client));
+        this.Services.AddSingleton(new VariablesClient(client));
+        this.Services.AddSingleton(new Workflow.UI.Client.Designer.State.WorkflowImportHandoff());
+        this.Services.AddSingleton<Workflow.UI.Client.Services.IFileDownloader>(new NoopFileDownloader());
+    }
+
+    [Fact]
+    public void ANewWorkflowWithAnApproval_IsHandedToTheDesigner_Unsaved()
+    {
+        var json = JsonSerializer.Serialize(new PageDto<WorkflowSummaryDto>(new List<WorkflowSummaryDto>(), 0, 1, 20, 0), ApiHttp.Json);
+        var api = new FakeHttpMessageHandler(_ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(json, System.Text.Encoding.UTF8, "application/json") });
+        this.UseHandler(api);
+        var cut = this.Render<WorkflowList>();
+
+        cut.Find("[data-testid=new-with-approval]").Click();
+
+        this.Services.GetRequiredService<Microsoft.AspNetCore.Components.NavigationManager>().Uri.Should().EndWith("/designer/imported");
+        var staged = this.Services.GetRequiredService<Workflow.UI.Client.Designer.State.WorkflowImportHandoff>().Take()!;
+        staged.Overwrite.Should().BeFalse();
+        staged.Workflow.Nodes.Should().ContainSingle(n => n.ModuleId == "builtin.approval");
+        staged.Workflow.Connections.Where(c => c.SourceNodeId == "approval").Select(c => c.SourcePortName).Should().BeEquivalentTo("approved", "rejected", "timedOut");
+        api.Requests.Should().OnlyContain(r => r.Method == HttpMethod.Get, "nothing is saved yet");
     }
 
     [Fact]
@@ -58,10 +80,33 @@ public sealed class ShellAndListTests : TestContext
             1, 1, 20, 1);
         this.UseHandler(FakeHttpMessageHandler.Json(JsonSerializer.Serialize(page, ApiHttp.Json)));
 
-        var cut = this.RenderComponent<WorkflowList>();
+        var cut = this.Render<WorkflowList>();
 
         cut.WaitForAssertion(() => cut.Markup.Should().Contain("order-pipeline"));
         cut.Markup.Should().Contain("DotFlow Designer"); // top bar
+    }
+
+    [Fact]
+    public void TopBar_HasWorkflowsNavigation_BrandAndButton()
+    {
+        var cut = this.Render<Workflow.UI.Client.Shared.TopBar>();
+        var nav = this.Services.GetRequiredService<Microsoft.AspNetCore.Components.NavigationManager>();
+
+        // Brand is a link home; a dedicated Workflows button navigates to the list (G2).
+        cut.Find("[data-testid=nav-brand]").GetAttribute("href").Should().Be("/");
+        cut.Find("[data-testid=nav-workflows]").Click();
+        nav.Uri.Should().EndWith("/");
+    }
+
+    [Fact]
+    public void TopBar_LinqButton_NavigatesToLinqStudioSandbox()
+    {
+        // L5b: Linq Studio is reachable standalone, like Script Studio~
+        var cut = this.Render<Workflow.UI.Client.Shared.TopBar>();
+        var nav = this.Services.GetRequiredService<Microsoft.AspNetCore.Components.NavigationManager>();
+
+        cut.Find("[data-testid=nav-linq]").Click();
+        nav.Uri.Should().EndWith("/linq-studio");
     }
 
     [Fact]
@@ -70,7 +115,7 @@ public sealed class ShellAndListTests : TestContext
         var page = new PageDto<WorkflowSummaryDto>(new List<WorkflowSummaryDto>(), 0, 1, 20, 0);
         this.UseHandler(FakeHttpMessageHandler.Json(JsonSerializer.Serialize(page, ApiHttp.Json)));
 
-        var cut = this.RenderComponent<WorkflowList>();
+        var cut = this.Render<WorkflowList>();
 
         cut.WaitForAssertion(() => cut.Markup.Should().Contain("No workflows yet"));
     }
@@ -88,14 +133,14 @@ public sealed class ShellAndListTests : TestContext
                 : new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(JsonSerializer.Serialize(page, ApiHttp.Json)) });
         this.UseHandler(handler);
 
-        var cut = this.RenderComponent<WorkflowList>();
+        var cut = this.Render<WorkflowList>();
         cut.WaitForAssertion(() => cut.Markup.Should().Contain("wf"));
 
-        // First click â†’ asks to confirm (no DELETE yet).
+        // First click → asks to confirm (no DELETE yet).
         cut.Find("[data-testid=delete]").Click();
         handler.Requests.Should().NotContain(r => r.Method == HttpMethod.Delete);
 
-        // Confirm â†’ DELETE is sent.
+        // Confirm → DELETE is sent.
         cut.Find("[data-testid=confirm-delete]").Click();
         cut.WaitForAssertion(() => handler.Requests.Should().Contain(r => r.Method == HttpMethod.Delete));
     }
@@ -114,7 +159,7 @@ public sealed class ShellAndListTests : TestContext
                 : new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(JsonSerializer.Serialize(page, ApiHttp.Json)) });
         this.UseHandler(handler);
 
-        var cut = this.RenderComponent<WorkflowList>();
+        var cut = this.Render<WorkflowList>();
         cut.WaitForAssertion(() => cut.Markup.Should().Contain("wf"));
 
         cut.Find("[data-testid=run]").Click();
@@ -127,7 +172,7 @@ public sealed class ShellAndListTests : TestContext
     {
         this.UseHandler(FakeHttpMessageHandler.Json("{\"version\":\"1.2.3\"}"));
 
-        var cut = this.RenderComponent<Settings>();
+        var cut = this.Render<Settings>();
         cut.FindAll("button").First(b => b.TextContent.Contains("Test connection"))!.Click();
 
         cut.WaitForAssertion(() => cut.Markup.Should().Contain("API v1.2.3"));
@@ -138,7 +183,7 @@ public sealed class ShellAndListTests : TestContext
     {
         this.UseHandler(FakeHttpMessageHandler.Json("{}"));
 
-        var cut = this.RenderComponent<Settings>();
+        var cut = this.Render<Settings>();
         cut.Find("#token").Change("my-jwt-token");
         cut.FindAll("button").First(b => b.TextContent.Contains("Save credential"))!.Click();
 

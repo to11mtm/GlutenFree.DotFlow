@@ -61,6 +61,16 @@ public sealed class InMemoryWorkflowTableCatalog : IWorkflowTableCatalog
         return Task.FromResult(this.store.TryRemove(Key(connectionId, tableName), out _));
     }
 
+    /// <inheritdoc/>
+    public Task<int> RemoveConnectionAsync(string connectionId, CancellationToken ct = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(connectionId);
+
+        return Task.FromResult(this.store
+            .Where(e => string.Equals(e.Value.ConnectionId, connectionId, StringComparison.OrdinalIgnoreCase))
+            .Count(e => this.store.TryRemove(e.Key, out _)));
+    }
+
     /// <summary>
     /// Composite store key builder~ 🔑.
     /// </summary>

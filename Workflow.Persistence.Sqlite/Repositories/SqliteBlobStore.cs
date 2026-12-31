@@ -6,6 +6,8 @@ using LinqToDB.Async;
 
 namespace Workflow.Persistence.Sqlite.Repositories;
 
+using System.Globalization;
+using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using LinqToDB;
 using Workflow.Persistence.Abstractions;
@@ -33,6 +35,10 @@ public sealed class SqliteBlobStore : IBlobStore
     }
 
     /// <inheritdoc/>
+    /// <remarks>Stage 7.1: true for the default <c>:memory:</c> persistence~ 🧠.</remarks>
+    public bool IsInMemory => _factory.IsInMemory;
+
+    /// <inheritdoc/>
     public async Task<string> PutAsync(
         string key,
         Stream data,
@@ -45,36 +51,31 @@ public sealed class SqliteBlobStore : IBlobStore
         var etag = Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
         var now = DateTimeOffset.UtcNow.ToString("O");
 
-        await using var db = _factory.Create();
-        var existing = await db.Blobs
-            .FirstOrDefaultAsync(b => b.Key == key, token: ct)
-            .ConfigureAwait(false);
+        await using var db = await _factory.CreateForWritingAsync(ct).ConfigureAwait(false);
 
-        if (existing is not null)
-        {
-            await db.Blobs
-                .Where(b => b.Key == key)
-                .Set(b => b.Data, bytes)
-                .Set(b => b.ContentType, contentType)
-                .Set(b => b.ETag, etag)
-                .Set(b => b.ByteSize, (long)bytes.Length)
-                .Set(b => b.UpdatedAt, now)
-                .UpdateAsync(token: ct)
-                .ConfigureAwait(false);
-        }
-        else
-        {
-            await db.InsertAsync(new BlobEntity
-            {
-                Key = key,
-                Data = bytes,
-                ContentType = contentType,
-                ETag = etag,
-                ByteSize = bytes.Length,
-                CreatedAt = now,
-                UpdatedAt = now,
-            }, token: ct).ConfigureAwait(false);
-        }
+        // One statement, so that two first writes of a key at the same time don't both insert.
+        await db.Blobs
+            .InsertOrUpdateAsync(
+                () => new BlobEntity
+                {
+                    Key = key,
+                    Data = bytes,
+                    ContentType = contentType,
+                    ETag = etag,
+                    ByteSize = bytes.Length,
+                    CreatedAt = now,
+                    UpdatedAt = now,
+                },
+                _ => new BlobEntity
+                {
+                    Data = bytes,
+                    ContentType = contentType,
+                    ETag = etag,
+                    ByteSize = bytes.Length,
+                    UpdatedAt = now,
+                },
+                ct)
+            .ConfigureAwait(false);
 
         return etag;
     }
@@ -93,7 +94,7 @@ public sealed class SqliteBlobStore : IBlobStore
     /// <inheritdoc/>
     public async Task<bool> DeleteAsync(string key, CancellationToken ct = default)
     {
-        await using var db = _factory.Create();
+        await using var db = await _factory.CreateForWritingAsync(ct).ConfigureAwait(false);
         var affected = await db.Blobs
             .Where(b => b.Key == key)
             .DeleteAsync(token: ct)
@@ -109,6 +110,38 @@ public sealed class SqliteBlobStore : IBlobStore
         return await db.Blobs
             .AnyAsync(b => b.Key == key, token: ct)
             .ConfigureAwait(false);
+    }
+
+    /// <inheritdoc/>
+    public async IAsyncEnumerable<BlobInfo> ListAsync(
+        string prefix,
+        [EnumeratorCancellation] CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(prefix);
+
+        await using var db = _factory.Create();
+
+        // CopilotNote: project only metadata — never pull the Data column into memory just to
+        // enumerate keys, or a sweep over a full bucket would be a memory bomb~ 🧨
+        var rows = await db.Blobs
+            .Where(b => b.Key.StartsWith(prefix))
+            .Select(b => new { b.Key, b.ByteSize, b.UpdatedAt })
+            .ToListAsync(token: ct)
+            .ConfigureAwait(false);
+
+        foreach (var row in rows)
+        {
+            yield return new BlobInfo(
+                row.Key,
+                row.ByteSize,
+                DateTimeOffset.TryParse(
+                    row.UpdatedAt,
+                    CultureInfo.InvariantCulture,
+                    DateTimeStyles.RoundtripKind,
+                    out var parsed)
+                    ? parsed
+                    : DateTimeOffset.MinValue);
+        }
     }
 
     /// <inheritdoc/>

@@ -48,6 +48,14 @@ public sealed class WorkflowsClient
     public Task<WorkflowDto> GetAsync(Guid id, CancellationToken ct = default)
         => ApiHttp.SendAsync<WorkflowDto>(this.http, new HttpRequestMessage(HttpMethod.Get, $"api/v1/workflows/{id}"), ct);
 
+    /// <summary>Gets a workflow as it was saved at a revision.</summary>
+    /// <param name="id">The workflow id.</param>
+    /// <param name="revision">The revision number.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns>The workflow at that revision.</returns>
+    public Task<WorkflowDto> GetRevisionAsync(Guid id, int revision, CancellationToken ct = default)
+        => ApiHttp.SendAsync<WorkflowDto>(this.http, new HttpRequestMessage(HttpMethod.Get, $"api/v1/workflows/{id}/revisions/{revision}"), ct);
+
     /// <summary>Creates a new workflow (server assigns the id)~ ➕.</summary>
     /// <param name="workflow">The definition to create.</param>
     /// <param name="ct">Cancellation token.</param>

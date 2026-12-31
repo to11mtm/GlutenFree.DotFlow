@@ -26,11 +26,20 @@
         {
             <span class="df-execdetail__id">@d.ExecutionId.ToString()[..8]…</span>
             <span class="df-execdetail__wf" data-testid="detail-workflow">@d.WorkflowId.ToString()[..8]…</span>
+            <span class="df-execdetail__wf" data-testid="detail-revision">@(d.WorkflowRevision is { } r ? $"revision {r}" : "revision not recorded")</span>
             <span class="df-execdetail__state df-execdetail__state--@d.State.ToLowerInvariant()" data-testid="detail-state">@d.State</span>
+            @if (Workflow.UI.Client.Designer.State.Approvals.Describe(d.Decision) is { } decision)
+            {
+                <span class="df-token-badge" title="How its last approval ended" data-testid="detail-decision">@decision</span>
+            }
             <span class="df-execdetail__dur">@DurationText(d)</span>
             @if (IsRunning)
             {
                 <button class="df-btn df-btn--danger df-btn--small" data-testid="detail-cancel" @onclick="Cancel">⏹ Cancel</button>
+            }
+            @if (d.WorkflowRevision is not null)
+            {
+                <button class="df-btn df-btn--link" data-testid="view-as-run" @onclick="ViewAsRun">view workflow as it ran →</button>
             }
             <button class="df-btn df-btn--link" data-testid="open-in-designer" @onclick="OpenInDesigner">open workflow in designer →</button>
         }
@@ -38,7 +47,37 @@
 
     @if (detail is not null)
     {
+        @if (detail.Waits is { Count: > 0 } waits)
+        {
+            <div data-testid="detail-waits">
+                <div class="df-nodeinspect__label">waits for</div>
+                @foreach (var wait in waits)
+                {
+                    <WaitAnswer @key="wait.NodeId" ExecutionId="detail.ExecutionId" Wait="wait" OnAnswered="() => ForgetWait(wait.NodeId)" />
+                }
+            </div>
+        }
         <NodeInspector Nodes="NodeRecords" OnSelect="SelectNode" />
+        @if (runState.StreamCounts.Count > 0)
+        {
+            <div class="df-streamprogress" data-testid="stream-progress">
+                <div class="df-nodeinspect__label">streaming items</div>
+                <table>
+                    <thead><tr><th>stage</th><th>items</th><th>elapsed</th><th></th></tr></thead>
+                    <tbody>
+                        @foreach (var (nodeId, c) in runState.StreamCounts.OrderBy(kv => kv.Value.RegionIndex).ThenBy(kv => kv.Key, StringComparer.Ordinal))
+                        {
+                            <tr data-testid="stream-stage-@nodeId">
+                                <td>@nodeId</td>
+                                <td>@c.Items.ToString("N0")</td>
+                                <td>@((c.ElapsedMs / 1000).ToString("F1")) s</td>
+                                <td>@(c.Completed ? "done" : "running…")</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
         <div class="df-execdetail__logs">
             <div class="df-nodeinspect__label">run log</div>
             <LogViewer Entries="runState.Log" />
@@ -58,14 +97,19 @@
     private string? loadError;
     private bool disposed;
 
+    // How it ended, once an event said so. What was asked before that and answered later is out of date.
+    private string? ended;
+
     /// <summary>The execution id (from the route).</summary>
     [Parameter]
     public string ExecutionId { get; set; } = string.Empty;
 
-    private bool IsRunning => this.detail is { State: "Running" or "Pending" };
+    private bool IsRunning => this.detail is { State: "Running" or "Pending" or "Waiting" };
 
     private IReadOnlyList<NodeExecutionRecordDto> NodeRecords
-        => this.nodeRecords.Count > 0 ? this.nodeRecords : this.SynthesizeFromRunState();
+        => this.nodeRecords.Count == 0 && this.runState.Nodes.Count > 0 ? this.SynthesizeFromRunState()
+            : this.detail?.Waits is { Count: > 0 } ? this.nodeRecords.Concat(this.WaitingNodes()).ToList()
+            : this.nodeRecords; // the same list as before: the replay starts over when it changes
 
     protected override async Task OnInitializedAsync()
     {
@@ -120,10 +164,15 @@
         this.runState.ExecutionId = id;
         this.RealTime.ExecutionSnapshot += this.OnSnapshot;
         this.RealTime.NodeStarted += this.OnNodeStarted;
+        this.RealTime.StreamProgress += this.OnStreamProgress;
+        this.RealTime.NodeWaiting += this.OnNodeWaiting;
+        this.RealTime.ExecutionWaiting += this.OnExecutionWaiting;
+        this.RealTime.ExecutionContinued += this.OnExecutionContinued;
         this.RealTime.NodeCompleted += this.OnNodeCompleted;
         this.RealTime.NodeFailed += this.OnNodeFailed;
         this.RealTime.ExecutionCompleted += this.OnExecutionDone;
         this.RealTime.ExecutionFailed += this.OnExecutionFailed;
+        this.RealTime.ExecutionCancelled += this.OnExecutionCancelled;
 
         try
         {
@@ -153,11 +202,78 @@
         }
     }
 
+    private async void OnNodeWaiting(Workflow.UI.Client.Api.Dtos.NodeWaitingEvent e)
+    {
+        if (e.ExecutionId != this.runState.ExecutionId)
+        {
+            return;
+        }
+
+        this.runState.NodeWaiting(e.NodeId);
+        await this.InvokeAsync(this.StateHasChanged);
+
+        // The run can go on beside the wait, and then nothing else says so. The event is a little faster than the database.
+        for (var attempt = 0; attempt < 4 && !this.disposed && this.detail?.Waits?.Any(w => w.NodeId == e.NodeId) != true; attempt++)
+        {
+            await Task.Delay(attempt * 500);
+            await this.InvokeAsync(() => this.ReloadAsync(this.detail?.State ?? "Running"));
+        }
+    }
+
+    // It is over. After an answer the run can take a moment to go on.
+    private void ForgetWait(string nodeId)
+    {
+        if (this.detail?.Waits is { } waits)
+        {
+            this.detail = this.detail with { Waits = waits.Where(w => w.NodeId != nodeId).ToList() };
+        }
+    }
+
+    private async void OnExecutionWaiting(Workflow.UI.Client.Api.Dtos.ExecutionWaitingEvent e)
+    {
+        if (e.ExecutionId == this.runState.ExecutionId)
+        {
+            this.runState.MarkWaiting();
+            await this.ReloadAsync("Waiting");
+        }
+    }
+
+    private async void OnExecutionContinued(Workflow.UI.Client.Api.Dtos.ExecutionContinuedEvent e)
+    {
+        if (e.ExecutionId == this.runState.ExecutionId)
+        {
+            this.runState.MarkContinued();
+            await this.ReloadAsync("Running");
+        }
+    }
+
+    // The event says how the run stands; what it waits for has to be asked.
+    private async Task ReloadAsync(string state)
+    {
+        var id = this.runState.ExecutionId;
+        try
+        {
+            this.detail = await this.Executions.GetDetailAsync(id) ?? this.detail;
+            if (this.ended is { } end && this.detail is not null)
+            {
+                this.detail = this.detail with { State = end, Waits = null };
+            }
+        }
+        catch (Workflow.UI.Client.Api.ApiException)
+        {
+            this.detail = this.detail is null ? null : this.detail with { State = this.ended ?? state, Waits = null };
+        }
+
+        await this.LoadNodesAsync(id);
+        await this.InvokeAsync(this.StateHasChanged);
+    }
+
     private void OnNodeCompleted(Workflow.UI.Client.Api.Dtos.NodeCompletedEvent e)
     {
         if (e.ExecutionId == this.runState.ExecutionId)
         {
             this.runState.NodeCompleted(e.NodeId, e.DurationMs);
+            this.ForgetWait(e.NodeId);
             this.InvokeAsync(this.StateHasChanged);
         }
     }
@@ -169,6 +285,13 @@
             this.runState.NodeFailed(e.NodeId, e.Error, e.DurationMs);
             this.InvokeAsync(this.StateHasChanged);
         }
+    }
+
+    private void OnStreamProgress(Workflow.UI.Client.Api.Dtos.StreamProgressEvent e)
+    {
+        // 📡 Stage 7.6 — RunState ignores other executions' counts~
+        this.runState.StreamProgress(e.ExecutionId, e.RegionIndex, e.ItemCounts, e.ElapsedMs, e.Completed);
+        this.InvokeAsync(this.StateHasChanged);
     }
 
     private async void OnExecutionDone(Workflow.UI.Client.Api.Dtos.ExecutionCompletedEvent e)
@@ -187,12 +310,22 @@
         }
     }
 
+    private async void OnExecutionCancelled(Workflow.UI.Client.Api.Dtos.ExecutionCancelledEvent e)
+    {
+        if (e.ExecutionId == this.runState.ExecutionId)
+        {
+            await this.RefreshTerminalAsync("Cancelled");
+        }
+    }
+
     private async Task RefreshTerminalAsync(string state)
     {
+        this.ended = state;
+
         // On terminal transition, fetch the final node records (with I/O the live events didn't carry).
         if (this.detail is not null)
         {
-            this.detail = this.detail with { State = state };
+            this.detail = this.detail with { State = state, Waits = null };
         }
 
         await this.LoadNodesAsync(this.runState.ExecutionId);
@@ -219,6 +352,10 @@
 
         return list;
     }
+
+    // A waiting node has no record before its wait is over.
+    private IEnumerable<NodeExecutionRecordDto> WaitingNodes()
+        => (this.detail?.Waits ?? new()).Select(w => new NodeExecutionRecordDto(w.NodeId, "Waiting", w.Since, null, 0, null, null, null, null, null));
 
     private void SelectNode(string nodeId) => this.selectedNode = nodeId;
 
@@ -248,6 +385,15 @@
         }
     }
 
+    // The designer's history mode shows the revision that ran, not the current one.
+    private void ViewAsRun()
+    {
+        if (this.detail is not null)
+        {
+            this.Nav.NavigateTo($"/designer/{this.detail.WorkflowId}?execution={this.detail.ExecutionId}");
+        }
+    }
+
     private static string DurationText(ExecutionDetailDto d)
     {
         if (d.DurationMs is { } ms)
@@ -255,7 +401,7 @@
             return ms >= 1000 ? $"{ms / 1000:F1}s" : $"{ms:F0}ms";
         }
 
-        return d.State is "Running" or "Pending" ? "running…" : "—";
+        return d.State is "Running" or "Pending" ? "running…" : d.State is "Waiting" ? "waiting…" : "—";
     }
 
     /// <inheritdoc/>
@@ -269,10 +415,15 @@
         this.disposed = true;
         this.RealTime.ExecutionSnapshot -= this.OnSnapshot;
         this.RealTime.NodeStarted -= this.OnNodeStarted;
+        this.RealTime.StreamProgress -= this.OnStreamProgress;
+        this.RealTime.NodeWaiting -= this.OnNodeWaiting;
+        this.RealTime.ExecutionWaiting -= this.OnExecutionWaiting;
+        this.RealTime.ExecutionContinued -= this.OnExecutionContinued;
         this.RealTime.NodeCompleted -= this.OnNodeCompleted;
         this.RealTime.NodeFailed -= this.OnNodeFailed;
         this.RealTime.ExecutionCompleted -= this.OnExecutionDone;
         this.RealTime.ExecutionFailed -= this.OnExecutionFailed;
+        this.RealTime.ExecutionCancelled -= this.OnExecutionCancelled;
 
         try
         {

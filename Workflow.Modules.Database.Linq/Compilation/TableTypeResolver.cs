@@ -142,11 +142,12 @@ public sealed class TableTypeResolver
         var diagnostics = new List<LinqDiagnostic>();
         var sb = new StringBuilder();
 
-        var tableAttrName = string.IsNullOrWhiteSpace(table.Schema)
-            ? table.TableName
-            : table.Schema + "." + table.TableName;
+        // Apart from the name: linq2db quotes the name as a whole, so "sales.orders" would be a table of that name in no schema.
+        var schema = string.IsNullOrWhiteSpace(table.Schema)
+            ? string.Empty
+            : $", Schema = \"{CodeIdentifiers.EscapeLiteral(table.Schema)}\"";
 
-        sb.AppendLine($"[global::LinqToDB.Mapping.Table(Name = \"{CodeIdentifiers.EscapeLiteral(tableAttrName)}\")]");
+        sb.AppendLine($"[global::LinqToDB.Mapping.Table(Name = \"{CodeIdentifiers.EscapeLiteral(table.TableName)}\"{schema})]");
         sb.AppendLine($"public sealed class {typeName}");
         sb.AppendLine("{");
 
@@ -170,6 +171,16 @@ public sealed class TableTypeResolver
             }
 
             sb.AppendLine($"    [global::LinqToDB.Mapping.Column(Name = \"{CodeIdentifiers.EscapeLiteral(col.Name)}\")]");
+            if (col.IsPrimaryKey)
+            {
+                sb.AppendLine("    [global::LinqToDB.Mapping.PrimaryKey]");
+            }
+
+            if (col.IsIdentity)
+            {
+                sb.AppendLine("    [global::LinqToDB.Mapping.Identity]");
+            }
+
             sb.AppendLine($"    public {csType} {propName} {{ get; set; }} = default!;");
         }
 

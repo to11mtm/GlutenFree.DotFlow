@@ -23,36 +23,37 @@ using Workflow.Modules.Abstractions;
 /// MessagePack attributes enable efficient binary serialization for persistence and clustering.
 /// </para>
 /// </remarks>
-[Union(0, typeof(CreateWorkflowInstance))]
-[Union(1, typeof(WorkflowInstanceCreated))]
-[Union(2, typeof(WorkflowInstanceCreationFailed))]
-[Union(3, typeof(GetWorkflowStatus))]
-[Union(4, typeof(WorkflowStatusResponse))]
-[Union(5, typeof(StartExecution))]
-[Union(6, typeof(CancelExecution))]
-[Union(7, typeof(PauseExecution))]
-[Union(8, typeof(ResumeExecution))]
-[Union(9, typeof(ExecutionPaused))]
-[Union(10, typeof(ExecutionResumed))]
-[Union(11, typeof(GetProgress))]
-[Union(12, typeof(ProgressUpdate))]
-[Union(13, typeof(WorkflowCompleted))]
-[Union(14, typeof(WorkflowFailed))]
-[Union(15, typeof(Execute))]
-[Union(16, typeof(NodeExecutionCompleted))]
-[Union(17, typeof(NodeExecutionFailed))]
-[Union(18, typeof(RetryNode))]
-[Union(19, typeof(NodeRetrying))]
-[Union(20, typeof(ExecutionStateChanged))]
-[Union(21, typeof(NodeStateChanged))]
-[Union(22, typeof(SaveExecutionSnapshot))]
-[Union(23, typeof(ExecutionSnapshotSaved))]
-[Union(24, typeof(GetExecutionSnapshot))]
-[Union(25, typeof(ExecutionSnapshotResponse))]
-[Union(26, typeof(SupervisionEvent))]
-[Union(27, typeof(GracefulShutdown))]
-[Union(28, typeof(GracefulShutdownComplete))]
-[Union(29, typeof(ActorLifecycleEvent))]
+[MessagePackObject]
+[UnionTag(typeof(CreateWorkflowInstance), 0)]
+[UnionTag(typeof(WorkflowInstanceCreated), 1)]
+[UnionTag(typeof(WorkflowInstanceCreationFailed), 2)]
+[UnionTag(typeof(GetWorkflowStatus), 3)]
+[UnionTag(typeof(WorkflowStatusResponse), 4)]
+[UnionTag(typeof(StartExecution), 5)]
+[UnionTag(typeof(CancelExecution), 6)]
+[UnionTag(typeof(PauseExecution), 7)]
+[UnionTag(typeof(ResumeExecution), 8)]
+[UnionTag(typeof(ExecutionPaused), 9)]
+[UnionTag(typeof(ExecutionResumed), 10)]
+[UnionTag(typeof(GetProgress), 11)]
+[UnionTag(typeof(ProgressUpdate), 12)]
+[UnionTag(typeof(WorkflowCompleted), 13)]
+[UnionTag(typeof(WorkflowFailed), 14)]
+[UnionTag(typeof(Execute), 15)]
+[UnionTag(typeof(NodeExecutionCompleted), 16)]
+[UnionTag(typeof(NodeExecutionFailed), 17)]
+[UnionTag(typeof(RetryNode), 18)]
+[UnionTag(typeof(NodeRetrying), 19)]
+[UnionTag(typeof(ExecutionStateChanged), 20)]
+[UnionTag(typeof(NodeStateChanged), 21)]
+[UnionTag(typeof(SaveExecutionSnapshot), 22)]
+[UnionTag(typeof(ExecutionSnapshotSaved), 23)]
+[UnionTag(typeof(GetExecutionSnapshot), 24)]
+[UnionTag(typeof(ExecutionSnapshotResponse), 25)]
+[UnionTag(typeof(SupervisionEvent), 26)]
+[UnionTag(typeof(GracefulShutdown), 27)]
+[UnionTag(typeof(GracefulShutdownComplete), 28)]
+[UnionTag(typeof(ActorLifecycleEvent), 29)]
 public interface IWorkflowMessage
 {
 }
@@ -69,12 +70,16 @@ public interface IWorkflowMessage
 /// <param name="Definition">The workflow definition containing nodes and connections.</param>
 /// <param name="Inputs">Initial input values for the workflow execution (immutable HashMap).</param>
 /// <param name="StartOptions">Optional execution start options (caller identity, variable write mode).</param>
+/// <param name="Revision">Run this saved revision instead of the current one. If it can't be loaded, nothing starts. Not a start option, because those are part of the checkpoint format.</param>
+/// <param name="ExecutionId">The id the run was accepted under. Without one the supervisor makes it up.</param>
 [MessagePackObject(keyAsPropertyName: true)]
 public record CreateWorkflowInstance(
     Guid WorkflowId,
     WorkflowDefinition Definition,
     HashMap<string, object?> Inputs,
-    ExecutionStartOptions? StartOptions = null) : IWorkflowMessage;
+    ExecutionStartOptions? StartOptions = null,
+    int? Revision = null,
+    Guid? ExecutionId = null) : IWorkflowMessage;
 
 /// <summary>
 /// Defines how variable updates emitted by modules should be persisted~ 💾.
@@ -107,10 +112,12 @@ public record ExecutionStartOptions(
 /// </summary>
 /// <param name="ExecutionId">Unique identifier for this workflow execution.</param>
 /// <param name="WorkflowId">The workflow definition ID that was instantiated.</param>
+/// <param name="AlreadyStarted">The run was there before this request, which started nothing.</param>
 [MessagePackObject(keyAsPropertyName: true)]
 public record WorkflowInstanceCreated(
     Guid ExecutionId,
-    Guid WorkflowId) : IWorkflowMessage;
+    Guid WorkflowId,
+    bool AlreadyStarted = false) : IWorkflowMessage;
 
 /// <summary>
 /// Response message when workflow instance creation fails.
@@ -169,8 +176,14 @@ public record StartExecution(Guid ExecutionId) : IWorkflowMessage;
 /// The workflow will attempt to gracefully stop all running nodes~ 🛑.
 /// </summary>
 /// <param name="ExecutionId">The execution ID to cancel.</param>
+/// <param name="By">Who cancels it, for the run record. Null when nobody did, as when the server stops.</param>
 [MessagePackObject(keyAsPropertyName: true)]
-public record CancelExecution(Guid ExecutionId) : IWorkflowMessage;
+public record CancelExecution(Guid ExecutionId, string? By = null) : IWorkflowMessage
+{
+    /// <summary>Gets the text for the run record.</summary>
+    [IgnoreMember]
+    public string Description => this.By is null ? "Cancelled" : $"Cancelled by {this.By}";
+}
 
 /// <summary>
 /// Message to pause a running workflow execution.
@@ -259,7 +272,15 @@ public record WorkflowFailed(
     Guid ExecutionId,
     Exception Error,
     TimeSpan Duration,
-    Option<HashMap<string, object?>> PartialOutputs) : IWorkflowMessage;
+    Option<HashMap<string, object?>> PartialOutputs) : IWorkflowMessage
+{
+    /// <summary>
+    /// Gets a value indicating whether the run ended because a user cancelled it (not because
+    /// something failed). Real-time clients get <c>ExecutionCancelled</c> instead of
+    /// <c>ExecutionFailed</c> for these.
+    /// </summary>
+    public bool Cancelled { get; init; }
+}
 
 #endregion
 
@@ -273,12 +294,29 @@ public record WorkflowFailed(
 /// <param name="Inputs">Input values for the node (immutable HashMap).</param>
 /// <param name="ExecutionId">The parent execution ID for correlation.</param>
 /// <param name="Variables">Current workflow-level variables for module access. 💾.</param>
+/// <param name="Upstream">
+/// §10.1 — the outputs of this node's ancestors that have run, for <c>{{nodeId.port}}</c> binding
+/// only (never merged into <paramref name="Inputs"/>, so node history doesn't grow). Null = only the
+/// direct predecessors' outputs carried in the inputs are bindable.
+/// </param>
 [MessagePackObject(keyAsPropertyName: true)]
 public record Execute(
     string NodeId,
     HashMap<string, object?> Inputs,
     Guid ExecutionId,
-    HashMap<string, object?> Variables = default) : IWorkflowMessage;
+    HashMap<string, object?> Variables = default,
+    UpstreamView? Upstream = null) : IWorkflowMessage;
+
+/// <summary>
+/// 🧬 §10.1 — what a node may bind <c>{{nodeId.port}}</c> against: its ancestors (every node with a
+/// connection path into it, across construct bodies) and the outputs of those that have run.
+/// </summary>
+/// <param name="Outputs">Ancestor id → its outputs, for ancestors that have run.</param>
+/// <param name="Ancestors">Every ancestor id (to tell "not upstream" from "didn't run").</param>
+[MessagePackObject(keyAsPropertyName: true)]
+public sealed record UpstreamView(
+    System.Collections.Generic.IReadOnlyDictionary<string, System.Collections.Generic.IReadOnlyDictionary<string, object?>> Outputs,
+    System.Collections.Generic.IReadOnlyCollection<string> Ancestors);
 
 /// <summary>
 /// Message sent when a node completes execution successfully.
@@ -320,6 +358,23 @@ public record NodeExecutionFailed(
     Exception Error,
     Guid ExecutionId,
     TimeSpan Duration) : IWorkflowMessage;
+
+/// <summary>
+/// Sent by <see cref="Workflow.Engine.Actors.NodeExecutor"/> instead of <see cref="NodeExecutionCompleted"/> when the
+/// module asks to wait. The node's actor is done; the executor completes the node later.
+/// </summary>
+/// <param name="NodeId">The node.</param>
+/// <param name="Wait">What it waits for.</param>
+public sealed record NodeWaitRequested(string NodeId, Workflow.Core.Models.WaitRequest Wait);
+
+/// <summary>
+/// Tells the executor of an execution that there is an answer for one of its waits. Only a hint: the answer is in the
+/// store, and the executor looks there.
+/// </summary>
+/// <param name="ExecutionId">The execution.</param>
+/// <param name="NodeId">The waiting node.</param>
+[MessagePackObject(keyAsPropertyName: true)]
+public sealed record WaitAnswered(Guid ExecutionId, string NodeId) : IWorkflowMessage;
 
 /// <summary>
 /// 🔁 Sent by <see cref="Workflow.Engine.Actors.NodeExecutor"/> to <c>WorkflowExecutor</c>

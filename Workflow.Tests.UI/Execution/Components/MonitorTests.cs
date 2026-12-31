@@ -23,7 +23,7 @@ using Xunit;
 /// 📡 Phase 3.5.2 — bUnit tests for the monitor dashboard (row rendering, polling fallback,
 /// open/cancel). The hub is unreachable in tests, so the page runs in polling mode~ ✨.
 /// </summary>
-public sealed class MonitorTests : TestContext
+public sealed class MonitorTests : UiTestContext
 {
     private readonly MonitorState monitor = new();
 
@@ -33,7 +33,7 @@ public sealed class MonitorTests : TestContext
         this.Services.AddSingleton(new AuthState());
         this.Services.AddSingleton(new ToastService());
         this.Services.AddSingleton(new ApiClientOptions { BaseUrl = "http://localhost" });
-        this.Services.AddSingleton(sp => new RealTimeClient(sp.GetRequiredService<ApiClientOptions>(), sp.GetRequiredService<AuthState>()));
+        this.Services.AddSingleton(sp => new RealTimeClient(sp.GetRequiredService<ApiClientOptions>(), TestSession.For(sp.GetRequiredService<AuthState>())));
         this.Services.AddSingleton(this.monitor);
     }
 
@@ -52,7 +52,7 @@ public sealed class MonitorTests : TestContext
         this.monitor.ApplyProgress(new ExecutionProgressEvent(runId, 40, "enrich", 1, 3, DateTimeOffset.UtcNow));
         this.monitor.ApplyCompleted(new ExecutionCompletedEvent(Guid.NewGuid(), Guid.NewGuid(), 900, DateTimeOffset.UtcNow));
 
-        var cut = this.RenderComponent<ExecutionMonitor>();
+        var cut = this.Render<ExecutionMonitor>();
 
         cut.WaitForAssertion(() =>
         {
@@ -66,7 +66,7 @@ public sealed class MonitorTests : TestContext
     {
         this.UseHandler(FakeHttpMessageHandler.Json("{}"));
 
-        var cut = this.RenderComponent<ExecutionMonitor>();
+        var cut = this.Render<ExecutionMonitor>();
 
         cut.WaitForAssertion(() => cut.Find("[data-testid=mode-polling]").Should().NotBeNull());
     }
@@ -78,12 +78,17 @@ public sealed class MonitorTests : TestContext
         var id = Guid.NewGuid();
         this.monitor.SeedFromList(new[] { new ExecutionDto(id, Guid.NewGuid(), "Running", DateTimeOffset.UtcNow, null, null) });
 
-        var cut = this.RenderComponent<ExecutionMonitor>();
+        var cut = this.Render<ExecutionMonitor>();
         cut.WaitForAssertion(() => cut.Find("[data-testid=row-open]"));
-        cut.Find("[data-testid=row-open]").Click();
 
+        // Flaked once under load ("nav.Uri … is too short"): a live re-render between finding the
+        // button and clicking it can swallow the click, so click and check together until it lands~
         var nav = this.Services.GetRequiredService<NavigationManager>();
-        nav.Uri.Should().EndWith($"/monitor/{id}");
+        cut.WaitForAssertion(() =>
+        {
+            cut.Find("[data-testid=row-open]").Click();
+            nav.Uri.Should().EndWith($"/monitor/{id}");
+        });
     }
 
     [Fact]
@@ -97,7 +102,7 @@ public sealed class MonitorTests : TestContext
         this.UseHandler(handler);
         this.monitor.SeedFromList(new[] { new ExecutionDto(id, Guid.NewGuid(), "Running", DateTimeOffset.UtcNow, null, null) });
 
-        var cut = this.RenderComponent<ExecutionMonitor>();
+        var cut = this.Render<ExecutionMonitor>();
         cut.WaitForAssertion(() => cut.Find("[data-testid=row-cancel]"));
         cut.Find("[data-testid=row-cancel]").Click();
 
@@ -111,7 +116,7 @@ public sealed class MonitorTests : TestContext
         var handler = FakeHttpMessageHandler.Json("{\"items\":[],\"totalCount\":0,\"page\":1,\"pageSize\":20,\"totalPages\":0}");
         this.UseHandler(handler);
 
-        var cut = this.RenderComponent<ExecutionMonitor>();
+        var cut = this.Render<ExecutionMonitor>();
         cut.WaitForAssertion(() => cut.Find("[data-testid=filter-apply]"));
 
         cut.Find("[data-testid=filter-workflow]").Input(wf.ToString());

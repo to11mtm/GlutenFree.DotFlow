@@ -15,6 +15,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Workflow.Modules.Abstractions;
 using Workflow.Modules.Builtin.Http;
+using Workflow.Modules.Builtin.Http.Resilience;
 using WireMock.RequestBuilders;
 using WireMock.ResponseBuilders;
 using WireMock.Server;
@@ -34,6 +35,8 @@ public sealed class HttpRetryTests : IDisposable
         _server = WireMockServer.Start();
         var sc = new ServiceCollection();
         sc.AddHttpModules();
+        // Stage 7.3: the outbound HTTP policy fails closed (PublicOnly) — these tests call WireMock on localhost.
+        sc.AddSingleton<Workflow.Core.Http.IOutboundHttpPolicyProvider>(Workflow.Core.Http.StaticOutboundHttpPolicyProvider.Unrestricted);
         _services = sc.BuildServiceProvider();
     }
 
@@ -132,6 +135,24 @@ public sealed class HttpRetryTests : IDisposable
     [Fact]
     public async Task Retry_ExponentialBackoff_DelaysIncrease()
     {
+        // The waits themselves, with the jitter pinned: random jitter can make two real waits short~
+        var config = HttpResiliencePipelineFactory.ParseFromProperties(
+            new Dictionary<string, object?> { ["retryCount"] = 3, ["retryDelaySeconds"] = 0.1, ["retryBackoff"] = "exponential" },
+            out _)!;
+        var clock = new RecordingClock();
+        var pipeline = new HttpResiliencePipelineFactory(clock, jitter: () => 0.5).GetOrBuild(config);
+
+        using var response = await pipeline.ExecuteAsync(
+            _ => ValueTask.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.InternalServerError)));
+
+        clock.Waits.Should().HaveCount(3).And.BeInAscendingOrder().And.OnlyHaveUniqueItems();
+        clock.Waits[0].Should().BeCloseTo(TimeSpan.FromMilliseconds(100), TimeSpan.FromMilliseconds(30), because: "the first wait is about retryDelaySeconds");
+        clock.Waits[2].Should().BeGreaterThan(clock.Waits[0] * 1.5, because: "the backoff is exponential");
+    }
+
+    [Fact]
+    public async Task Retry_ExponentialBackoff_RunsEveryAttempt()
+    {
         _server.Given(Request.Create().WithPath("/eb").UsingGet())
             .RespondWith(Response.Create().WithStatusCode(500));
 
@@ -146,10 +167,8 @@ public sealed class HttpRetryTests : IDisposable
         }), CancellationToken.None);
         sw.Stop();
 
-        // Exponential w/ initial 100ms: attempt1 → 100ms wait → attempt2 → ~200ms wait → attempt3
-        // With jitter (Polly's default), the total should be at least ~150ms but well under 5s
+        // The waits are jittered, so only their effect is checked here; their sizes are checked above~
         result.Outputs["attemptCount"].Should().Be(3);
-        sw.ElapsedMilliseconds.Should().BeGreaterThan(150, "exponential backoff should produce visible delays~");
         sw.ElapsedMilliseconds.Should().BeLessThan(5000, "but not crazy long for a 100ms initial delay~");
     }
 
@@ -344,5 +363,16 @@ public sealed class HttpRetryTests : IDisposable
     }
 
     #endregion
-}
 
+    /// <summary>A clock that notes every wait asked of it and ends it at once.</summary>
+    private sealed class RecordingClock : TimeProvider
+    {
+        public List<TimeSpan> Waits { get; } = new();
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            this.Waits.Add(dueTime);
+            return base.CreateTimer(callback, state, TimeSpan.Zero, period);
+        }
+    }
+}

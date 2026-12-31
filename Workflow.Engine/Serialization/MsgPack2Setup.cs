@@ -6,19 +6,16 @@
 using Akka.Actor;
 using Akka.Configuration;
 using MessagePack;
-using MessagePack.Resolvers;
 
 namespace Workflow.Engine.Serialization;
 
 /// <summary>
 /// Provides helper methods for configuring Akka.NET ActorSystem with
-/// MessagePack2 serialization and custom resolvers for LanguageExt types.
+/// MessagePack serialization for workflow messages and LanguageExt types.
 /// </summary>
 /// <remarks>
-/// CopilotNote: The Akka.Serialization.MessagePack2 package uses HOCON config
-/// for serializer bindings. For custom MessagePack options with our LanguageExt
-/// resolvers, we expose the options here for direct MessagePack serialization
-/// in tests and for any future custom serializer needs.
+/// CopilotNote: The HOCON binds workflow messages to <see cref="WorkflowMessagePackSerializer"/>.
+/// The same options are exposed here for direct MessagePack serialization.
 ///
 /// Usage for ActorSystem:
 /// <code>
@@ -38,22 +35,16 @@ public static class MsgPack2Setup
     /// Use this for direct MessagePack serialization outside of Akka.NET.
     /// </summary>
     /// <remarks>
-    /// CopilotNote: The resolver chain is:
-    /// 1. MyResolver - Generated resolver for workflow types with LanguageExt.
-    /// 2. ContractlessStandardResolver - Handles object? and dynamic types.
-    /// 3. StandardResolver - Handles primitives and common .NET types.
+    /// The contractless chain covers records without MessagePack attributes (the Core models) and
+    /// LanguageExt collections. MessagePack 4 treats data as untrusted by default.
     /// </remarks>
     public static MessagePackSerializerOptions WorkflowOptions { get; } =
-        MessagePackSerializerOptions.Standard
-            .WithResolver(CompositeResolver.Create(
-                MyResolver.Instance,
-                ContractlessStandardResolver.Instance,
-                StandardResolver.Instance))
-            .WithCompression(MessagePackCompression.Lz4BlockArray)
-            .WithSecurity(MessagePackSecurity.UntrustedData);
+        new MessagePackSerializerOptions(
+            new MessagePackFormatterResolver(MessagePackFormatterFactory.Default.WithContractless()))
+            .WithLz4BlockArray();
 
     /// <summary>
-    /// Gets the HOCON configuration string for Akka.NET serialization with MessagePack2.
+    /// Gets the HOCON configuration string for Akka.NET serialization with MessagePack.
     /// </summary>
     /// <returns>HOCON configuration string for Akka.NET serialization.</returns>
     public static string GetSerializationHocon()
@@ -62,7 +53,7 @@ public static class MsgPack2Setup
             akka {
                 actor {
                     serializers {
-                        messagepack = "Akka.Serialization.MessagePack.MsgPackSerializer, Akka.Serialization.MessagePack"
+                        messagepack = "Workflow.Engine.Serialization.WorkflowMessagePackSerializer, Workflow.Engine"
                     }
 
                     serialization-bindings {
@@ -75,13 +66,6 @@ public static class MsgPack2Setup
                         "Workflow.Core.Models.ConnectionDefinition, Workflow.Core" = messagepack
                         "Workflow.Core.Models.VariableDefinition, Workflow.Core" = messagepack
                         "Workflow.Core.Models.NodeExecutionState, Workflow.Core" = messagepack
-                    }
-
-                    serialization-settings {
-                        messagepack {
-                            # Enable LZ4 compression for better performance 🚀
-                            enable-lz4-compression = true
-                        }
                     }
                 }
             }

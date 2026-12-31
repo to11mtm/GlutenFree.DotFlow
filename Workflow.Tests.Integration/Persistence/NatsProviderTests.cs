@@ -5,6 +5,8 @@
 namespace Workflow.Tests.Integration.Persistence;
 
 using System;
+using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using FluentAssertions;
@@ -16,7 +18,7 @@ using Workflow.Persistence.Nats;
 using Xunit;
 
 /// <summary>
-/// ?? Phase 2.1.3 — Integration tests for the NATS KV persistence provider~ ???
+/// ?? Phase 2.1.3 ï¿½ Integration tests for the NATS KV persistence provider~ ???
 /// </summary>
 /// <remarks>
 /// CopilotNote: Requires Docker. Spins up one NATS container (with JetStream enabled)
@@ -79,9 +81,89 @@ public sealed class NatsProviderTests : IAsyncLifetime
     }
 
     [Fact]
-    public void Provider_Blobs_ShouldBeNull()
+    public void Provider_Blobs_ShouldBeWired()
     {
-        _provider.Blobs.Should().BeNull("NATS KV is not suitable for large blobs — use S3 instead~ ??");
+        // CopilotNote: Blobs live in the JetStream *Object Store*, not KV â€” KV would be the wrong
+        // tool for binaries, but the Object Store chunks them properly~
+        _provider.Blobs.Should().NotBeNull();
+    }
+
+    [Fact]
+    public async Task Blobs_PutGet_ShouldRoundTrip()
+    {
+        var key = $"nats-blob-{Guid.NewGuid():N}.txt";
+        var payload = "hello from the object store~"u8.ToArray();
+
+        var etag = await _provider.Blobs!.PutAsync(key, new MemoryStream(payload), "text/plain");
+        etag.Should().NotBeNullOrEmpty("the object digest doubles as an ETag~");
+
+        await using var stream = await _provider.Blobs.GetAsync(key);
+        stream.Should().NotBeNull();
+        using var ms = new MemoryStream();
+        await stream!.CopyToAsync(ms);
+        ms.ToArray().Should().Equal(payload);
+    }
+
+    [Fact]
+    public async Task Blobs_Get_ShouldReturnNull_WhenMissing()
+    {
+        var stream = await _provider.Blobs!.GetAsync($"absent-{Guid.NewGuid():N}");
+        stream.Should().BeNull("a missing key is not an exceptional condition~");
+    }
+
+    [Fact]
+    public async Task Blobs_Delete_ShouldReportWhetherItExisted()
+    {
+        var key = $"nats-blob-{Guid.NewGuid():N}";
+        await _provider.Blobs!.PutAsync(key, new MemoryStream("data"u8.ToArray()));
+
+        (await _provider.Blobs.ExistsAsync(key)).Should().BeTrue();
+        (await _provider.Blobs.DeleteAsync(key)).Should().BeTrue();
+        (await _provider.Blobs.ExistsAsync(key)).Should().BeFalse();
+        (await _provider.Blobs.DeleteAsync($"absent-{Guid.NewGuid():N}")).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task Blobs_List_ShouldFilterByPrefix()
+    {
+        var prefix = $"listing/{Guid.NewGuid():N}/";
+        await _provider.Blobs!.PutAsync(prefix + "a", new MemoryStream("aa"u8.ToArray()));
+        await _provider.Blobs.PutAsync(prefix + "b", new MemoryStream("bbb"u8.ToArray()));
+        await _provider.Blobs.PutAsync($"other/{Guid.NewGuid():N}", new MemoryStream("zz"u8.ToArray()));
+
+        var found = new List<string>();
+        await foreach (var info in _provider.Blobs.ListAsync(prefix))
+        {
+            found.Add(info.Key);
+            info.SizeBytes.Should().BeGreaterThan(0);
+        }
+
+        found.Should().BeEquivalentTo([prefix + "a", prefix + "b"]);
+    }
+
+    [Fact]
+    public async Task Blobs_List_ShouldNotIncludeDeletedObjects()
+    {
+        var prefix = $"tombstones/{Guid.NewGuid():N}/";
+        await _provider.Blobs!.PutAsync(prefix + "gone", new MemoryStream("x"u8.ToArray()));
+        await _provider.Blobs.DeleteAsync(prefix + "gone");
+
+        var found = new List<string>();
+        await foreach (var info in _provider.Blobs.ListAsync(prefix))
+        {
+            found.Add(info.Key);
+        }
+
+        // CopilotNote: the Object Store keeps a tombstone entry after delete â€” a sweep that
+        // "reclaimed" those would loop forever trying to delete what's already gone~
+        found.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Blobs_PresignedUrl_ShouldThrow()
+    {
+        var act = () => _provider.Blobs!.GeneratePresignedUrlAsync("any", TimeSpan.FromMinutes(1));
+        await act.Should().ThrowAsync<NotSupportedException>();
     }
 
     // -- Workflow CRUD ---------------------------------------------------------
@@ -109,6 +191,20 @@ public sealed class NatsProviderTests : IAsyncLifetime
 
         var retrieved = await _provider.Workflows.GetByIdAsync(id);
         retrieved!.Name.Should().Be("Updated");
+    }
+
+    [Fact]
+    public async Task Workflow_Revisions_AreChecked_NotIgnored()
+    {
+        // The rest is in NatsWorkflowRevisionTests.
+        var id = await _provider.Workflows.CreateAsync(MakeWorkflow("Revisions") with { Revision = 5 });
+
+        _provider.Workflows.SupportsRevisions.Should().BeTrue();
+        ((Workflow.Persistence.Abstractions.IPersistenceProvider)_provider).Audit.Should().BeNull("changes there can't be recorded in one transaction");
+        (await _provider.Workflows.GetByIdAsync(id))!.Revision.Should().Be(1);
+        var save = () => _provider.Workflows.UpdateAsync(id, MakeWorkflow("Changed") with { Revision = 5 });
+        await save.Should().ThrowAsync<Workflow.Persistence.Abstractions.WorkflowRevisionConflictException>();
+        (await _provider.Workflows.GetByIdAsync(id))!.Name.Should().Be("Revisions");
     }
 
     [Fact]
@@ -199,7 +295,7 @@ public sealed class NatsProviderTests : IAsyncLifetime
     [Fact]
     public async Task Workflow_OptimisticConcurrency_UpdateWithStaleDocument_ShouldSucceed()
     {
-        // CopilotNote: NATS KV is last-write-wins, not optimistic concurrency by default.
+        // Without a revision there is no check, so the last save wins.
         // This test validates that two sequential updates don't corrupt data~ ??
         var id = await _provider.Workflows.CreateAsync(MakeWorkflow("Concurrency"));
         await _provider.Workflows.UpdateAsync(id, MakeWorkflow("Updated-1") with { Id = id });
@@ -236,12 +332,13 @@ public sealed class NatsProviderTests : IAsyncLifetime
         var record = new ExecutionRecord(Guid.NewGuid(), Guid.NewGuid(), ExecutionState.Pending, DateTimeOffset.UtcNow);
         var id = await _provider.ExecutionHistory.CreateExecutionAsync(record);
 
-        await _provider.ExecutionHistory.UpdateExecutionStatusAsync(id, ExecutionState.Running);
+        (await _provider.ExecutionHistory.BeginExecutionAsync(
+            new ExecutionRecord(id, record.WorkflowId, ExecutionState.Running, DateTimeOffset.UtcNow, BeginToken: Guid.NewGuid()))).Should().BeTrue();
         var running = await _provider.ExecutionHistory.GetExecutionAsync(id);
         running!.State.Should().Be(ExecutionState.Running);
 
         var completedAt = DateTimeOffset.UtcNow;
-        await _provider.ExecutionHistory.UpdateExecutionStatusAsync(id, ExecutionState.Completed, completedAt);
+        await _provider.ExecutionHistory.EndExecutionAsync(id, ExecutionState.Completed, completedAt);
         var completed = await _provider.ExecutionHistory.GetExecutionAsync(id);
         completed!.State.Should().Be(ExecutionState.Completed);
         completed.CompletedAt.Should().BeCloseTo(completedAt, TimeSpan.FromSeconds(1));
@@ -262,6 +359,48 @@ public sealed class NatsProviderTests : IAsyncLifetime
 
         var nodes = await _provider.ExecutionHistory.GetNodeExecutionsAsync(executionId);
         nodes.Should().ContainSingle(n => n.NodeId == "node-1");
+    }
+
+    /// <summary>
+    /// A node that runs more than once in an execution â€” each loop iteration, each retry attempt â€”
+    /// keeps a row per run with that run's own inputs, iteration, scope metadata, state and error.
+    /// </summary>
+    [Fact]
+    public async Task Execution_RecordNode_SeveralRunsOfOneNode_KeepsARowPerRun()
+    {
+        var execId = Guid.NewGuid();
+        await _provider.ExecutionHistory.CreateExecutionAsync(
+            new ExecutionRecord(execId, Guid.NewGuid(), ExecutionState.Running, DateTimeOffset.UtcNow));
+        var t0 = DateTimeOffset.UtcNow;
+
+        NodeExecutionRecord Run(int iteration, NodeExecutionState state, int second, string? error = null)
+            => new(
+                ExecutionId: execId,
+                NodeId: "body",
+                State: state,
+                StartedAt: t0.AddSeconds(second),
+                CompletedAt: t0.AddSeconds(second),
+                Inputs: new Dictionary<string, object?> { ["item"] = $"item-{iteration}" },
+                Error: error,
+                Duration: TimeSpan.FromMilliseconds(5),
+                LoopId: "loop",
+                LoopIteration: iteration,
+                Metadata: new Dictionary<string, object?> { ["subGraphId"] = $"loop-iter-{iteration}", ["scopePath"] = $"loop#{iteration}" });
+
+        await _provider.ExecutionHistory.RecordNodeExecutionAsync(Run(1, NodeExecutionState.Completed, 1));
+        await _provider.ExecutionHistory.RecordNodeExecutionAsync(Run(2, NodeExecutionState.Failed, 2, "boom"));
+        await _provider.ExecutionHistory.RecordNodeExecutionAsync(Run(2, NodeExecutionState.Completed, 3));
+
+        var nodes = (await _provider.ExecutionHistory.GetNodeExecutionsAsync(execId)).OrderBy(n => n.StartedAt).ToList();
+
+        nodes.Should().HaveCount(3, "every run is its own row (each iteration, each retry attempt)");
+        nodes.Select(n => n.LoopIteration).Should().Equal(1, 2, 2);
+        nodes.Select(n => n.Inputs!["item"]?.ToString()).Should().Equal("item-1", "item-2", "item-2");
+        nodes.Select(n => n.State).Should().Equal(NodeExecutionState.Completed, NodeExecutionState.Failed, NodeExecutionState.Completed);
+        nodes[1].Error.Should().Be("boom", "the failed attempt keeps its error");
+        nodes.Should().OnlyContain(n => n.LoopId == "loop");
+        nodes.Select(n => n.Metadata!["scopePath"]?.ToString()).Should().Equal("loop#1", "loop#2", "loop#2");
+        nodes.Select(n => n.Metadata!["subGraphId"]?.ToString()).Should().Equal("loop-iter-1", "loop-iter-2", "loop-iter-2");
     }
 
     [Fact]
@@ -377,6 +516,29 @@ public sealed class NatsProviderTests : IAsyncLifetime
         result.Should().BeFalse();
     }
 
+    /// <summary>A run reads its stored variables with these calls, so what they miss, no run sees.</summary>
+    [Fact]
+    public async Task Variable_GetAll_OfOneScope_HasItsVariablesAndNoOthers()
+    {
+        var id = Guid.NewGuid();
+        var name = $"v{id:N}";
+        var scopes = new[] { VariableScope.Global, VariableScope.ForWorkflow(id), VariableScope.ForExecution(id) };
+        foreach (var scope in scopes)
+        {
+            await _provider.Variables.SetVariableAsync(scope, name, "old");
+            await _provider.Variables.SetVariableAsync(scope, name, scope.Kind.ToString());
+            await _provider.Variables.SetVariableAsync(scope, $"{name}.{scope.Kind}", "with a dot");
+        }
+
+        foreach (var scope in scopes)
+        {
+            var all = await _provider.Variables.GetAllVariablesAsync(scope);
+
+            all.Keys.Where(k => k.Contains(name)).Should().BeEquivalentTo(name, $"{name}.{scope.Kind}");
+            all[name]!.ToString().Should().Be(scope.Kind.ToString());
+        }
+    }
+
     [Fact]
     public async Task Variable_GetAll_ShouldIncludeNullValuedVariable()
     {
@@ -415,7 +577,7 @@ public sealed class NatsProviderTests : IAsyncLifetime
     [Fact]
     public async Task Variable_Watch_ShouldFireOnChange()
     {
-        // CopilotNote: Basic watch test — confirm that after Set, the updated value is immediately readable.
+        // CopilotNote: Basic watch test ï¿½ confirm that after Set, the updated value is immediately readable.
         // Full reactive watch (IAsyncEnumerable) is a more advanced usage~ ?
         var scope = VariableScope.ForExecution(Guid.NewGuid());
         var varName = $"watch_{Guid.NewGuid():N}";

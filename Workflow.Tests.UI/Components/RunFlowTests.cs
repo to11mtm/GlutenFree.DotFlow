@@ -23,7 +23,7 @@ using Xunit;
 /// <summary>
 /// 🧪 Phase 3.3.c.0 — Execute-from-designer + run-mode specs~ ✨.
 /// </summary>
-public sealed class RunFlowTests : TestContext
+public sealed class RunFlowTests : UiTestContext
 {
     private static readonly Guid WfId = Guid.NewGuid();
 
@@ -35,8 +35,9 @@ public sealed class RunFlowTests : TestContext
         this.Services.AddSingleton(new PaletteDragState());
         this.Services.AddSingleton(new DesignerClipboard());
         this.Services.AddSingleton(new Workflow.UI.Client.Scripts.State.ScriptStudioHandoff());
+        this.Services.AddSingleton(new Workflow.UI.Client.Linq.State.LinqStudioHandoff());
         this.Services.AddSingleton(new ApiClientOptions { BaseUrl = "http://localhost" });
-        this.Services.AddSingleton(sp => new RealTimeClient(sp.GetRequiredService<ApiClientOptions>(), sp.GetRequiredService<AuthState>()));
+        this.Services.AddSingleton(sp => new RealTimeClient(sp.GetRequiredService<ApiClientOptions>(), TestSession.For(sp.GetRequiredService<AuthState>())));
     }
 
     private static string J(object o) => JsonSerializer.Serialize(o, ApiHttp.Json);
@@ -72,13 +73,16 @@ public sealed class RunFlowTests : TestContext
         var client = handler.CreateClient();
         this.Services.AddSingleton(new WorkflowsClient(client));
         this.Services.AddSingleton(new ModulesClient(client));
+        this.Services.AddSingleton(new VariablesClient(client));
+        this.Services.AddSingleton(new Workflow.UI.Client.Designer.State.WorkflowImportHandoff());
+        this.Services.AddSingleton<Workflow.UI.Client.Services.IFileDownloader>(new NoopFileDownloader());
         this.Services.AddSingleton(new ExecutionsClient(client));
         return handler;
     }
 
     private IRenderedComponent<Designer> RenderLoaded()
     {
-        var cut = this.RenderComponent<Designer>(p => p.Add(x => x.Id, WfId.ToString()));
+        var cut = this.Render<Designer>(p => p.Add(x => x.Id, WfId.ToString()));
         cut.WaitForAssertion(() => cut.FindAll("[data-testid=run]").Should().NotBeEmpty());
         return cut;
     }
@@ -146,9 +150,57 @@ public sealed class RunFlowTests : TestContext
         var toasts = this.Services.GetRequiredService<ToastService>();
         var cut = this.RenderLoaded();
         cut.Find("[data-testid=run]").Click();
+        cut.Find("[data-testid=run-mode-json]").Click();
         cut.Find("[data-testid=run-inputs]").Change("{ not json");
         cut.Find("[data-testid=run-start]").Click();
 
         cut.WaitForAssertion(() => toasts.Toasts.Should().Contain(t => t.Message.Contains("valid JSON")));
+    }
+
+    [Fact]
+    public void Run_SendsTheChosenVariableWriteMode()
+    {
+        // V5.3: the API has always accepted variableWriteMode; the designer never sent it, so
+        // "do this run's writes persist?" had no answer in the UI.
+        string? posted = null;
+        var started = new ExecutionStartedDto(Guid.NewGuid(), "accepted");
+        var modules = new List<ModuleSummaryDto> { new("builtin.http.request", "HTTP", "HTTP", "d", "🌐", "1.0.0") };
+        var details = new ModuleDetailsDto("builtin.http.request", "HTTP", "HTTP", "d", "🌐", "1.0.0",
+            new ModuleSchemaDto(new(), new(), new()), new List<string>());
+
+        var handler = new FakeHttpMessageHandler(req =>
+        {
+            var path = req.RequestUri!.AbsolutePath;
+            if (path.EndsWith("/execute", StringComparison.Ordinal))
+            {
+                posted = req.Content!.ReadAsStringAsync().GetAwaiter().GetResult();
+            }
+
+            string body = path switch
+            {
+                "/api/v1/modules" => J(modules),
+                var p when p.StartsWith("/api/v1/modules/", StringComparison.Ordinal) => J(details),
+                var p when p.EndsWith("/execute", StringComparison.Ordinal) => J(started),
+                var p when p.StartsWith("/api/v1/workflows/", StringComparison.Ordinal) => J(Workflow()),
+                _ => "{}",
+            };
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body) };
+        });
+
+        var client = handler.CreateClient();
+        this.Services.AddSingleton(new WorkflowsClient(client));
+        this.Services.AddSingleton(new ModulesClient(client));
+        this.Services.AddSingleton(new VariablesClient(client));
+        this.Services.AddSingleton(new Workflow.UI.Client.Designer.State.WorkflowImportHandoff());
+        this.Services.AddSingleton<Workflow.UI.Client.Services.IFileDownloader>(new NoopFileDownloader());
+        this.Services.AddSingleton(new ExecutionsClient(client));
+
+        var cut = this.RenderLoaded();
+        cut.Find("[data-testid=run]").Click();
+        cut.Find("[data-testid=run-writemode]").Change("dual");
+        cut.Find("[data-testid=run-start]").Click();
+
+        cut.WaitForAssertion(() => posted.Should().NotBeNull());
+        posted.Should().Contain("dual");
     }
 }

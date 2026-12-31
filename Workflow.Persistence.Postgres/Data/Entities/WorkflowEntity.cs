@@ -58,6 +58,11 @@ public class WorkflowEntity
     [Nullable]
     public string[]? Tags { get; set; }
 
+    /// <summary>Gets or sets the number of the current revision.</summary>
+    [Column("revision")]
+    [NotNull]
+    public int Revision { get; set; } = 1;
+
     /// <summary>Gets or sets the metadata jsonb blob (nullable)~ 🗂️.</summary>
     [Column("metadata", DataType = DataType.BinaryJson)]
     [Nullable]
