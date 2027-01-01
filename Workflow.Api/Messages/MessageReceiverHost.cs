@@ -55,7 +55,7 @@ public sealed class MessageReceiverHost : BackgroundService
     private readonly MessageSourceService sourceService;
     private readonly MessageConnectionService connectionService;
     private readonly MessageKinds kinds;
-    private readonly MessageRouter router;
+    private readonly Func<MessageRouter> router;
     private readonly ILogger<MessageReceiverHost> logger;
     private readonly SemaphoreSlim changed = new(0);
 
@@ -69,7 +69,7 @@ public sealed class MessageReceiverHost : BackgroundService
     /// <param name="sourceService">Reads sources.</param>
     /// <param name="connectionService">Reads connections.</param>
     /// <param name="kinds">The kinds that there are.</param>
-    /// <param name="router">Deals with messages.</param>
+    /// <param name="router">Gets what deals with messages. Not before there is one: it needs the engine and the stores, and none of them may keep the server from starting.</param>
     /// <param name="logger">The logger.</param>
     public MessageReceiverHost(
         IMessageSourceStore sources,
@@ -77,7 +77,7 @@ public sealed class MessageReceiverHost : BackgroundService
         MessageSourceService sourceService,
         MessageConnectionService connectionService,
         MessageKinds kinds,
-        MessageRouter router,
+        Func<MessageRouter> router,
         ILogger<MessageReceiverHost> logger)
     {
         this.sources = sources;
@@ -316,7 +316,7 @@ public sealed class MessageReceiverHost : BackgroundService
         try
         {
             return await this.sources.GetAsync(source.Id, ct).ConfigureAwait(false) is { Enabled: true } now && now.Kind == source.Kind
-                ? (await this.router.HandleAsync(now, message, ct).ConfigureAwait(false)).Verdict
+                ? (await this.router().HandleAsync(now, message, ct).ConfigureAwait(false)).Verdict
                 : MessageVerdict.Later;
         }
         catch (Exception ex)

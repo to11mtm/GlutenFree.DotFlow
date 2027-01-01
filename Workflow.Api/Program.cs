@@ -417,6 +417,7 @@ if (persistenceProvider is not null)
             builder.Services.AddSingleton<Workflow.Modules.Abstractions.IQuestionSender, Workflow.Api.Messages.QuestionSender>();
 
             // After the engine's services: these are stopped the other way round, and messages need the engine.
+            builder.Services.AddSingleton<Func<Workflow.Api.Messages.MessageRouter>>(sp => sp.GetRequiredService<Workflow.Api.Messages.MessageRouter>);
             builder.Services.AddSingleton<Workflow.Api.Messages.MessageReceiverHost>();
             builder.Services.AddHostedService(sp => sp.GetRequiredService<Workflow.Api.Messages.MessageReceiverHost>());
         }
