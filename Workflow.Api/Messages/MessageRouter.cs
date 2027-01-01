@@ -50,6 +50,9 @@ public sealed record RuleCheck(string Kind, string Target, string Name, bool Fit
     /// <summary>Gets a value indicating whether an administrator has limited the source to other workflows.</summary>
     public bool Limited { get; init; }
 
+    /// <summary>Gets a value indicating whether the rule has an <c>only if</c> that says it is for this message.</summary>
+    public bool SaysSo { get; init; }
+
     /// <summary>Gets the reference that an answer has.</summary>
     public string? Reference { get; init; }
 
@@ -161,6 +164,13 @@ public sealed class MessageRouter
             }
         }
 
+        // One source can carry requests and answers. What has no reference is no answer, if it is something else. With nothing else it stays
+        // one, so that an answer whose reference got lost is noticed.
+        if (checks.Exists(c => c is { Kind: RuleCheck.Start, Fits: true }))
+        {
+            checks = checks.Select(c => c is { Kind: RuleCheck.Answer, Fits: true, Reference: null, SaysSo: false } ? c with { Fits = false, Problem = null } : c).ToList();
+        }
+
         return new MessagePlan(id, checks, ProblemOf(checks));
     }
 
@@ -253,7 +263,7 @@ public sealed class MessageRouter
         }
 
         var (said, problem) = await this.AskAsync(onlyIf, "only if", variables, ct).ConfigureAwait(false);
-        return check with { Fits = said == true, Problem = problem };
+        return check with { Fits = said == true, SaysSo = said == true, Problem = problem };
     }
 
     // Yes, no, or why it is neither.

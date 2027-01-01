@@ -154,6 +154,23 @@ public sealed class MessageApiTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task RequestsAndAnswers_CanShareASource()
+    {
+        var workflow = await this.CreateAsync(Workflow(
+            new[] { Node("m", "builtin.message", new { source = "bank", onlyIf = "body.kind === 'request'" }), Node("ask", "builtin.approval", new { type = "refund", question = "Refund {{m.body.amount}}?", deadline = "3d" }) },
+            new[] { Edge("m", "body", "ask") }));
+        (await this.SendAsync("bank", new { kind = "request", amount = 120 }, "r-1")).Should().Be((HttpStatusCode.Accepted, "started"));
+        var run = (await this.RunsAsync(workflow, 1)).Single();
+        await this.StateAsync(run, "Waiting");
+        (await this.SendAsync("bank", new { decision = "APPROVED" }, "a-0")).Should().Be((HttpStatusCode.Accepted, "setAside"), "an answer that lost its reference is noticed");
+
+        (await this.SendAsync("bank", new { reference = $"{run}/ask", decision = "APPROVED" }, "a-1")).Should().Be((HttpStatusCode.Accepted, "answered"));
+
+        await this.StateAsync(run, "Completed");
+        await this.RunsAsync(workflow, 1);
+    }
+
+    [Fact]
     public async Task AMistakeInARule_DoesNotMakeMessagesDisappear()
     {
         await this.CreateAsync(Started("orders", "body.order.total > 5"));
@@ -212,7 +229,7 @@ public sealed class MessageApiTests : IAsyncLifetime
         (reply.GetProperty("target").GetString(), reply.GetProperty("fits").GetBoolean(), reply.GetProperty("executionId").GetGuid(), reply.GetProperty("approved").GetBoolean()).Should().Be(("refund", true, run, false));
         answer.GetProperty("problem").ValueKind.Should().Be(JsonValueKind.Null);
         order.GetProperty("rules")[0].GetProperty("fits").GetBoolean().Should().BeTrue();
-        order.GetProperty("problem").GetString().Should().Contain("only if", "the answer rule takes everything");
+        (order.GetProperty("problem").ValueKind, order.GetProperty("rules")[1].GetProperty("fits").GetBoolean()).Should().Be((JsonValueKind.Null, false), "without a reference it is no answer");
         await this.RunsAsync(started, 0);
         await this.StateAsync(run, "Waiting");
         (await this.MessagesAsync("bank")).Should().BeEmpty();

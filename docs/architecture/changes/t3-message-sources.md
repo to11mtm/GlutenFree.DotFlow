@@ -62,6 +62,7 @@ A rule belongs to the type of wait, and says where things are in the message:
 | `answerFrom` | What the run gets. Without it, the whole body |
 
 - **The store checks it:** the rule gives the type the way `source:bank`, and only messages of that source can answer in this way.
+- **Requests and answers can share a source.** A message without a reference isn't taken for an answer if it starts a workflow, unless `onlyIf` says that it is one.
 - **All parts are expressions** in JavaScript over `body`, `headers` (names in lower case) and `query`. If a part of a message can be missing, write `body.order?.total`.
 - **A plain wait with a type** can be answered like this too, with the reference `run/step`.
 
