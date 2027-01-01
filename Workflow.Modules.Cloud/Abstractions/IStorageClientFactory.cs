@@ -1,4 +1,4 @@
-// <copyright file="IStorageClientFactory.cs" company="GlutenFree">
+﻿// <copyright file="IStorageClientFactory.cs" company="GlutenFree">
 // Copyright (c) GlutenFree. All rights reserved.
 // </copyright>
 
@@ -11,8 +11,8 @@ using Azure.Storage.Blobs;
 /// 🔌 Builds live cloud-storage SDK clients from named connections or inline credentials~ ☁️✨.
 /// </summary>
 /// <remarks>
-/// CopilotNote: Phase 2.5.b.0. The S3 path falls back to the default AWS credential chain when no
-/// explicit keys are supplied (Q6). Callers own client disposal~ 🧹.
+/// CopilotNote: Phase 2.5.b.0. Without keys, S3 uses the identity of the server (Q6). Only a named
+/// connection can take on a role, so authors can't choose one. Callers own client disposal~ 🧹.
 /// </remarks>
 public interface IStorageClientFactory
 {

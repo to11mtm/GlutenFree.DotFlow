@@ -1,4 +1,4 @@
-// <copyright file="DefaultStorageClientFactory.cs" company="GlutenFree">
+﻿// <copyright file="DefaultStorageClientFactory.cs" company="GlutenFree">
 // Copyright (c) GlutenFree. All rights reserved.
 // </copyright>
 
@@ -6,9 +6,9 @@ namespace Workflow.Modules.Cloud.Connections;
 
 using System;
 using Amazon;
-using Amazon.Runtime;
 using Amazon.S3;
 using Azure.Storage.Blobs;
+using Workflow.Aws;
 using Workflow.Modules.Cloud.Abstractions;
 
 /// <summary>
@@ -36,6 +36,7 @@ public sealed class DefaultStorageClientFactory : IStorageClientFactory
         string? region = null,
         string? serviceUrl = null)
     {
+        var signIn = new AwsSignIn { AccessKey = accessKey, SecretKey = secretKey };
         if (!string.IsNullOrWhiteSpace(connectionId))
         {
             if (!this.registry.TryGet(connectionId, out var descriptor))
@@ -48,8 +49,14 @@ public sealed class DefaultStorageClientFactory : IStorageClientFactory
                 throw new UnknownStorageKindException(descriptor.Kind);
             }
 
-            accessKey = descriptor.AccessKey;
-            secretKey = descriptor.SecretKey;
+            signIn = new AwsSignIn
+            {
+                Method = descriptor.SignIn,
+                AccessKey = descriptor.AccessKey,
+                SecretKey = descriptor.SecretKey,
+                RoleArn = descriptor.RoleArn,
+                ExternalId = descriptor.ExternalId,
+            };
             region = descriptor.Region;
             serviceUrl = descriptor.ServiceUrl;
         }
@@ -65,13 +72,15 @@ public sealed class DefaultStorageClientFactory : IStorageClientFactory
             config.RegionEndpoint = RegionEndpoint.GetBySystemName(region);
         }
 
-        // Q6 — explicit keys when supplied, else the default AWS credential chain~ 🔑
-        if (!string.IsNullOrWhiteSpace(accessKey) && !string.IsNullOrWhiteSpace(secretKey))
+        try
         {
-            return new AmazonS3Client(new BasicAWSCredentials(accessKey, secretKey), config);
+            return new AmazonS3Client(signIn.CreateCredentials(), config);
         }
-
-        return new AmazonS3Client(config);
+        catch (AwsSignInException ex)
+        {
+            var where = string.IsNullOrWhiteSpace(connectionId) ? "The S3 node" : $"Storage connection '{connectionId}'";
+            throw new CloudModuleException($"🪣 {where} can't sign in to AWS: {ex.Message}", ex);
+        }
     }
 
     /// <inheritdoc />
