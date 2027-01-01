@@ -227,11 +227,15 @@ public sealed class NatsMessageTests : IClassFixture<NatsFixture>, IAsyncLifetim
     {
         await this.stream.CreateOrUpdateConsumerAsync(this.name, new ConsumerConfig("careless") { AckPolicy = ConsumerConfigAckPolicy.None });
         await this.stream.CreateOrUpdateConsumerAsync(this.name, new ConsumerConfig("mine") { FilterSubject = this.name + ".old", MaxDeliver = 3, AckWait = TimeSpan.FromSeconds(7) });
+        await this.stream.CreateOrUpdateConsumerAsync(this.name, new ConsumerConfig("givesup") { FilterSubject = this.name + ".orders.>", MaxDeliver = 3 });
         await using var server = this.Start();
         await server.PutAsync("message-sources/careless", this.Source("careless"));
         await server.PutAsync("message-sources/mine", this.Source("mine"));
         await NatsServer.EventuallyAsync(async () => (await server.SourceAsync("careless")).Problem?.Contains("could be lost", StringComparison.Ordinal) == true, "it says why");
         await server.ListeningAsync("mine");
+        await server.PutAsync("message-sources/givesup", this.Source("givesup"));
+        await server.ListeningAsync("givesup");
+        (await this.ConsumerAsync("givesup")).Config.MaxDeliver.Should().Be(-1, "the last attempt could be one that failed");
         var config = (await this.ConsumerAsync("mine")).Config;
         (config.FilterSubject, config.MaxDeliver, config.AckWait).Should().Be(($"{this.name}.orders.>", -1, TimeSpan.FromSeconds(7)));
     }
