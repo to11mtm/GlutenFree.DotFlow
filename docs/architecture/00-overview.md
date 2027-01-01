@@ -20,7 +20,7 @@ DotFlow is a visual workflow engine on .NET 10:
 
 | | |
 | --- | --- |
-| Projects | 22 in `Workflow.sln`, plus `Workflow.Persistence.S3` outside it |
+| Projects | 27 in `Workflow.sln`, plus `Workflow.Persistence.S3` outside it |
 | Target | `net10.0` throughout |
 | Tests | ~2,400 xUnit/bUnit test methods in 3 suites |
 | Key libraries | Akka.NET 1.6 (beta), linq2db, Roslyn, Jint, MoonSharp, Polly, LanguageExt |
@@ -285,6 +285,8 @@ references 13 projects; only the highest-level ones are drawn.
 | Modules.Database.Linq | | | ● | ● | ● | ● | Microsoft.CodeAnalysis.CSharp (own Roslyn host) |
 | Modules.Cloud | ● | | | ● | | | AWSSDK.S3, Azure.Storage.Blobs |
 | Modules.Transform.Script | | | | ● | | ● | |
+| Messaging | | | | | | | none: what the host and the brokers have in common |
+| Messaging.Nats | | | | | | | Messaging, NATS.Net (JetStream) |
 | Scripting.Roslyn | | ● | ● | | | | Microsoft.CodeAnalysis.CSharp, Basic.Reference.Assemblies |
 | Scripting.Lua | | ● | | | | | MoonSharp |
 | Persistence.Sqlite | | | ● | | ● | | linq2db, FluentMigrator (16 migrations) |

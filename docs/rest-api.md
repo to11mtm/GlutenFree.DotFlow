@@ -352,7 +352,7 @@ More in [who may answer a wait](architecture/changes/t1-wait-types.md).
 ## Message sources (`/api/v1/message-sources`)
 
 `POST /messages/{source}` takes the signed messages of other systems. They start workflows or answer waits:
-[how it works, and what the sender hears](architecture/changes/t3-message-sources.md).
+[how it works, and what the sender hears](architecture/changes/t3-message-sources.md). Messages can also [come from NATS](architecture/changes/t4-nats.md).
 
 | Endpoint | Role | Purpose |
 | --- | --- | --- |
@@ -361,12 +361,34 @@ More in [who may answer a wait](architecture/changes/t1-wait-types.md).
 | `DELETE /message-sources/{id}?confirm=` | `Admin` | Delete one, with its messages |
 | `POST /message-sources/{id}/try` | `WorkflowWrite` | What `{ "body": …, "headers": … }` would do. Nothing happens |
 | `GET /message-sources/{id}/messages?setAside=` | `WorkflowWrite` | The last messages and what became of them |
+| `GET /message-sources/{id}/messages/{messageId}` | `WorkflowWrite` | One of them whole. The list leaves out a body of more than 1 MB |
 | `POST /message-sources/{id}/messages/{messageId}/retry` | `WorkflowExecute` | Send one through again that was set aside |
 | `DELETE /message-sources/{id}/messages/{messageId}` | `WorkflowWrite` | Forget one |
 
 ```json
 { "signature": "hmac-sha256", "secret": "…", "idFrom": null, "enabled": true, "workflows": null }
+{ "kind": "nats", "connection": "events", "stream": "ORDERS", "subject": "orders.>", "consumer": null, "startWith": "all" }
 ```
+
+- **`kind`** is `webhook` unless it says otherwise. The other settings depend on it, and `GET /message-kinds` (`WorkflowRead`) lists them.
+- **`address`** is only there for a webhook, and **`receiver`** (`state`, `since`, `problem`, `lastMessageAt`) only for a source that DotFlow listens to. It is the state on the server that answers.
+
+## Message connections (`/api/v1/message-connections`)
+
+How to reach a message broker. [More](architecture/changes/t4-nats.md#connections).
+
+| Endpoint | Role | Purpose |
+| --- | --- | --- |
+| `GET /message-connections` | `WorkflowRead` | The connections: name and kind, and for an `Admin` also the settings without secrets, `usedBySources` and `usedByWorkflows` |
+| `PUT /message-connections/{id}?confirm=` | `Admin` | Add or change one. Secrets that are left out stay, unless the address changes |
+| `DELETE /message-connections/{id}?confirm=` | `Admin` | Delete one |
+| `POST /message-connections/{id}/test` | `Admin` | Connect, and say what was found: `{ "works": true, "detail": "…" }` |
+
+```json
+{ "kind": "nats", "url": "nats://nats.example.com:4222", "signIn": "user", "user": "dotflow", "password": "…" }
+```
+
+One that is used gets `409` with `needsConfirmation` and `usedBy`. Repeat the request with `?confirm=true`.
 
 A change that somebody would notice gets `409` with `needsConfirmation` and `usedBy`.
 
@@ -482,7 +504,7 @@ A SignalR hub streams execution/node lifecycle events to subscribed clients in r
 | `GET /health`            | Component health report (`200` healthy / `503` unhealthy) |
 | `GET /health/ready`      | Readiness (persistence)                               |
 | `GET /health/live`       | Liveness (actor system)                               |
-| `GET /status`            | Provider + health, module count, active executions, uptime, version, completion notices that wait or were given up. With `Require=true`, only callers with `WorkflowRead` also get `spill`, `outboundHttp`, `dataProtection` and `cluster` |
+| `GET /status`            | Provider + health, module count, active executions, uptime, version, completion notices that wait or were given up. With `Require=true`, only callers with `WorkflowRead` also get `spill`, `outboundHttp`, `dataProtection`, `messageSources` and `cluster` |
 | `GET /metrics`           | Execution counters (Prometheus exporter → Phase 2.7.P2) |
 
 ---

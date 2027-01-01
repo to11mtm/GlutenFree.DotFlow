@@ -211,7 +211,7 @@ They replace T2 to T8 of plan 15's first draft.
 | T1 | Types, who may answer, API and UI. ✅ | Own UI answers |
 | T2 ✅ | The approval step, asking by HTTP or task service; own references, replacing, reminders, warnings; the template ([built](../changes/t2-approval-step.md), without *in line*) | Approvals in one step, over API and secret address |
 | T3 ✅ | Sources and rules ([built](../changes/t3-message-sources.md)), with webhooks: start once, and resume; *Try a message* | Other systems start and resume over HTTP |
-| T4 | NATS: listen and ask | |
+| T4 ✅ | NATS: listen and ask ([built](../changes/t4-nats.md)) | |
 | T5 | AWS sign-in without keys; SQS: listen and ask; SNS: ask | The whole example above |
 | | *The first version ends here* | |
 | T6 | Overriding, with a reason | |
