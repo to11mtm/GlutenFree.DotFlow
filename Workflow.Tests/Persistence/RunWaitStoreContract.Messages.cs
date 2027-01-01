@@ -21,6 +21,8 @@ public abstract partial class RunWaitStoreContract
 {
     private IMessageSourceStore Sources => this.Provider.MessageSources!;
 
+    private IMessageConnectionStore Connections => this.Provider.MessageConnections!;
+
     [Fact]
     public async Task ASource_IsSaved_ChangedAndDeleted_AndTheSettingsWin()
     {
@@ -44,6 +46,38 @@ public abstract partial class RunWaitStoreContract
         (await this.Sources.DeleteAsync(id, fromSettings: true)).Should().BeTrue();
         (await this.Sources.GetAsync(id)).Should().BeNull();
         (await this.MessagesAsync(id)).Should().BeEmpty("its messages went with it");
+    }
+
+    [Fact]
+    public async Task AConnection_IsSaved_ChangedAndDeleted_AndTheSettingsWin()
+    {
+        var id = "events-" + Guid.NewGuid().ToString("N");
+        var saved = new MessageConnection(id, "nats", new byte[] { 0, 255 });
+        (await this.Connections.GetAsync(id)).Should().BeNull();
+        (await this.Connections.SaveAsync(saved)).Should().BeTrue();
+        (await this.Connections.GetAsync(id)).Should().BeEquivalentTo(saved);
+        (await this.Connections.GetAsync(id.ToUpperInvariant())).Should().BeNull();
+
+        var changed = new MessageConnection(id, "aws", new byte[] { 7 });
+        (await this.Connections.SaveAsync(changed)).Should().BeTrue();
+        (await this.Connections.ListAsync()).Single(c => c.Id == id).Should().BeEquivalentTo(changed);
+
+        var fixedOne = changed with { FromSettings = true };
+        (await this.Connections.SaveAsync(fixedOne)).Should().BeTrue();
+        (await this.Connections.SaveAsync(saved)).Should().BeFalse("the settings have it now");
+        (await this.Connections.GetAsync(id)).Should().BeEquivalentTo(fixedOne);
+        (await this.Connections.DeleteAsync(id, fromSettings: false)).Should().BeFalse();
+        (await this.Connections.DeleteAsync(id, fromSettings: true)).Should().BeTrue();
+        (await this.Connections.ListAsync()).Should().NotContain(c => c.Id == id);
+    }
+
+    [Fact]
+    public async Task AConnectionThatSeveralServersAddAtOnce_IsThereOnce()
+    {
+        var id = "events-" + Guid.NewGuid().ToString("N");
+        var saved = await Task.WhenAll(Enumerable.Range(0, 8).Select(i => this.Connections.SaveAsync(new MessageConnection(id, "nats", new[] { (byte)i }, FromSettings: true))));
+        saved.Should().OnlyContain(s => s);
+        (await this.Connections.ListAsync()).Should().ContainSingle(c => c.Id == id);
     }
 
     [Fact]

@@ -104,6 +104,9 @@ public sealed class CompositePersistenceProvider : IPersistenceProvider
     /// <inheritdoc/>
     public IMessageSourceStore? MessageSources => _executionHistoryProvider.MessageSources;
 
+    /// <inheritdoc/>
+    public IMessageConnectionStore? MessageConnections => _executionHistoryProvider.MessageConnections;
+
     /// <inheritdoc />
     /// <remarks>Routed with execution history: ownership rows describe unfinished executions.</remarks>
     public IExecutionOwnershipStore? ExecutionOwnership => _executionHistoryProvider.ExecutionOwnership;

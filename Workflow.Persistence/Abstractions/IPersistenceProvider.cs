@@ -77,6 +77,9 @@ public interface IPersistenceProvider : IAsyncDisposable
     /// <summary>Gets the message sources; <c>null</c> when this provider keeps none.</summary>
     IMessageSourceStore? MessageSources => null;
 
+    /// <summary>Gets how to reach message brokers; <c>null</c>: this store keeps no connections. A store that keeps <see cref="MessageSources"/> keeps these too.</summary>
+    IMessageConnectionStore? MessageConnections => null;
+
     /// <summary>
     /// Initializes the provider: runs migrations, creates buckets, verifies connectivity~ .
     /// Must be called before using any repository.

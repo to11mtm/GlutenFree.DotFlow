@@ -71,6 +71,9 @@ public class WorkflowDataConnection : DataConnection, IDisposable, IAsyncDisposa
     /// <summary>Gets the <c>message_sources</c> table.</summary>
     public ITable<MessageSourceEntity> MessageSources => this.GetTable<MessageSourceEntity>();
 
+    /// <summary>Gets the connections to message brokers.</summary>
+    public ITable<MessageConnectionEntity> MessageConnections => this.GetTable<MessageConnectionEntity>();
+
     /// <summary>Gets the <c>source_messages</c> table.</summary>
     public ITable<SourceMessageEntity> SourceMessages => this.GetTable<SourceMessageEntity>();
 

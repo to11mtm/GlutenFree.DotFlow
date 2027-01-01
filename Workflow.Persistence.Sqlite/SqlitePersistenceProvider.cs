@@ -59,6 +59,7 @@ public sealed class SqlitePersistenceProvider : IPersistenceProvider
         RunWaits = new SqliteRunWaitStore(_factory);
         WaitTypes = new SqliteWaitTypeStore(_factory);
         MessageSources = new SqliteMessageSourceStore(_factory);
+        MessageConnections = new SqliteMessageConnectionStore(_factory);
         ExecutionOwnership = new SqliteExecutionOwnershipStore(_factory);
     }
 
@@ -101,6 +102,9 @@ public sealed class SqlitePersistenceProvider : IPersistenceProvider
 
     /// <inheritdoc/>
     public IMessageSourceStore? MessageSources { get; }
+
+    /// <inheritdoc/>
+    public IMessageConnectionStore? MessageConnections { get; }
 
     /// <inheritdoc />
     public IExecutionOwnershipStore? ExecutionOwnership { get; }
