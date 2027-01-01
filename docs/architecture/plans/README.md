@@ -28,8 +28,8 @@ decided and in progress; 15 is accepted and in progress.
 | [12d — Designer requirements](12d-designer-requirements.md) | what the process designer and the template designer have to do, by number, and how it is checked | Requirements |
 | [13 — Run groundwork](13-run-groundwork.md) | definition revisions, audit log, run record first, outputs, idempotent start, completion notices | Built |
 | [14 — Durable wait](14-durable-wait.md) | a node that waits for an answer or a deadline without using memory, through restarts and upgrades | Built (W1 to W6) |
-| [15 — Answer triggers](15-answer-triggers.md) | continuing a waiting run from a custom UI, a webhook, NATS, AWS or later a SQL table: types that say who may answer, keys, one answer service, listeners; why no broker is needed | Accepted; T0 to T3 built |
-| [15a — Approvals and triggers](15a-approvals-and-triggers.md) | one approval step instead of three; messages from webhooks, SQS/SNS, NATS and later SQL tables that start or resume a workflow; defaults and warnings | Accepted; T1 to T3 built |
+| [15 — Answer triggers](15-answer-triggers.md) | continuing a waiting run from a custom UI, a webhook, NATS, AWS or later a SQL table: types that say who may answer, keys, one answer service, listeners; why no broker is needed | Accepted; T0 to T4 built, T5 begun |
+| [15a — Approvals and triggers](15a-approvals-and-triggers.md) | one approval step instead of three; messages from webhooks, SQS/SNS, NATS and later SQL tables that start or resume a workflow; defaults and warnings | Accepted; T1 to T4 built, T5 begun |
 | [16 — SQL Server](16-sql-server.md) | a persistence provider for SQL Server: how locks, upserts, tags and text columns work there | Built |
 
 ## Coverage

@@ -1,6 +1,6 @@
 # Plan 15a: approvals, and messages that start or resume a workflow
 
-**Status:** accepted by the owner, 2026-12-30, with the suggested answers to all questions. T1 to T3 are built. The start rule became a *Message* step, so that it is visible in the workflow. It belongs to [plan 15](15-answer-triggers.md), and answers the owner's wish that
+**Status:** accepted by the owner, 2026-12-30, with the suggested answers to all questions. T1 to T4 are built, and the AWS sign-in of T5. The start rule became a *Message* step, so that it is visible in the workflow. It belongs to [plan 15](15-answer-triggers.md), and answers the owner's wish that
 messages (webhooks, SQS/SNS, NATS, rows in a SQL table) can start a workflow or resume it at an approval, and that this is easy to set up.
 
 ## The case it is made for
@@ -126,7 +126,7 @@ The same for every source:
 | --- | --- | --- | --- |
 | Webhook | one signed request | a header or field with the event's id | the reply `202` |
 | SQS, SNS | one message; an SNS envelope is unwrapped | SNS's or SQS's message id | deleting it from the queue |
-| NATS JetStream | one message | `Nats-Msg-Id`, otherwise its number in the stream | ack |
+| NATS JetStream | one message | `Nats-Msg-Id`, otherwise its stream, number and time | ack |
 | SQL table (later) | one row | its key | the row's state |
 
 ### What must not go wrong
@@ -159,7 +159,7 @@ A refund approval over SQS, from nothing:
   "id": "approve", "moduleId": "builtin.approval",
   "properties": {
     "type": "refund", "question": "Refund {{check.result.amount}} € to {{check.result.customer}}?",
-    "values": "{{check.result}}", "askBy": { "sqs": { "connection": "aws", "queue": "refunds" } }, "deadline": "3d"
+    "values": "{{check.result}}", "askBy": "sqs", "connection": "aws", "sendTo": "refunds", "deadline": "3d"
   }
 }
 ```
@@ -212,7 +212,7 @@ They replace T2 to T8 of plan 15's first draft.
 | T2 ✅ | The approval step, asking by HTTP or task service; own references, replacing, reminders, warnings; the template ([built](../changes/t2-approval-step.md), without *in line*) | Approvals in one step, over API and secret address |
 | T3 ✅ | Sources and rules ([built](../changes/t3-message-sources.md)), with webhooks: start once, and resume; *Try a message* | Other systems start and resume over HTTP |
 | T4 ✅ | NATS: listen and ask ([built](../changes/t4-nats.md)) | |
-| T5 | AWS sign-in without keys; SQS: listen and ask; SNS: ask | The whole example above |
+| T5 | AWS sign-in without keys ([built for S3](../changes/t5-aws-sign-in.md)). Then SQS: listen and ask; SNS: ask | The whole example above |
 | | *The first version ends here* | |
 | T6 | Overriding, with a reason | |
 | T7 | SQL table: listen and ask | Systems that only share a database |
