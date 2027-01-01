@@ -20,24 +20,30 @@ public sealed class QuestionSender : IQuestionSender
     private readonly IMessageConnectionStore store;
     private readonly MessageConnectionService connections;
     private readonly MessageKinds kinds;
+    private readonly IExecutionHistoryRepository history;
     private readonly ILogger<QuestionSender> logger;
 
     /// <summary>Initializes a new instance of the <see cref="QuestionSender"/> class.</summary>
     /// <param name="store">The connections.</param>
     /// <param name="connections">Reads connections.</param>
     /// <param name="kinds">The ways to ask.</param>
+    /// <param name="history">Says which workflow a run is of.</param>
     /// <param name="logger">The logger.</param>
-    public QuestionSender(IMessageConnectionStore store, MessageConnectionService connections, MessageKinds kinds, ILogger<QuestionSender> logger)
+    public QuestionSender(IMessageConnectionStore store, MessageConnectionService connections, MessageKinds kinds, IExecutionHistoryRepository history, ILogger<QuestionSender> logger)
     {
         this.store = store;
         this.connections = connections;
         this.kinds = kinds;
+        this.history = history;
         this.logger = logger;
     }
 
     /// <inheritdoc/>
-    public async Task<string?> ProblemOfAsync(string way, string connection, CancellationToken cancellationToken = default)
-        => (await this.FindAsync(way, connection, cancellationToken).ConfigureAwait(false)).Problem;
+    public async Task<string?> ProblemOfAsync(string way, string connection, Guid workflowId, CancellationToken cancellationToken = default)
+    {
+        var (_, found, problem) = await this.FindAsync(way, connection, cancellationToken).ConfigureAwait(false);
+        return problem ?? (MessageConnectionService.MayAsk(found!, workflowId) ? null : NotForIt(connection));
+    }
 
     /// <inheritdoc/>
     public async Task<string?> SendAsync(QuestionToSend question, CancellationToken cancellationToken = default)
@@ -51,7 +57,14 @@ public sealed class QuestionSender : IQuestionSender
                 return problem;
             }
 
-            if (this.connections.SettingsOf(connection!) is not { } settings)
+            // From the run's record, and only if it matters.
+            if (connection!.Workflows is not null
+                && (await this.history.GetExecutionSummaryAsync(question.ExecutionId, cancellationToken).ConfigureAwait(false) is not { } run || !MessageConnectionService.MayAsk(connection, run.WorkflowId)))
+            {
+                return NotForIt(question.Connection);
+            }
+
+            if (this.connections.SettingsOf(connection) is not { } settings)
             {
                 return $"The connection '{question.Connection}' can't be read any more. An administrator has to enter it again.";
             }
@@ -70,6 +83,8 @@ public sealed class QuestionSender : IQuestionSender
             return $"An unexpected error with the connection '{question.Connection}'. The server's log has more.";
         }
     }
+
+    private static string NotForIt(string connection) => $"An administrator has limited the message connection '{connection}' to other workflows.";
 
     private async Task<(IMessageSender? Sender, MessageConnection? Connection, string? Problem)> FindAsync(string way, string name, CancellationToken ct)
     {

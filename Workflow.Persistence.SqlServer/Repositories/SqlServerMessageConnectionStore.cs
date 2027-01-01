@@ -4,6 +4,7 @@
 
 namespace Workflow.Persistence.SqlServer.Repositories;
 
+using System.Text.Json;
 using LinqToDB;
 using LinqToDB.Async;
 using Workflow.Persistence.Abstractions;
@@ -55,26 +56,30 @@ public sealed class SqlServerMessageConnectionStore : IMessageConnectionStore
                 async db => await db.MessageConnections.Where(c => c.Id == id && c.FromSettings == fromSettings).DeleteAsync(token: ct).ConfigureAwait(false) > 0,
                 ct).ConfigureAwait(false);
 
-    private static MessageConnection ToConnection(MessageConnectionEntity c) => new(c.Id, c.Kind, c.Settings, c.FromSettings);
+    private static MessageConnection ToConnection(MessageConnectionEntity c) => new(
+        c.Id, c.Kind, c.Settings, c.FromSettings, c.Workflows is null ? null : JsonSerializer.Deserialize<Guid[]>(c.Workflows));
 
     // 0: there is none, or the settings have it and this one isn't from there.
     private static Task<int> ChangeAsync(WorkflowDataConnection db, MessageConnection connection, CancellationToken ct)
     {
         var fromSettings = connection.FromSettings;
+        var workflows = connection.Workflows is null ? null : JsonSerializer.Serialize(connection.Workflows);
         return db.MessageConnections
             .Where(c => c.Id == connection.Id && (!c.FromSettings || fromSettings))
             .Set(c => c.Kind, connection.Kind)
             .Set(c => c.Settings, connection.Settings)
             .Set(c => c.FromSettings, fromSettings)
+            .Set(c => c.Workflows, workflows)
             .UpdateAsync(token: ct);
     }
 
     private static Task<int> AddAsync(WorkflowDataConnection db, MessageConnection connection, CancellationToken ct)
     {
         var fromSettings = connection.FromSettings;
+        var workflows = connection.Workflows is null ? null : JsonSerializer.Serialize(connection.Workflows);
         return db.MessageConnections
             .Merge(MergeHint.OneAtATime)
-            .Using(db.SelectQuery(() => new MessageConnectionEntity { Id = connection.Id, Kind = connection.Kind, Settings = connection.Settings, FromSettings = fromSettings }))
+            .Using(db.SelectQuery(() => new MessageConnectionEntity { Id = connection.Id, Kind = connection.Kind, Settings = connection.Settings, FromSettings = fromSettings, Workflows = workflows }))
             .OnTargetKey()
             .InsertWhenNotMatched()
             .MergeAsync(ct);

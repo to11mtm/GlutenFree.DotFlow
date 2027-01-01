@@ -37,4 +37,5 @@ public interface IMessageConnectionStore
 /// <param name="Kind">What it is, such as <c>nats</c>.</param>
 /// <param name="Settings">The address and the credentials. Encrypt them.</param>
 /// <param name="FromSettings">Whether the server's settings define it. The UI can't change it then.</param>
-public sealed record MessageConnection(string Id, string Kind, byte[] Settings, bool FromSettings = false);
+/// <param name="Workflows">The workflows that may ask through it; <c>null</c>: all. Sources have a list of their own.</param>
+public sealed record MessageConnection(string Id, string Kind, byte[] Settings, bool FromSettings = false, IReadOnlyList<Guid>? Workflows = null);
