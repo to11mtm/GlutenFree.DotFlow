@@ -34,6 +34,7 @@ internal static class NatsLink
             Url = settings[NatsConnectionKind.Url]!,
             Name = name,
             AuthOpts = AuthOf(settings),
+            ConnectTimeout = TimeSpan.FromSeconds(10), // two are not enough where localhost is tried with IPv6 first, or far away
             HeaderEncoding = Encoding.UTF8, // a step's id can have any letters
         });
         try
