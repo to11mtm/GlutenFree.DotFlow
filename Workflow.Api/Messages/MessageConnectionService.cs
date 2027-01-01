@@ -95,6 +95,11 @@ public sealed class MessageConnectionService
             problems.Add($"The name needs {WaitTypeId.Rule}.");
         }
 
+        if (rules?.Workflows is { Count: > MessageSourceRules.MostWorkflows })
+        {
+            problems.Add($"A connection can name {MessageSourceRules.MostWorkflows} workflows.");
+        }
+
         if (kinds.Connection(rules?.Kind ?? string.Empty) is not { } kind)
         {
             problems.Add($"'{rules?.Kind}' is not a kind of connection. There is: {string.Join(", ", kinds.Connections.Select(k => k.Kind))}.");
@@ -104,6 +109,16 @@ public sealed class MessageConnectionService
         var (settings, wrong) = MessageKinds.Read(kind, kind.Fields, rules!.Settings, before);
         problems.AddRange(wrong);
         return (settings, problems);
+    }
+
+    /// <summary>Whether a workflow may ask through a connection.</summary>
+    /// <param name="connection">The connection.</param>
+    /// <param name="workflow">The workflow.</param>
+    /// <returns>Whether it may.</returns>
+    public static bool MayAsk(MessageConnection connection, Guid workflow)
+    {
+        ArgumentNullException.ThrowIfNull(connection);
+        return connection.Workflows is not { } allowed || allowed.Contains(workflow);
     }
 
     /// <summary>Reads the settings of a connection, with its credentials.</summary>
@@ -179,18 +194,24 @@ public sealed class MessageConnectionService
             return (SourceChange.Done, null, problems);
         }
 
-        if (settings!.IsSameAs(known))
+        var connection = this.ToConnection(id, rules, settings!, fromSettings: false);
+        var sameSettings = settings!.IsSameAs(known);
+        if (sameSettings && SameWorkflows(before!, connection))
         {
             return (SourceChange.Done, null, problems);
         }
 
-        // Any change can stop what goes through it.
-        if (!confirmed && before is not null && await this.UseOfAsync(id, ct).ConfigureAwait(false) is { Any: true } use)
+        if (!confirmed && before is not null)
         {
-            return (SourceChange.NeedsConfirmation, use, Array.Empty<string>());
+            // Other settings can stop all that goes through it, and a list of workflows only the questions of others.
+            var use = await this.UseOfAsync(id, ct).ConfigureAwait(false);
+            var affected = sameSettings ? new ConnectionUse(Array.Empty<string>(), use.Workflows.Where(w => MayAsk(before, w.Id) && !MayAsk(connection, w.Id)).ToList()) : use;
+            if (affected.Any)
+            {
+                return (SourceChange.NeedsConfirmation, affected, Array.Empty<string>());
+            }
         }
 
-        var connection = this.ToConnection(id, rules.Kind!, settings, fromSettings: false);
         await this.RecordAsync(AuditActions.MessageConnectionSave, connection, change, ct).ConfigureAwait(false);
         return (await this.store.SaveAsync(connection, ct).ConfigureAwait(false) ? SourceChange.Done : SourceChange.Locked, null, Array.Empty<string>());
     }
@@ -235,7 +256,8 @@ public sealed class MessageConnectionService
         {
             var settings = Read(id, rules, this.kinds, null).Settings!;
             var before = stored.GetValueOrDefault(id);
-            if (before is { FromSettings: true } && before.Kind == rules.Kind && settings.IsSameAs(this.SettingsOf(before)))
+            var connection = this.ToConnection(id, rules, settings, fromSettings: true);
+            if (before is { FromSettings: true } && before.Kind == rules.Kind && SameWorkflows(before, connection) && settings.IsSameAs(this.SettingsOf(before)))
             {
                 continue;
             }
@@ -245,7 +267,6 @@ public sealed class MessageConnectionService
                 this.logger.LogWarning("The message connection {Connection} is in the server's settings now, and replaces the one that was saved", id);
             }
 
-            var connection = this.ToConnection(id, rules.Kind!, settings, fromSettings: true);
             await this.RecordAsync(AuditActions.MessageConnectionSave, connection, change, ct).ConfigureAwait(false);
             await this.store.SaveAsync(connection, ct).ConfigureAwait(false);
         }
@@ -258,8 +279,11 @@ public sealed class MessageConnectionService
         }
     }
 
-    private MessageConnection ToConnection(string id, string kind, KindSettings settings, bool fromSettings)
-        => new(id, kind, this.protector.Protect(settings.ToJson()), fromSettings);
+    private static bool SameWorkflows(MessageConnection a, MessageConnection b)
+        => a.Workflows is null ? b.Workflows is null : b.Workflows is not null && a.Workflows.ToHashSet().SetEquals(b.Workflows);
+
+    private MessageConnection ToConnection(string id, MessageConnectionRules rules, KindSettings settings, bool fromSettings)
+        => new(id, rules.Kind!, this.protector.Protect(settings.ToJson()), fromSettings, rules.Workflows is { Count: > 0 } allowed ? allowed.Distinct().ToList() : null);
 
     private async Task RecordAsync(string action, MessageConnection connection, ChangeContext change, CancellationToken ct)
     {
@@ -269,7 +293,7 @@ public sealed class MessageConnectionService
             return;
         }
 
-        var details = new Dictionary<string, string> { ["messageConnection"] = connection.Id, ["kind"] = connection.Kind };
+        var details = new Dictionary<string, string> { ["messageConnection"] = connection.Id, ["kind"] = connection.Kind, ["workflows"] = connection.Workflows is null ? "all" : string.Join(", ", connection.Workflows) };
         if (this.kinds.Connection(connection.Kind) is { } kind)
         {
             foreach (var (name, value) in MessageKinds.Visible(kind.Fields, this.SettingsOf(connection)))

@@ -72,6 +72,7 @@ public static class MessageConnectionEndpoints
         return new MessageConnectionDto(connection.Id, connection.Kind, connection.FromSettings)
         {
             Unreadable = settings is null,
+            Workflows = connection.Workflows,
             UsedBySources = use?.Sources,
             UsedByWorkflows = use?.Workflows.Select(w => new MessageSourceWorkflowDto(w.Id, w.Name)).ToList(),
             Settings = http.RequestServices.GetRequiredService<MessageKinds>().Connection(connection.Kind) is { } kind ? MessageKinds.Visible(kind.Fields, settings) : new(),
@@ -93,7 +94,7 @@ public static class MessageConnectionEndpoints
 
         if (change != SourceChange.Done)
         {
-            return Refuse(change, id, affected, "With a mistake in it, their messages and questions would stop.");
+            return Refuse(change, id, affected, "Their messages or questions could stop.");
         }
 
         http.RequestServices.GetService<MessageReceiverHost>()?.LookNow();

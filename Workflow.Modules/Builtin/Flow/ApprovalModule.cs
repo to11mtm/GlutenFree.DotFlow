@@ -444,7 +444,7 @@ public sealed class ApprovalModule : IWorkflowModule
         string Part(string name) => request.GetProperty(name).GetString()!;
         if (request.TryGetProperty(AskByProperty, out var way))
         {
-            return SendAsync(services, new QuestionToSend(way.GetString()!, Part(ConnectionProperty), Part(SendToProperty), Part(IdProperty), request.GetProperty(BodyProperty)), cancellationToken);
+            return SendAsync(services, new QuestionToSend(way.GetString()!, Part(ConnectionProperty), Part(SendToProperty), Part(IdProperty), request.GetProperty(BodyProperty), executionId), cancellationToken);
         }
 
         return this.SendAsync(
@@ -481,7 +481,7 @@ public sealed class ApprovalModule : IWorkflowModule
     private static async Task<string?> AskThroughConnectionAsync(
         ModuleExecutionContext context, IApprovals approvals, string way, Dictionary<string, object?> message, CancellationToken cancellationToken)
     {
-        var question = new QuestionToSend(way, Text(context.Properties, ConnectionProperty)!, Text(context.Properties, SendToProperty)!, ReferenceOf(context), message);
+        var question = new QuestionToSend(way, Text(context.Properties, ConnectionProperty)!, Text(context.Properties, SendToProperty)!, ReferenceOf(context), message, context.ExecutionId);
         var problem = await SendAsync(context.Services, question, cancellationToken).ConfigureAwait(false);
         if (problem is null && Text(context.Properties, RemindAfterProperty) is { } after)
         {

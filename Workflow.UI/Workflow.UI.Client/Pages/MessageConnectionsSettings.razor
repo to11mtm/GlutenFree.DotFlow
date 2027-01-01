@@ -47,6 +47,10 @@
                         }
                         <div class="df-field-help" data-testid="mc-settings-@connection.Id">@KindOf(connection.Kind)?.Describe(connection.Settings)</div>
                         <div class="df-field-help" data-testid="mc-use-@connection.Id">@Use(connection)</div>
+                        @if (connection.Workflows is { } allowed)
+                        {
+                            <div class="df-field-help" data-testid="mc-limit-@connection.Id">🔒 Only @(allowed.Count == 1 ? "1 workflow" : $"{allowed.Count} workflows") may ask through it</div>
+                        }
                         @if (connection.Unreadable)
                         {
                             <div class="df-field-error">⚠ Its settings can't be read any more. Enter them again.</div>
@@ -111,6 +115,7 @@
     private string id = string.Empty;
     private MessageKindDto kind = null!;
     private Dictionary<string, string?> values = new();
+    private string workflows = string.Empty;
     private Question? asking;
 
     private RenderFragment Form => @<div data-testid="mc-form">
@@ -127,6 +132,9 @@
             </select>
         }
         <KindFields Kind="kind" Values="values" IsNew="@(editing == string.Empty)" Prefix="mc" />
+        <label class="df-label" for="mc-workflows">Workflows that may ask through it, by id, one per line (empty: all)</label>
+        <textarea class="df-textarea" id="mc-workflows" rows="2" data-testid="mc-workflows" @bind="workflows"></textarea>
+        <div class="df-field-help">For approvals. Which workflows its messages may start, is set at each <a href="/settings/message-sources">source</a>.</div>
         @if (error is not null)
         {
             <div class="df-field-error" data-testid="mc-error">⚠ @error</div>
@@ -213,6 +221,7 @@
         this.id = connection?.Id ?? string.Empty;
         this.kind = this.KindOf(connection?.Kind ?? string.Empty) ?? this.kinds!.Connections[0];
         this.values = KindFields.Begin(this.kind, connection?.Settings);
+        this.workflows = string.Join('\n', connection?.Workflows ?? new());
     }
 
     private void Choose(string? name)
@@ -244,7 +253,15 @@
             return;
         }
 
+        var allowed = this.workflows.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).Select(l => Guid.TryParse(l, out var one) ? one : Guid.Empty).ToList();
+        if (allowed.Contains(Guid.Empty))
+        {
+            this.error = "A workflow's id looks like 0198c0de-….  It is in the address of its designer.";
+            return;
+        }
+
         var input = KindFields.ToInput(this.kind, this.values);
+        input["workflows"] = allowed.Count == 0 ? null : allowed;
         if (await this.ChangeAsync(name, delete: false, () => this.Client.SaveAsync(name, input, confirmed), $"Saved '{name}'"))
         {
             // Whoever has just entered it wants to know whether it works.

@@ -52,7 +52,7 @@ public abstract partial class RunWaitStoreContract
     public async Task AConnection_IsSaved_ChangedAndDeleted_AndTheSettingsWin()
     {
         var id = "events-" + Guid.NewGuid().ToString("N");
-        var saved = new MessageConnection(id, "nats", new byte[] { 0, 255 });
+        var saved = new MessageConnection(id, "nats", new byte[] { 0, 255 }, Workflows: new[] { Guid.NewGuid(), Guid.NewGuid() });
         (await this.Connections.GetAsync(id)).Should().BeNull();
         (await this.Connections.SaveAsync(saved)).Should().BeTrue();
         (await this.Connections.GetAsync(id)).Should().BeEquivalentTo(saved);

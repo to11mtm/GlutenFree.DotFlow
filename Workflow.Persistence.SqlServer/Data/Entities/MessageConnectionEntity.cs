@@ -26,6 +26,11 @@ public class MessageConnectionEntity
     [NotNull]
     public byte[] Settings { get; set; } = System.Array.Empty<byte>();
 
+    /// <summary>Gets or sets the workflows that may ask through it, as a JSON list; null: all.</summary>
+    [Column("workflows")]
+    [Nullable]
+    public string? Workflows { get; set; }
+
     /// <summary>Gets or sets whether the server's settings define it.</summary>
     [Column("from_settings")]
     [NotNull]

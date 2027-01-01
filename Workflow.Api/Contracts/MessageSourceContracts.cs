@@ -57,6 +57,9 @@ public sealed record MessageConnectionDto(string Id, string Kind, bool Locked)
     /// <summary>Gets a value indicating whether its settings can't be decrypted any more, so that it doesn't work.</summary>
     public bool Unreadable { get; init; }
 
+    /// <summary>Gets the workflows that may ask through it; null: all, or the caller is no administrator.</summary>
+    public IReadOnlyList<Guid>? Workflows { get; init; }
+
     /// <summary>Gets the sources whose messages come through it. Only for administrators who ask with <c>use=true</c>.</summary>
     public IReadOnlyList<string>? UsedBySources { get; init; }
 

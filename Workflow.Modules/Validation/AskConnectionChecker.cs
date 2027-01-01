@@ -36,7 +36,7 @@ public static class AskConnectionChecker
             {
                 var problem = sender is null
                     ? "This server's store keeps no message connections. That needs SQLite, Postgres or SQL Server for the run history."
-                    : await sender.ProblemOfAsync(ApprovalModule.AskByOf(node), connection, cancellationToken).ConfigureAwait(false);
+                    : await sender.ProblemOfAsync(ApprovalModule.AskByOf(node), connection, workflow.Id, cancellationToken).ConfigureAwait(false);
                 if (problem is not null)
                 {
                     warnings.Add(new ValidationWarning(Code, $"Approval '{node.Id}' can't ask: {problem}", node.Id));

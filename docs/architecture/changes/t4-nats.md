@@ -38,6 +38,7 @@ Under Settings → Message connections, or in the server's settings:
 - **Each secret can come from a file:** `PasswordFile`, `TokenFile`, `CredentialsFile`, and `SecretFile` for a webhook. Only in the server's settings.
 - **The settings win** over a saved connection of the same name, and are locked in the UI. A wrong setting, also a misspelt name, stops the server when it starts.
 - **Changing or deleting one that is used** asks first, and names the sources and workflows. Every change is in the audit log.
+- **`Workflows`** limits which workflows may ask through it, by id. Without it, all may. Which workflows its messages may start is set at the source.
 - **Test** connects and says what it found. After saving, the page does that by itself.
 
 ## NATS as a source
@@ -93,7 +94,8 @@ sequenceDiagram
 - **The answer** comes over `answerTo`, the API, or a source and an [answer rule](t3-message-sources.md#answering-a-wait) of the type.
 - **Use one subject for questions and another for answers.** A source that also gets the questions would set each of them aside.
 - **`remindAfter` works too.** The second message has the same `id` in its body, but another `Nats-Msg-Id`; NATS would drop it as a copy otherwise.
-- **Every author can ask through every connection,** to each subject that its user may publish to. Give the user only the rights that are needed.
+- **Every author can ask through every connection,** unless an administrator limits it to certain workflows. Any subject that its user may publish to can be used, so give the user only the rights that are needed.
+- **The limit counts when a question is sent,** also for the second one. A workflow that isn't on the list can be saved, with a warning, but its run fails at the approval.
 
 ## When NATS is away
 
@@ -137,7 +139,7 @@ flowchart TD
 
 ## What is stored
 
-Table `message_connections`: migration 22 for SQLite, 21 for Postgres, 7 for SQL Server. Sources that were saved before are read as they are.
+Table `message_connections`: migrations 22 and 23 for SQLite, 21 and 22 for Postgres, 7 and 8 for SQL Server. Sources that were saved before are read as they are.
 
 **Upgrade every server before you change a source.** An older one listens to nothing, and can't read what a newer one has saved: it refuses the messages of such a webhook with `401`.
 

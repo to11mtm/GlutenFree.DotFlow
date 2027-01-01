@@ -4,6 +4,7 @@
 
 namespace Workflow.Modules.Abstractions;
 
+using System;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -13,9 +14,10 @@ public interface IQuestionSender
     /// <summary>Says why a connection can't be used to ask.</summary>
     /// <param name="way">How to ask, such as <c>nats</c>.</param>
     /// <param name="connection">The connection's name.</param>
+    /// <param name="workflowId">The workflow that asks.</param>
     /// <param name="cancellationToken">Cancels the call.</param>
     /// <returns>The reason; <c>null</c> when it can.</returns>
-    Task<string?> ProblemOfAsync(string way, string connection, CancellationToken cancellationToken = default);
+    Task<string?> ProblemOfAsync(string way, string connection, Guid workflowId, CancellationToken cancellationToken = default);
 
     /// <summary>Sends a question, and waits until the broker has it for good.</summary>
     /// <param name="question">The question.</param>
@@ -30,4 +32,5 @@ public interface IQuestionSender
 /// <param name="To">Where to, such as a subject or a queue.</param>
 /// <param name="Id">The message's id, by which a broker can notice that it came twice.</param>
 /// <param name="Body">What to send. It becomes JSON.</param>
-public sealed record QuestionToSend(string Way, string Connection, string To, string Id, object Body);
+/// <param name="ExecutionId">The run that asks. A connection can be limited to certain workflows.</param>
+public sealed record QuestionToSend(string Way, string Connection, string To, string Id, object Body, Guid ExecutionId);

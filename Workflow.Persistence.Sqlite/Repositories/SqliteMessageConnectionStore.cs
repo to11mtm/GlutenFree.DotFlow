@@ -4,6 +4,7 @@
 
 namespace Workflow.Persistence.Sqlite.Repositories;
 
+using System.Text.Json;
 using LinqToDB;
 using LinqToDB.Async;
 using Workflow.Persistence.Abstractions;
@@ -55,25 +56,29 @@ public sealed class SqliteMessageConnectionStore : IMessageConnectionStore
         return await db.MessageConnections.Where(c => c.Id == id && c.FromSettings == settings).DeleteAsync(token: ct).ConfigureAwait(false) > 0;
     }
 
-    private static MessageConnection ToConnection(MessageConnectionEntity c) => new(c.Id, c.Kind, c.Settings, c.FromSettings == 1);
+    private static MessageConnection ToConnection(MessageConnectionEntity c) => new(
+        c.Id, c.Kind, c.Settings, c.FromSettings == 1, c.Workflows is null ? null : JsonSerializer.Deserialize<Guid[]>(c.Workflows));
 
     // 0: there is none, or the settings have it and this one isn't from there.
     private static Task<int> ChangeAsync(WorkflowDataConnection db, MessageConnection connection, CancellationToken ct)
     {
         var fromSettings = connection.FromSettings ? 1 : 0;
+        var workflows = connection.Workflows is null ? null : JsonSerializer.Serialize(connection.Workflows);
         return db.MessageConnections
             .Where(c => c.Id == connection.Id && (c.FromSettings == 0 || fromSettings == 1))
             .Set(c => c.Kind, connection.Kind)
             .Set(c => c.Settings, connection.Settings)
             .Set(c => c.FromSettings, fromSettings)
+            .Set(c => c.Workflows, workflows)
             .UpdateAsync(token: ct);
     }
 
     private static Task<int> AddAsync(WorkflowDataConnection db, MessageConnection connection, CancellationToken ct)
     {
         var fromSettings = connection.FromSettings ? 1 : 0;
+        var workflows = connection.Workflows is null ? null : JsonSerializer.Serialize(connection.Workflows);
         return db.MessageConnections.InsertOrUpdateAsync(
-            () => new MessageConnectionEntity { Id = connection.Id, Kind = connection.Kind, Settings = connection.Settings, FromSettings = fromSettings },
+            () => new MessageConnectionEntity { Id = connection.Id, Kind = connection.Kind, Settings = connection.Settings, FromSettings = fromSettings, Workflows = workflows },
             null,
             ct); // without an update: ON CONFLICT DO NOTHING
     }

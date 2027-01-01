@@ -48,7 +48,7 @@ public sealed class MessageSourceOptions
             section.Bind(rules);
             if (kinds.Connection(rules.Kind ?? string.Empty) is { } kind)
             {
-                rules.Settings = SettingsOf(section, kind.Fields, nameof(MessageConnectionRules.Kind));
+                rules.Settings = SettingsOf(section, kind.Fields, nameof(MessageConnectionRules.Kind), nameof(MessageConnectionRules.Workflows));
             }
 
             ThrowIf(section, MessageConnectionService.Read(section.Key, rules, kinds, null).Problems);
@@ -122,7 +122,8 @@ public sealed class MessageSourceRules
     /// <summary>The longest expression.</summary>
     public const int MaxExpression = 1000;
 
-    private const int MostWorkflows = 200;
+    /// <summary>The most workflows that a source or a connection can name.</summary>
+    public const int MostWorkflows = 200;
 
     /// <summary>Gets or sets what it is.</summary>
     public string Kind { get; set; } = WebhookSignatures.Kind;
@@ -159,6 +160,9 @@ public sealed class MessageConnectionRules
 {
     /// <summary>Gets or sets what it is, such as <c>nats</c>.</summary>
     public string? Kind { get; set; }
+
+    /// <summary>Gets or sets the workflows that may ask through it; none: all.</summary>
+    public List<Guid>? Workflows { get; set; }
 
     /// <summary>Gets or sets the settings that its kind has. They stand beside the kind.</summary>
     [JsonExtensionData]

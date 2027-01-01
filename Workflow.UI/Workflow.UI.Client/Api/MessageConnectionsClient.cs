@@ -40,7 +40,7 @@ public sealed class MessageConnectionsClient
 
     /// <summary>Adds or changes a connection (Admin). Throws with <see cref="ApiError.NeedsConfirmation"/> when somebody uses it.</summary>
     /// <param name="id">Its name.</param>
-    /// <param name="connection">Its kind and its settings by name. Without a secret, the one from before stays.</param>
+    /// <param name="connection">Its kind, its settings by name, and <c>workflows</c>. Without a secret, the one from before stays.</param>
     /// <param name="confirmed">Whether the user has confirmed.</param>
     /// <param name="ct">Cancellation token.</param>
     /// <returns>A task.</returns>
@@ -72,8 +72,9 @@ public sealed class MessageConnectionsClient
 /// <param name="Unreadable">Whether its settings can't be read any more.</param>
 /// <param name="UsedBySources">The sources that use it; null: only an administrator sees that.</param>
 /// <param name="UsedByWorkflows">The workflows that ask through it; null: only an administrator sees that.</param>
+/// <param name="Workflows">The workflows that may ask through it; null: all, or only an administrator sees that.</param>
 public sealed record MessageConnectionDto(
-    string Id, string Kind, bool Locked, bool Unreadable = false, List<string>? UsedBySources = null, List<MessageSourceWorkflowDto>? UsedByWorkflows = null)
+    string Id, string Kind, bool Locked, bool Unreadable = false, List<string>? UsedBySources = null, List<MessageSourceWorkflowDto>? UsedByWorkflows = null, List<Guid>? Workflows = null)
 {
     /// <summary>Gets the settings of its kind, without secrets.</summary>
     [JsonExtensionData]

@@ -370,6 +370,34 @@ public sealed class MessageReceiverTests : IAsyncLifetime
         }
     }
 
+    [Fact]
+    public async Task AConnectionCanBeLimited_ToTheWorkflowsThatMayAsk()
+    {
+        object Limited(params Guid[] workflows) => new { kind = "post", address = "post://one", password = Password, workflows };
+        await this.SaveAsync("wait-types/refund", new { });
+        await this.SaveAsync("message-connections/events", Connection());
+        var (mine, other) = (await this.CreateAsync(Asks(new { askBy = "nats", connection = "events", sendTo = "box", remindAfter = "3s" })), await this.CreateAsync(Asks(new { askBy = "nats", connection = "events", sendTo = "box" })));
+
+        var asked = await this.admin.PutAsJsonAsync("/api/v1/message-connections/events", Limited(mine));
+        asked.StatusCode.Should().Be(HttpStatusCode.Conflict);
+        (await asked.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("usedBy").GetArrayLength().Should().Be(1, "only the other one is affected");
+        await this.SaveAsync("message-connections/events?confirm=true", Limited(mine));
+        await this.SaveAsync("message-connections/events", Limited(mine, other));
+        await this.SaveAsync("message-connections/events?confirm=true", Limited(mine));
+
+        await this.ExecuteAsync(mine);
+        await EventuallyAsync(() => Task.FromResult(this.broker.Sent.Count == 1));
+        (await this.FailureAsync(await this.ExecuteAsync(other))).Should().Contain("limited the message connection 'events' to other workflows");
+        var saved = await this.admin.PostAsJsonAsync("/api/v1/workflows", Asks(new { askBy = "nats", connection = "events", sendTo = "box" }));
+        (await saved.Content.ReadAsStringAsync()).Should().Contain("to other workflows", "saving warns already");
+        (await As(this.server, "vic").GetStringAsync("/api/v1/message-connections")).Should().NotContain(mine.ToString());
+
+        // It counts for asking again as well.
+        await this.SaveAsync("message-connections/events?confirm=true", Limited(Guid.NewGuid()));
+        await Task.Delay(TimeSpan.FromSeconds(9));
+        this.broker.Sent.Should().ContainSingle();
+    }
+
     private static object Connection() => new { kind = "post", address = "post://one", password = Password };
 
     private static object Source(string box = "a", bool enabled = true, string connection = "events") => new { kind = "post", connection, box, enabled };

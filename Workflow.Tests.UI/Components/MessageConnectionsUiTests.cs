@@ -94,7 +94,7 @@ public sealed class MessageConnectionsUiTests : UiTestContext
         cut.Find("[data-testid=mc-save]").Click();
 
         cut.WaitForAssertion(() => this.api.Requests.Should().Contain(r => r.RequestUri!.AbsolutePath == "/api/v1/message-connections/third/test"));
-        this.api.Bodies.Should().Contain("""{"kind":"nats","url":"nats://three:4222","signIn":"token","token":"s3cret","credentials":null}""");
+        this.api.Bodies.Should().Contain("""{"kind":"nats","url":"nats://three:4222","signIn":"token","token":"s3cret","credentials":null,"workflows":null}""");
     }
 
     [Fact]
@@ -108,7 +108,25 @@ public sealed class MessageConnectionsUiTests : UiTestContext
         cut.WaitForElement("[data-testid=mc-confirm]").TextContent.Should().Contain("Used by the source 'orders'.").And.NotContain("?confirm");
         cut.Find("[data-testid=mc-confirm-yes]").Click();
         cut.WaitForAssertion(() => this.api.Requests.Should().Contain(r => r.Method == HttpMethod.Put && r.RequestUri!.Query == "?confirm=true"));
-        this.api.Bodies.Should().Contain("""{"kind":"nats","url":"nats://two:4222","signIn":"token","token":null,"credentials":null}""");
+        this.api.Bodies.Should().Contain("""{"kind":"nats","url":"nats://two:4222","signIn":"token","token":null,"credentials":null,"workflows":null}""");
+    }
+
+    [Fact]
+    public void AnAdministrator_CanLimitWhoAsks()
+    {
+        const string Workflow = "0198c0de-0000-7000-8000-000000000009";
+        this.asks = false;
+        this.connections = $$"""[ { "id": "events", "kind": "nats", "locked": false, "url": "nats://one:4222", "signIn": "none", "workflows": ["{{Workflow}}"], "usedBySources": [], "usedByWorkflows": [] } ]""";
+        var cut = this.Page();
+        cut.Find("[data-testid=mc-limit-events]").TextContent.Should().Be("🔒 Only 1 workflow may ask through it");
+        cut.Find("[data-testid=mc-edit-events]").Click();
+        cut.Find("[data-testid=mc-workflows]").GetAttribute("value").Should().Be(Workflow);
+        cut.Find("[data-testid=mc-workflows]").Change("not an id");
+        cut.Find("[data-testid=mc-save]").Click();
+        cut.Find("[data-testid=mc-error]").TextContent.Should().Contain("id looks like");
+        cut.Find("[data-testid=mc-workflows]").Change(Workflow);
+        cut.Find("[data-testid=mc-save]").Click();
+        cut.WaitForAssertion(() => this.api.Bodies.Should().Contain(b => b.Contains($"\"workflows\":[\"{Workflow}\"]")));
     }
 
     private IRenderedComponent<MessageConnectionsSettings> Page()

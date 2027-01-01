@@ -385,8 +385,10 @@ How to reach a message broker. [More](architecture/changes/t4-nats.md#connection
 | `POST /message-connections/{id}/test` | `Admin` | Connect, and say what was found: `{ "works": true, "detail": "…" }` |
 
 ```json
-{ "kind": "nats", "url": "nats://nats.example.com:4222", "signIn": "user", "user": "dotflow", "password": "…" }
+{ "kind": "nats", "url": "nats://nats.example.com:4222", "signIn": "user", "user": "dotflow", "password": "…", "workflows": null }
 ```
+
+`workflows` lists the workflows whose approvals may ask through it; `null` or empty: all.
 
 One that is used gets `409` with `needsConfirmation` and `usedBy`. Repeat the request with `?confirm=true`.
 
