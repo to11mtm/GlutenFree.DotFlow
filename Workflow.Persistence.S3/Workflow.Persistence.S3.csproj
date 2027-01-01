@@ -8,6 +8,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Workflow.Persistence\Workflow.Persistence.csproj" />
+    <ProjectReference Include="..\Workflow.Aws\Workflow.Aws.csproj" />
   </ItemGroup>
 
   <ItemGroup>
