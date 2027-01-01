@@ -21,6 +21,12 @@ using Workflow.Persistence.Models;
 /// <param name="Callback">The name of the endpoint to tell when the run ends.</param>
 public sealed record StartReference(string Target, string? IdempotencyKey = null, string? CorrelationId = null, string? OnBehalfOf = null, string? Callback = null)
 {
+    /// <summary>
+    /// Gets a value indicating whether the key alone says that a request is the same. A message that is delivered again has the same id, but
+    /// can have other headers, such as the time of the delivery.
+    /// </summary>
+    public bool KeyIsEnough { get; init; }
+
     /// <summary>What is kept with the run.</summary>
     /// <param name="inputs">The inputs.</param>
     /// <param name="options">The start options, with the caller.</param>
@@ -48,7 +54,7 @@ public sealed record StartReference(string Target, string? IdempotencyKey = null
     /// <param name="revision">The revision asked for.</param>
     /// <returns><c>false</c> when the key was used for something else.</returns>
     internal bool IsSameAs(RequestKey known, IReadOnlyDictionary<string, object?> inputs, ExecutionStartOptions options, int? revision)
-        => this.Hash(Convert.FromHexString(known.Salt), inputs, options, revision) == known.Hash;
+        => this.KeyIsEnough || this.Hash(Convert.FromHexString(known.Salt), inputs, options, revision) == known.Hash;
 
     /// <summary>Whose key it is.</summary>
     /// <param name="options">The start options.</param>

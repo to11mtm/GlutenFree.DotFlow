@@ -64,6 +64,7 @@ public sealed class PostgresWorkflowRepository : IWorkflowRepository
             CreatedAt = now,
             UpdatedAt = now,
             Revision = 1,
+            MessageSource = MessageTrigger.SourceOf(definition),
             Tags = definition.Tags.HasValue && definition.Tags.Value.Count > 0
                 ? definition.Tags.Value.ToArray()
                 : null,
@@ -83,6 +84,7 @@ public sealed class PostgresWorkflowRepository : IWorkflowRepository
     {
         var now = DateTimeOffset.UtcNow;
         var json = SerializeDefinition(definition with { Id = id });
+        var messageSource = MessageTrigger.SourceOf(definition);
         var tags = definition.Tags.HasValue && definition.Tags.Value.Count > 0
             ? definition.Tags.Value.ToArray()
             : null;
@@ -105,6 +107,7 @@ public sealed class PostgresWorkflowRepository : IWorkflowRepository
             .Set(w => w.Version, definition.Version.ToString())
             .Set(w => w.UpdatedAt, now)
             .Set(w => w.Tags, tags)
+            .Set(w => w.MessageSource, messageSource)
             .Set(w => w.Revision, w => w.Revision + 1)
             .UpdateAsync(token: ct)
             .ConfigureAwait(false);
@@ -258,6 +261,11 @@ public sealed class PostgresWorkflowRepository : IWorkflowRepository
         if (filter.IsActive.HasValue)
         {
             query = query.Where(w => w.IsActive == filter.IsActive.Value);
+        }
+
+        if (filter.MessageSource is { } source)
+        {
+            query = query.Where(w => w.MessageSource == source);
         }
 
         if (!string.IsNullOrWhiteSpace(filter.NameContains))

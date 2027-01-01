@@ -67,4 +67,9 @@ public class WorkflowEntity
     [Column("metadata", DataType = DataType.NVarChar, Length = int.MaxValue)]
     [Nullable]
     public string? Metadata { get; set; }
+
+    /// <summary>Gets or sets the message source that starts it.</summary>
+    [Column("message_source")]
+    [Nullable]
+    public string? MessageSource { get; set; }
 }

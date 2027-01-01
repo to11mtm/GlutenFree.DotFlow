@@ -4,6 +4,7 @@
 
 namespace Workflow.Persistence.SqlServer.Repositories;
 
+using System.Text.Json;
 using LinqToDB;
 using LinqToDB.Async;
 using LinqToDB.DataProvider.SqlServer;
@@ -166,6 +167,7 @@ public sealed class SqlServerWaitTypeStore : IWaitTypeStore
         t.FromSettings)
     {
         Replaces = t.Replaces,
+        Answers = t.Answers is null ? Array.Empty<AnswerRule>() : JsonSerializer.Deserialize<AnswerRule[]>(t.Answers)!,
     };
 
     // 0: there is none, or the settings have it and this one isn't from there.
@@ -173,21 +175,26 @@ public sealed class SqlServerWaitTypeStore : IWaitTypeStore
     {
         var fromSettings = type.FromSettings;
         var replaces = type.Replaces;
+        var answers = type.Answers.Count == 0 ? null : JsonSerializer.Serialize(type.Answers);
         return db.WaitTypes
             .Where(t => t.Id == type.Id && (!t.FromSettings || fromSettings))
             .Set(t => t.DisplayName, type.DisplayName)
             .Set(t => t.FromSettings, fromSettings)
             .Set(t => t.Replaces, replaces)
+            .Set(t => t.Answers, answers)
             .UpdateAsync(token: ct);
     }
 
     private static Task<int> AddAsync(WorkflowDataConnection db, WaitType type, CancellationToken ct)
-        => db.WaitTypes
+    {
+        var answers = type.Answers.Count == 0 ? null : JsonSerializer.Serialize(type.Answers);
+        return db.WaitTypes
             .Merge(MergeHint.OneAtATime)
-            .Using(db.SelectQuery(() => new WaitTypeEntity { Id = type.Id, DisplayName = type.DisplayName, FromSettings = type.FromSettings, Replaces = type.Replaces }))
+            .Using(db.SelectQuery(() => new WaitTypeEntity { Id = type.Id, DisplayName = type.DisplayName, FromSettings = type.FromSettings, Replaces = type.Replaces, Answers = answers }))
             .OnTargetKey()
             .InsertWhenNotMatched()
             .MergeAsync(ct);
+    }
 
     private static async Task DeleteRulesAsync(WorkflowDataConnection db, string id, CancellationToken ct)
     {

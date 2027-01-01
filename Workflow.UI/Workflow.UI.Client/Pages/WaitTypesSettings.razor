@@ -2,6 +2,7 @@
 @namespace Workflow.UI.Client.Pages
 @rendermode RenderModes.InteractiveWasm
 @inject WaitsClient Client
+@inject IServiceProvider Services
 @inject Workflow.UI.Client.Services.ToastService Toasts
 @using Workflow.UI.Client.Api
 
@@ -109,6 +110,8 @@
     private bool byApi = true;
     private bool byAddress;
     private bool replaces;
+    private List<Rule> answers = new();
+    private List<string>? sources;
     private Question? asking;
 
     private RenderFragment Form => @<div data-testid="wt-form">
@@ -129,6 +132,36 @@
         {
             <div class="df-field-help" data-testid="wt-address-hint">⚠ The address works for everybody who gets it, not only for those named above.</div>
         }
+        @foreach (var rule in answers)
+        {
+            <fieldset class="df-card" data-testid="wt-answer" @key="rule">
+                <legend>Answered by messages</legend>
+                <label class="df-label">Source
+                    @if (sources is { Count: > 0 })
+                    {
+                        <select class="df-input" data-testid="wt-answer-source" @bind="rule.Source">
+                            <option value="">— choose —</option>
+                            @foreach (var source in sources.Append(rule.Source).Where(s => s.Length > 0).Distinct())
+                            {
+                                <option value="@source">@source</option>
+                            }
+                        </select>
+                    }
+                    else
+                    {
+                        <input class="df-input" data-testid="wt-answer-source" @bind="rule.Source" />
+                    }
+                </label>
+                <label class="df-label">Where the reference is <input class="df-input" placeholder="body.reference" data-testid="wt-answer-reference" @bind="rule.ReferenceFrom" /></label>
+                <label class="df-label">Only if (optional) <input class="df-input" placeholder="body.kind === 'decision'" data-testid="wt-answer-onlyif" @bind="rule.OnlyIf" /></label>
+                <label class="df-label">It is a yes if (optional) <input class="df-input" placeholder="body.decision === 'APPROVED'" data-testid="wt-answer-yes" @bind="rule.YesIf" /></label>
+                <label class="df-label">It is a no if <input class="df-input" placeholder="body.decision === 'DENIED'" data-testid="wt-answer-no" @bind="rule.NoIf" /></label>
+                <div class="df-field-help">Without both, the message has to say it itself, with <code>"approved": true</code> or <code>false</code>.</div>
+                <label class="df-label">What the run gets (optional; otherwise the whole body) <input class="df-input" placeholder="body.data" data-testid="wt-answer-from" @bind="rule.AnswerFrom" /></label>
+                <button class="df-btn df-btn--small" data-testid="wt-answer-remove" @onclick="() => answers.Remove(rule)">Remove</button>
+            </fieldset>
+        }
+        <button class="df-btn df-btn--small" data-testid="wt-answer-add" @onclick="() => answers.Add(new Rule())">Let messages answer</button>
         <label class="df-label"><input type="checkbox" data-testid="wt-replaces" @bind="replaces" /> For approvals with a reference of their own: a newer one replaces an older one that is still open</label>
         @if (replaces)
         {
@@ -153,7 +186,21 @@
     </div>;
 
     /// <inheritdoc/>
-    protected override Task OnInitializedAsync() => this.LoadAsync();
+    protected override async Task OnInitializedAsync()
+    {
+        await this.LoadAsync();
+        if (this.Services.GetService(typeof(MessageSourcesClient)) is MessageSourcesClient client)
+        {
+            try
+            {
+                this.sources = (await client.ListAsync()).Select(s => s.Id).ToList();
+            }
+            catch (ApiException)
+            {
+                this.sources = null; // their names can be typed
+            }
+        }
+    }
 
     private static string Waits(int count) => count == 1 ? "1 open wait uses this type" : $"{count} open waits use this type";
 
@@ -169,6 +216,11 @@
         if (type.Ways.Contains("address"))
         {
             ways.Add("whoever has the secret address");
+        }
+
+        if (type.Answers is { Count: > 0 } rules)
+        {
+            ways.Add("messages of " + string.Join(", ", rules.Select(r => r.Source)));
         }
 
         return "May answer: " + string.Join("; ", ways) + (type.Replaces ? ". A newer approval replaces an older one with the same reference." : string.Empty);
@@ -200,6 +252,10 @@
         this.byApi = type?.Ways.Contains("api") ?? true;
         this.byAddress = type?.Ways.Contains("address") ?? false;
         this.replaces = type?.Replaces ?? false;
+        this.answers = (type?.Answers ?? new()).Select(a => new Rule
+        {
+            Source = a.Source, ReferenceFrom = a.ReferenceFrom, OnlyIf = a.OnlyIf ?? string.Empty, AnswerFrom = a.AnswerFrom ?? string.Empty, YesIf = a.YesIf ?? string.Empty, NoIf = a.NoIf ?? string.Empty,
+        }).ToList();
     }
 
     private void Close()
@@ -235,7 +291,7 @@
             ways.Add("address");
         }
 
-        var input = new WaitTypeInputDto(string.IsNullOrWhiteSpace(this.displayName) ? null : this.displayName.Trim(), Lines(this.roles), Lines(this.callers), ways, this.replaces);
+        var input = new WaitTypeInputDto(string.IsNullOrWhiteSpace(this.displayName) ? null : this.displayName.Trim(), Lines(this.roles), Lines(this.callers), ways, this.replaces, this.answers.Select(a => a.ToDto()).ToList());
         await this.ChangeAsync(new Question(name, 0, Delete: false), () => this.Client.SaveTypeAsync(name, input, confirmed), $"Saved '{name}'");
     }
 
@@ -264,6 +320,27 @@
         this.Close();
         this.Toasts.Success(done);
         await this.LoadAsync();
+    }
+
+    private sealed class Rule
+    {
+        public string Source { get; set; } = string.Empty;
+
+        public string ReferenceFrom { get; set; } = string.Empty;
+
+        public string OnlyIf { get; set; } = string.Empty;
+
+        public string AnswerFrom { get; set; } = string.Empty;
+
+        public string YesIf { get; set; } = string.Empty;
+
+        public string NoIf { get; set; } = string.Empty;
+
+        public AnswerRuleDto ToDto()
+        {
+            static string? Text(string value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+            return new AnswerRuleDto(this.Source.Trim(), this.ReferenceFrom.Trim(), Text(this.OnlyIf), Text(this.AnswerFrom), Text(this.YesIf), Text(this.NoIf));
+        }
     }
 
     private sealed record Question(string Id, int OpenWaits, bool Delete);

@@ -58,6 +58,9 @@ public sealed class WaitTypeRules
     /// </summary>
     public bool Replaces { get; set; }
 
+    /// <summary>Gets or sets how messages answer its waits.</summary>
+    public List<AnswerRuleInput>? Answers { get; set; }
+
     /// <summary>Says what is wrong with a type.</summary>
     /// <param name="id">Its name.</param>
     /// <param name="rules">Its rules.</param>
@@ -91,14 +94,32 @@ public sealed class WaitTypeRules
             problems.Add($"A type can name {MostNames} roles and callers.");
         }
 
-        if (rules.Ways is { Count: 0 })
+        if (rules.Ways is { Count: 0 } && rules.Answers is not { Count: > 0 })
         {
             problems.Add("Without a way nobody could answer.");
         }
 
-        if (rules.Ways?.Find(w => !KnownWays.Contains(w, StringComparer.Ordinal)) is { } unknown)
+        if (rules.Ways?.Find(w => !KnownWays.Contains(w, StringComparer.Ordinal) && !IsOfAnswer(w, rules.Answers)) is { } unknown)
         {
             problems.Add($"'{unknown}' is not a way to answer. There are: {string.Join(", ", KnownWays)}.");
+        }
+
+        var answers = rules.Answers ?? new();
+        if (answers.Any(a => a is null || !WaitTypeId.IsValid(a.Source ?? string.Empty) || string.IsNullOrWhiteSpace(a.ReferenceFrom)))
+        {
+            problems.Add("An answer by message needs its source, and where the reference is (referenceFrom), such as body.reference.");
+        }
+        else if (answers.GroupBy(a => a.Source, StringComparer.Ordinal).FirstOrDefault(g => g.Count() > 1) is { } twice)
+        {
+            problems.Add($"The source '{twice.Key}' is there twice.");
+        }
+        else if (answers.Any(a => string.IsNullOrWhiteSpace(a.YesIf) != string.IsNullOrWhiteSpace(a.NoIf)))
+        {
+            problems.Add("Say both when an answer is a yes (yesIf) and when it is a no (noIf). Otherwise something unexpected would count as one of them.");
+        }
+        else if (answers.Any(a => new[] { a.ReferenceFrom, a.OnlyIf, a.AnswerFrom, a.YesIf, a.NoIf }.Any(x => x is { Length: > Workflow.Api.Messages.MessageSourceRules.MaxExpression })))
+        {
+            problems.Add($"An expression can have {Workflow.Api.Messages.MessageSourceRules.MaxExpression} characters.");
         }
 
         return problems;
@@ -114,14 +135,45 @@ public sealed class WaitTypeRules
             .Concat((this.Callers ?? new()).Select(c => new WaitResponder(WaitResponderKinds.Caller, c)))
             .Distinct()
             .ToList();
+        static string? Text(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+        var answers = (this.Answers ?? new())
+            .Select(a => new AnswerRule(a.Source!, a.ReferenceFrom!.Trim(), Text(a.OnlyIf), Text(a.AnswerFrom), Text(a.YesIf), Text(a.NoIf)))
+            .ToList();
+        var ways = this.Ways?.Where(w => KnownWays.Contains(w, StringComparer.Ordinal)).Distinct(StringComparer.Ordinal) ?? WaitType.DefaultWays(responders.Count > 0);
         return new WaitType(
             id,
             string.IsNullOrWhiteSpace(this.DisplayName) ? null : this.DisplayName.Trim(),
             responders,
-            this.Ways?.Distinct(StringComparer.Ordinal).ToList() ?? WaitType.DefaultWays(responders.Count > 0),
+            ways.Concat(answers.Select(a => AnswerRule.WayOf(a.Source))).ToList(),
             fromSettings)
         {
             Replaces = this.Replaces,
+            Answers = answers,
         };
     }
+
+    // The API shows the way of each source, and somebody may send back what they got.
+    private static bool IsOfAnswer(string way, List<AnswerRuleInput>? answers) => answers?.Exists(a => a is not null && AnswerRule.WayOf(a.Source ?? string.Empty) == way) == true;
+}
+
+/// <summary>How messages of a source answer, in the settings and in the API. See <see cref="AnswerRule"/>.</summary>
+public sealed class AnswerRuleInput
+{
+    /// <summary>Gets or sets the source.</summary>
+    public string? Source { get; set; }
+
+    /// <summary>Gets or sets where the reference is.</summary>
+    public string? ReferenceFrom { get; set; }
+
+    /// <summary>Gets or sets which messages are answers.</summary>
+    public string? OnlyIf { get; set; }
+
+    /// <summary>Gets or sets what the run gets.</summary>
+    public string? AnswerFrom { get; set; }
+
+    /// <summary>Gets or sets when it is a yes.</summary>
+    public string? YesIf { get; set; }
+
+    /// <summary>Gets or sets when it is a no.</summary>
+    public string? NoIf { get; set; }
 }

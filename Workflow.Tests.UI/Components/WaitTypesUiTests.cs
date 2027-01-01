@@ -22,7 +22,8 @@ public sealed class WaitTypesUiTests : UiTestContext
 {
     private const string Types = """
         [ { "id": "payment", "displayName": "Payment", "roles": [], "callers": ["shop"], "ways": ["api"], "locked": true, "openWaits": 0 },
-          { "id": "refund-approval", "displayName": null, "roles": ["RefundApprover"], "callers": [], "ways": ["api"], "locked": false, "openWaits": 2 } ]
+          { "id": "refund-approval", "displayName": null, "roles": ["RefundApprover"], "callers": [], "ways": ["api", "source:bank"], "locked": false, "openWaits": 2,
+            "answers": [ { "source": "bank", "referenceFrom": "body.ref", "yesIf": "body.ok", "noIf": "!body.ok" } ] } ]
         """;
 
     private readonly FakeHttpMessageHandler api;
@@ -51,7 +52,7 @@ public sealed class WaitTypesUiTests : UiTestContext
 
         cut.Find("[data-testid=wt-locked-payment]").TextContent.Should().Contain("🔒");
         cut.FindAll("[data-testid=wt-edit-payment], [data-testid=wt-delete-payment]").Should().BeEmpty();
-        cut.Find("[data-testid=wt-rules-refund-approval]").TextContent.Should().Be("May answer: role RefundApprover, signed in");
+        cut.Find("[data-testid=wt-rules-refund-approval]").TextContent.Should().Be("May answer: role RefundApprover, signed in; messages of bank");
         cut.Find("[data-testid=wt-open-refund-approval]").TextContent.Should().Contain("2 open waits");
         cut.FindAll("[data-testid=wt-edit-refund-approval]").Should().ContainSingle();
     }
@@ -71,7 +72,7 @@ public sealed class WaitTypesUiTests : UiTestContext
         cut.WaitForAssertion(() => cut.FindAll("[data-testid=wt-form]").Should().BeEmpty());
         var sent = this.api.Requests.Select((r, i) => (r, Body: this.api.Bodies[i])).Last(x => x.r.Method == HttpMethod.Put);
         sent.r.RequestUri!.PathAndQuery.Should().Be("/api/v1/wait-types/refund-approval?confirm=true");
-        sent.Body.Should().Be("""{"displayName":null,"roles":["RefundApprover","Boss"],"callers":[],"ways":["api"],"replaces":false}""");
+        sent.Body.Should().Be("""{"displayName":null,"roles":["RefundApprover","Boss"],"callers":[],"ways":["api"],"replaces":false,"answers":[{"source":"bank","referenceFrom":"body.ref","onlyIf":null,"answerFrom":null,"yesIf":"body.ok","noIf":"!body.ok"}]}""");
     }
 
     [Fact]
@@ -103,7 +104,7 @@ public sealed class WaitTypesUiTests : UiTestContext
         cut.Find("[data-testid=wt-address-hint]").Should().NotBeNull();
         cut.Find("[data-testid=wt-id]").Change("leave");
         cut.Find("[data-testid=wt-save]").Click();
-        cut.WaitForAssertion(() => this.api.Bodies.Should().Contain("""{"displayName":null,"roles":[],"callers":["ann"],"ways":["api","address"],"replaces":false}"""));
+        cut.WaitForAssertion(() => this.api.Bodies.Should().Contain("""{"displayName":null,"roles":[],"callers":["ann"],"ways":["api","address"],"replaces":false,"answers":[]}"""));
     }
 
     [Fact]
@@ -116,7 +117,23 @@ public sealed class WaitTypesUiTests : UiTestContext
         cut.Find("[data-testid=wt-replaces]").Change(true);
         cut.Find("[data-testid=wt-replaces-hint]").TextContent.Should().Contain("late answer");
         cut.Find("[data-testid=wt-save]").Click();
-        cut.WaitForAssertion(() => this.api.Bodies.Should().Contain("""{"displayName":null,"roles":[],"callers":[],"ways":["api"],"replaces":true}"""));
+        cut.WaitForAssertion(() => this.api.Bodies.Should().Contain("""{"displayName":null,"roles":[],"callers":[],"ways":["api"],"replaces":true,"answers":[]}"""));
+    }
+
+    [Fact]
+    public void HowMessagesAnswer_IsKept_WhenSomethingElseIsChanged_AndCanBeAdded()
+    {
+        var cut = this.Page();
+        cut.Find("[data-testid=wt-edit-refund-approval]").Click();
+        cut.Find("[data-testid=wt-answer-reference]").GetAttribute("value").Should().Be("body.ref");
+        cut.Find("[data-testid=wt-answer-add]").Click();
+        cut.FindAll("[data-testid=wt-answer-source]")[1].Change("shop");
+        cut.FindAll("[data-testid=wt-answer-reference]")[1].Change(" body.order ");
+
+        cut.Find("[data-testid=wt-save]").Click();
+
+        cut.WaitForAssertion(() => this.api.Bodies.Should().Contain(
+            """{"displayName":null,"roles":["RefundApprover"],"callers":[],"ways":["api"],"replaces":false,"answers":[{"source":"bank","referenceFrom":"body.ref","onlyIf":null,"answerFrom":null,"yesIf":"body.ok","noIf":"!body.ok"},{"source":"shop","referenceFrom":"body.order","onlyIf":null,"answerFrom":null,"yesIf":null,"noIf":null}]}"""));
     }
 
     private IRenderedComponent<WaitTypesSettings> Page()

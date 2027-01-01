@@ -59,6 +59,9 @@ public sealed record WaitType(
     /// <summary>Gets a value indicating whether a new approval takes the reference of an older one, which then ends as replaced. Otherwise the new one fails.</summary>
     public bool Replaces { get; init; }
 
+    /// <summary>Gets how messages answer its waits.</summary>
+    public IReadOnlyList<AnswerRule> Answers { get; init; } = Array.Empty<AnswerRule>();
+
     /// <summary>
     /// Gets the ways for a type that doesn't say any: an address works for whoever has it, so it is off as soon as somebody is named.
     /// </summary>
@@ -72,7 +75,8 @@ public sealed record WaitType(
     /// <returns>Whether they do the same for every wait.</returns>
     public bool HasSameRulesAs(WaitType other)
         => this.Responders.ToHashSet().SetEquals(other.Responders) && this.Ways.ToHashSet(StringComparer.Ordinal).SetEquals(other.Ways)
-            && this.Replaces == other.Replaces;
+            && this.Replaces == other.Replaces
+            && this.Answers.ToHashSet().SetEquals(other.Answers);
 }
 
 /// <summary>Somebody who may answer the waits of a type.</summary>
@@ -98,4 +102,7 @@ public static class WaitWays
 
     /// <summary>The API, signed in.</summary>
     public const string Api = "api";
+
+    /// <summary>What the way of a message source begins with; its name follows.</summary>
+    public const string SourcePrefix = "source:";
 }

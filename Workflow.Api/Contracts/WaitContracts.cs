@@ -48,6 +48,7 @@ public sealed record WaitDto(
 /// <param name="Locked">Whether the server's settings define it.</param>
 /// <param name="OpenWaits">How many waits use it now.</param>
 /// <param name="Replaces">Whether a new approval replaces an older one with the same own reference.</param>
+/// <param name="Answers">How messages answer its waits.</param>
 public sealed record WaitTypeDto(
     string Id,
     string? DisplayName,
@@ -56,7 +57,8 @@ public sealed record WaitTypeDto(
     IReadOnlyList<string> Ways,
     bool Locked,
     int OpenWaits,
-    bool Replaces)
+    bool Replaces,
+    IReadOnlyList<AnswerRule> Answers)
 {
     /// <summary>Makes the DTO.</summary>
     /// <param name="type">The type.</param>
@@ -65,6 +67,6 @@ public sealed record WaitTypeDto(
     public static WaitTypeDto From(WaitType type, int openWaits)
     {
         IReadOnlyList<string> Of(string kind) => type.Responders.Where(r => r.Kind == kind).Select(r => r.Value).ToList();
-        return new(type.Id, type.DisplayName, Of(WaitResponderKinds.Role), Of(WaitResponderKinds.Caller), type.Ways, type.FromSettings, openWaits, type.Replaces);
+        return new(type.Id, type.DisplayName, Of(WaitResponderKinds.Role), Of(WaitResponderKinds.Caller), type.Ways, type.FromSettings, openWaits, type.Replaces, type.Answers);
     }
 }

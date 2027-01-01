@@ -1,0 +1,452 @@
+﻿@page "/settings/message-sources"
+@namespace Workflow.UI.Client.Pages
+@rendermode RenderModes.InteractiveWasm
+@inject MessageSourcesClient Client
+@inject Workflow.UI.Client.Services.ToastService Toasts
+@using System.Text.Json
+@using Workflow.UI.Client.Api
+
+@* Plan 15a, T3: where messages come from. Those from the server's settings (Messages:Sources) are locked; the rest are editable by an Admin. *@
+
+<PageTitle>Message sources · DotFlow</PageTitle>
+
+<TopBar />
+<ToastHost />
+
+<div class="df-page" style="max-width: 900px;">
+    <h1>Message sources</h1>
+    <p class="df-field-help">
+        Another system sends signed messages to the address of a source. A workflow that begins with a <strong>Message</strong> step is started by them, each message once.
+        A <a href="/settings/wait-types">wait type</a> can let them answer, for example an approval.
+    </p>
+
+    @if (loadError is not null)
+    {
+        <div class="df-field-error" data-testid="ms-load-error">⚠ @loadError</div>
+    }
+    else if (sources is null)
+    {
+        <div class="df-empty">Loading…</div>
+    }
+    else
+    {
+        @if (sources.Count == 0)
+        {
+            <div class="df-empty" data-testid="ms-empty">No sources yet.</div>
+        }
+
+        @foreach (var source in sources)
+        {
+            <div class="df-card df-field" data-testid="ms-@source.Id" @key="source.Id">
+                <div class="df-row" style="align-items:flex-start;">
+                    <div style="flex:1">
+                        <strong>@source.Id</strong>
+                        @if (!source.Enabled)
+                        {
+                            <span class="df-token-badge" style="margin-left: 6px;">off</span>
+                        }
+                        @if (source.Locked)
+                        {
+                            <span class="df-token-badge" style="margin-left: 6px;" data-testid="ms-locked-@source.Id">🔒 set by the server's configuration</span>
+                        }
+                        <div class="df-field-help">Address: <code data-testid="ms-address-@source.Id">@source.Address</code> (POST) · @(source.Signature is null ? "⚠ its secret can't be read, set it again" : SignatureName(source.Signature))</div>
+                        <div class="df-field-help" data-testid="ms-use-@source.Id">@Use(source)</div>
+                        @if (source.SetAside > 0)
+                        {
+                            <div class="df-field-error" data-testid="ms-aside-@source.Id">⚠ @(source.SetAside == 1 ? "1 message was set aside" : $"{source.SetAside} messages were set aside"). Somebody has to look.</div>
+                        }
+                    </div>
+                    <button class="df-btn df-btn--small" data-testid="ms-open-@source.Id" @onclick="() => ToggleAsync(source)">@(opened == source.Id ? "Close" : "Messages")</button>
+                    @if (!source.Locked && editing != source.Id)
+                    {
+                        <button class="df-btn df-btn--small" data-testid="ms-edit-@source.Id" @onclick="() => Edit(source)">Edit</button>
+                        <button class="df-btn df-btn--danger df-btn--small" data-testid="ms-delete-@source.Id" @onclick="() => DeleteAsync(source.Id, false)">Delete</button>
+                    }
+                </div>
+                @if (editing == source.Id)
+                {
+                    @Form
+                }
+                @if (asking is { } ask && ask.Id == source.Id)
+                {
+                    <div class="df-field-error" role="alertdialog" data-testid="ms-confirm">
+                        <div>⚠ @ask.Text</div>
+                        <div class="df-row">
+                            <button class="df-btn df-btn--danger" data-testid="ms-confirm-yes" @onclick="() => ask.Delete ? DeleteAsync(ask.Id, true) : SaveAsync(true)">@(ask.Delete ? "Delete anyway" : "Change anyway")</button>
+                            <button class="df-btn" data-testid="ms-confirm-no" @onclick="() => asking = null">Keep it as it is</button>
+                        </div>
+                    </div>
+                }
+                @if (opened == source.Id)
+                {
+                    @Messages
+                }
+            </div>
+        }
+
+        @if (editing == string.Empty)
+        {
+            <div class="df-card df-field" data-testid="ms-new">
+                <h2 style="margin-top:0">New source</h2>
+                @Form
+            </div>
+        }
+        else if (editing is null)
+        {
+            <button class="df-btn df-btn--primary" data-testid="ms-add" @onclick="() => Edit(null)">Add a source</button>
+        }
+        @if (error is not null && editing is null)
+        {
+            <div class="df-field-error" data-testid="ms-error">⚠ @error</div>
+        }
+    }
+</div>
+
+@code {
+    private static readonly (string Value, string Label)[] Signatures =
+    {
+        ("hmac-sha256", "Signed: HMAC-SHA256 of the body in X-Signature"),
+        ("github", "GitHub"),
+        ("stripe", "Stripe"),
+        ("key", "The secret itself, as a bearer token (if it can't sign)"),
+    };
+
+    private List<MessageSourceDto>? sources;
+    private List<SourceMessageDto>? messages;
+    private TriedMessageDto? tried;
+    private string? loadError;
+    private string? error;
+    private string? tryError;
+    private string? opened;
+
+    // The source whose form is open; empty: a new one; null: none.
+    private string? editing;
+    private string id = string.Empty;
+    private string signature = "hmac-sha256";
+    private string secret = string.Empty;
+    private string idFrom = string.Empty;
+    private string workflows = string.Empty;
+    private bool enabled = true;
+    private string sample = string.Empty;
+    private Dictionary<string, string> sampleHeaders = new();
+    private Question? asking;
+
+    private RenderFragment Form => @<div data-testid="ms-form">
+        @if (editing == string.Empty)
+        {
+            <label class="df-label" for="ms-id">Name</label>
+            <input class="df-input" id="ms-id" placeholder="orders" data-testid="ms-id" @bind="id" />
+        }
+        <label class="df-label" for="ms-signature">How a message proves who sent it</label>
+        <select class="df-input" id="ms-signature" data-testid="ms-signature" @bind="signature">
+            @foreach (var (value, label) in Signatures)
+            {
+                <option value="@value">@label</option>
+            }
+        </select>
+        <label class="df-label" for="ms-secret">Secret@(editing == string.Empty ? " (at least 16 characters)" : " (empty: keep the one that is set)")</label>
+        <input class="df-input" id="ms-secret" type="password" autocomplete="new-password" data-testid="ms-secret" @bind="secret" />
+        <label class="df-label" for="ms-idfrom">Where the message's id is (optional)</label>
+        <input class="df-input" id="ms-idfrom" placeholder="@DefaultId" data-testid="ms-idfrom" @bind="idFrom" />
+        <div class="df-field-help">An expression. A message with the same id is taken only once. One without an id starts a workflow each time it comes.</div>
+        <label class="df-label" for="ms-workflows">Workflows it may start, by id, one per line (empty: all)</label>
+        <textarea class="df-textarea" id="ms-workflows" rows="2" data-testid="ms-workflows" @bind="workflows"></textarea>
+        <label class="df-label"><input type="checkbox" data-testid="ms-enabled" @bind="enabled" /> Take its messages</label>
+        @if (error is not null)
+        {
+            <div class="df-field-error" data-testid="ms-error">⚠ @error</div>
+        }
+        <div class="df-row">
+            <button class="df-btn df-btn--primary" data-testid="ms-save" @onclick="() => SaveAsync(false)">Save</button>
+            <button class="df-btn" data-testid="ms-cancel" @onclick="Close">Cancel</button>
+        </div>
+    </div>;
+
+    private RenderFragment Messages => @<div data-testid="ms-messages">
+        <h3>Try a message</h3>
+        <label class="df-label" for="ms-sample">Body (JSON). Nothing is started or answered</label>
+        <textarea class="df-textarea" id="ms-sample" rows="4" data-testid="ms-sample" @bind="sample"></textarea>
+        <div class="df-row"><button class="df-btn df-btn--small" data-testid="ms-try" @onclick="TryAsync">What would it do?</button></div>
+        @if (tryError is not null)
+        {
+            <div class="df-field-error" data-testid="ms-try-error">⚠ @tryError</div>
+        }
+        @if (tried is not null)
+        {
+            <div data-testid="ms-tried">
+                <strong>@Summary(tried)</strong>
+                <div class="df-field-help">@(tried.MessageId is null ? "It has no id, so the same message again would count as another one." : $"Its id: {tried.MessageId}")</div>
+                <ul>
+                    @foreach (var rule in tried.Rules)
+                    {
+                        <li>@(rule.Fits ? "✅" : "—") @(rule.Kind == "start" ? "starts" : "answers") <strong>@rule.Name</strong>@Explain(rule)</li>
+                    }
+                </ul>
+            </div>
+        }
+        <h3>Last messages</h3>
+        @if (messages is null)
+        {
+            <div class="df-empty">Loading…</div>
+        }
+        else if (messages.Count == 0)
+        {
+            <div class="df-empty">None yet.</div>
+        }
+        else
+        {
+            <table class="df-table">
+                <thead><tr><th>Came</th><th>Id</th><th>Result</th><th></th></tr></thead>
+                <tbody>
+                    @foreach (var message in messages)
+                    {
+                        <tr @key="message.Id" data-testid="ms-message-@message.Id">
+                            <td>@message.ReceivedAt.ToLocalTime().ToString("g")</td>
+                            <td>@(message.MessageId ?? "—")</td>
+                            <td>@(message.Outcome == "setAside" ? "⚠ " : string.Empty)@OutcomeName(message.Outcome)<div class="df-field-help">@message.Detail</div></td>
+                            <td>
+                                <button class="df-btn df-btn--small" data-testid="ms-use-message-@message.Id" @onclick="() => Use(message)">Show</button>
+                                @if (message.Outcome == "setAside")
+                                {
+                                    <button class="df-btn df-btn--small" data-testid="ms-retry-@message.Id" @onclick="() => RetryAsync(message)">Try again</button>
+                                    <button class="df-btn df-btn--danger df-btn--small" data-testid="ms-forget-@message.Id" @onclick="() => ForgetAsync(message)">Forget</button>
+                                }
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        }
+    </div>;
+
+    private string DefaultId => this.signature switch { "github" => "headers['x-github-delivery']", "stripe" => "body.id", _ => "headers['x-message-id']" };
+
+    /// <inheritdoc/>
+    protected override Task OnInitializedAsync() => this.LoadAsync();
+
+    private static string SignatureName(string signature) => Signatures.FirstOrDefault(s => s.Value == signature).Label ?? signature;
+
+    private static string Use(MessageSourceDto source)
+    {
+        var what = new List<string>();
+        if (source.UsedByWorkflows.Count > 0)
+        {
+            what.Add("starts " + string.Join(", ", source.UsedByWorkflows.Select(w => w.Name)));
+        }
+
+        if (source.UsedByTypes.Count > 0)
+        {
+            what.Add("answers " + string.Join(", ", source.UsedByTypes));
+        }
+
+        return what.Count == 0 ? "Nobody uses it yet." : "Its messages: " + string.Join("; ", what);
+    }
+
+    private static string OutcomeName(string outcome) => outcome switch
+    {
+        "setAside" => "set aside",
+        "tooLate" => "too late",
+        _ => outcome,
+    };
+
+    private static string Summary(TriedMessageDto tried)
+    {
+        if (tried.Problem is not null)
+        {
+            return "It would be set aside: " + tried.Problem;
+        }
+
+        return tried.Rules.Any(r => r.Fits) ? "This would happen:" : "It is for nobody, and would be ignored.";
+    }
+
+    private static string Explain(TriedRuleDto rule)
+    {
+        if (rule.Problem is not null)
+        {
+            return ": " + rule.Problem;
+        }
+
+        if (!rule.Fits)
+        {
+            return ": not for it";
+        }
+
+        return rule.Kind == "start" ? string.Empty : $": {rule.Approved switch { true => "yes", false => "no", _ => "an answer" }} for run {rule.ExecutionId}";
+    }
+
+    private async Task LoadAsync()
+    {
+        try
+        {
+            this.sources = await this.Client.ListAsync();
+            this.loadError = null;
+        }
+        catch (ApiException ex)
+        {
+            this.loadError = ex.Error.Summarize();
+        }
+    }
+
+    private async Task ToggleAsync(MessageSourceDto source)
+    {
+        this.tried = null;
+        this.tryError = null;
+        this.messages = null;
+        this.sample = string.Empty;
+        this.sampleHeaders = new();
+        this.opened = this.opened == source.Id ? null : source.Id;
+        await this.LoadMessagesAsync();
+    }
+
+    private async Task LoadMessagesAsync()
+    {
+        if (this.opened is null)
+        {
+            return;
+        }
+
+        try
+        {
+            this.messages = await this.Client.MessagesAsync(this.opened, onlySetAside: false);
+        }
+        catch (ApiException ex)
+        {
+            this.messages = new();
+            this.tryError = ex.Error.Summarize();
+        }
+    }
+
+    private void Use(SourceMessageDto message)
+    {
+        this.sample = message.Body is { } body ? JsonSerializer.Serialize(body, new JsonSerializerOptions { WriteIndented = true }) : string.Empty;
+        this.sampleHeaders = message.Headers ?? new();
+        this.tried = null;
+    }
+
+    private async Task TryAsync()
+    {
+        this.tried = null;
+        this.tryError = null;
+        try
+        {
+            using var json = JsonDocument.Parse(string.IsNullOrWhiteSpace(this.sample) ? "null" : this.sample);
+            this.tried = await this.Client.TryAsync(this.opened!, json.RootElement.Clone(), this.sampleHeaders);
+        }
+        catch (JsonException)
+        {
+            this.tryError = "This isn't JSON.";
+        }
+        catch (ApiException ex)
+        {
+            this.tryError = ex.Error.Summarize();
+        }
+    }
+
+    private async Task RetryAsync(SourceMessageDto message)
+    {
+        try
+        {
+            var result = await this.Client.RetryAsync(this.opened!, message.Id);
+            this.Toasts.Success($"Now it is: {OutcomeName(result.Outcome)}");
+        }
+        catch (ApiException ex)
+        {
+            this.Toasts.Error(ex.Error.Summarize());
+        }
+
+        await this.LoadAsync();
+        await this.LoadMessagesAsync();
+    }
+
+    private async Task ForgetAsync(SourceMessageDto message)
+    {
+        try
+        {
+            await this.Client.ForgetAsync(this.opened!, message.Id);
+        }
+        catch (ApiException ex)
+        {
+            this.Toasts.Error(ex.Error.Summarize());
+        }
+
+        await this.LoadAsync();
+        await this.LoadMessagesAsync();
+    }
+
+    private void Edit(MessageSourceDto? source)
+    {
+        this.Close();
+        this.editing = source?.Id ?? string.Empty;
+        this.id = source?.Id ?? string.Empty;
+        this.signature = source?.Signature ?? "hmac-sha256";
+        this.secret = string.Empty;
+        this.idFrom = source?.IdFrom ?? string.Empty;
+        this.workflows = string.Join('\n', source?.Workflows ?? new());
+        this.enabled = source?.Enabled ?? true;
+    }
+
+    private void Close()
+    {
+        this.editing = null;
+        this.asking = null;
+        this.error = null;
+        this.secret = string.Empty;
+    }
+
+    private async Task SaveAsync(bool confirmed)
+    {
+        var name = this.id.Trim();
+        if (this.editing == string.Empty && this.sources!.Any(s => s.Id == name))
+        {
+            this.error = $"There already is a source '{name}'.";
+            return;
+        }
+
+        if (name.Length == 0)
+        {
+            this.error = "Give the source a name.";
+            return;
+        }
+
+        var lines = this.workflows.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+        var allowed = lines.Select(l => Guid.TryParse(l, out var one) ? one : Guid.Empty).ToList();
+        if (allowed.Contains(Guid.Empty))
+        {
+            this.error = "A workflow's id looks like 0198c0de-….  It is in the address of its designer.";
+            return;
+        }
+
+        var input = new MessageSourceInputDto(
+            this.signature, string.IsNullOrWhiteSpace(this.secret) ? null : this.secret, string.IsNullOrWhiteSpace(this.idFrom) ? null : this.idFrom.Trim(), this.enabled, allowed.Count == 0 ? null : allowed);
+        await this.ChangeAsync(name, delete: false, () => this.Client.SaveAsync(name, input, confirmed), $"Saved '{name}'");
+    }
+
+    private Task DeleteAsync(string source, bool confirmed)
+        => this.ChangeAsync(source, delete: true, () => this.Client.DeleteAsync(source, confirmed), $"Deleted '{source}'");
+
+    private async Task ChangeAsync(string source, bool delete, Func<Task> change, string done)
+    {
+        this.error = null;
+        this.asking = null;
+        try
+        {
+            await change();
+        }
+        catch (ApiException ex) when (ex.Error.NeedsConfirmation)
+        {
+            this.asking = new Question(source, (ex.Error.Detail ?? string.Empty).Replace(" Repeat the request with ?confirm=true to go on.", string.Empty, StringComparison.Ordinal), delete);
+            return;
+        }
+        catch (ApiException ex)
+        {
+            this.error = ex.Error.Detail ?? ex.Error.Title;
+            return;
+        }
+
+        this.Close();
+        this.Toasts.Success(done);
+        await this.LoadAsync();
+    }
+
+    private sealed record Question(string Id, string Text, bool Delete);
+}

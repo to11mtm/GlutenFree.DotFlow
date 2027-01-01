@@ -345,7 +345,30 @@ administrator who isn't named can't.
 - **A change that affects open waits gets `409`** with `needsConfirmation` and `openWaits`. Repeat it with `?confirm=true`.
 - **A type from the server's settings** (`Waits:Types`) has `locked: true` and can only be changed there (`409`).
 
+- **`answers`:** how messages of a [source](#message-sources-apiv1message-sources) answer its waits.
+
 More in [who may answer a wait](architecture/changes/t1-wait-types.md).
+
+## Message sources (`/api/v1/message-sources`)
+
+`POST /messages/{source}` takes the signed messages of other systems. They start workflows or answer waits:
+[how it works, and what the sender hears](architecture/changes/t3-message-sources.md).
+
+| Endpoint | Role | Purpose |
+| --- | --- | --- |
+| `GET /message-sources` | `WorkflowRead` | The sources, who uses them, and how many messages were set aside |
+| `PUT /message-sources/{id}?confirm=` | `Admin` | Add or change one. Without `secret` the one from before stays |
+| `DELETE /message-sources/{id}?confirm=` | `Admin` | Delete one, with its messages |
+| `POST /message-sources/{id}/try` | `WorkflowWrite` | What `{ "body": …, "headers": … }` would do. Nothing happens |
+| `GET /message-sources/{id}/messages?setAside=` | `WorkflowWrite` | The last messages and what became of them |
+| `POST /message-sources/{id}/messages/{messageId}/retry` | `WorkflowExecute` | Send one through again that was set aside |
+| `DELETE /message-sources/{id}/messages/{messageId}` | `WorkflowWrite` | Forget one |
+
+```json
+{ "signature": "hmac-sha256", "secret": "…", "idFrom": null, "enabled": true, "workflows": null }
+```
+
+A change that somebody would notice gets `409` with `needsConfirmation` and `usedBy`.
 
 ## Modules 📦 (`/api/v1/modules`)
 

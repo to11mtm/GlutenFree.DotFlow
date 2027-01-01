@@ -32,6 +32,11 @@ public sealed record Answerer
     /// <summary>Gets the person the caller says it answers for. This gives no rights.</summary>
     public string? OnBehalfOf { get; private init; }
 
+    /// <summary>A message of a source. The source has checked who sent it, as far as it can.</summary>
+    /// <param name="source">The source.</param>
+    /// <returns>The answerer.</returns>
+    public static Answerer ByMessage(string source) => new(AnswerRule.WayOf(source));
+
     /// <summary>A caller of the API who has signed in.</summary>
     /// <param name="caller">Its id; <c>null</c> when the sign-in has none.</param>
     /// <param name="roles">Its roles.</param>
