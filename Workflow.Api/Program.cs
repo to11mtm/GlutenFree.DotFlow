@@ -296,11 +296,12 @@ builder.Services.AddSingleton(sp =>
 });
 builder.Services.AddSingleton(sp =>
 {
-    var options = new Workflow.Api.Messages.MessageSourceOptions();
-    sp.GetRequiredService<IConfiguration>().GetSection(Workflow.Api.Messages.MessageSourceOptions.SectionName).Bind(options);
-    options.ThrowIfInvalid();
-    return options;
+    return Workflow.Api.Messages.MessageSourceOptions.Read(sp.GetRequiredService<IConfiguration>(), sp.GetRequiredService<Workflow.Api.Messages.MessageKinds>());
 });
+
+// Where messages can come from, and how approvals can ask. A server that should not have a broker's library leaves its line out.
+builder.Services.AddSingleton<Workflow.Messaging.IMessageSourceKind, Workflow.Api.Messages.WebhookSourceKind>();
+builder.Services.AddSingleton<Workflow.Api.Messages.MessageKinds>();
 builder.Services.AddHttpClient(Workflow.Api.Execution.CompletionNoticeSender.HttpClientName)
     .RemoveAllLoggers() // an address can contain a secret
     .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false });
@@ -388,16 +389,34 @@ if (persistenceProvider is not null)
         if (persistenceProvider.MessageSources is not null)
         {
             builder.Services.AddSingleton(persistenceProvider.MessageSources);
+            builder.Services.AddSingleton(persistenceProvider.MessageConnections!);
             builder.Services.AddSingleton(sp => new Workflow.Api.Messages.MessageSourceService(
                 sp.GetRequiredService<IMessageSourceStore>(),
+                sp.GetRequiredService<IMessageConnectionStore>(),
                 sp.GetRequiredService<IWaitTypeStore>(),
                 sp.GetRequiredService<IWorkflowRepository>,
                 persistenceProvider.Audit,
                 sp.GetRequiredService<Workflow.Api.Messages.MessageSourceOptions>(),
+                sp.GetRequiredService<Workflow.Api.Messages.MessageKinds>(),
                 sp.GetRequiredService<Microsoft.AspNetCore.DataProtection.IDataProtectionProvider>(),
                 sp.GetRequiredService<ILogger<Workflow.Api.Messages.MessageSourceService>>()));
             builder.Services.AddSingleton<Workflow.Modules.Abstractions.IMessageSources>(sp => sp.GetRequiredService<Workflow.Api.Messages.MessageSourceService>());
             builder.Services.AddSingleton<Workflow.Api.Messages.MessageRouter>();
+            builder.Services.AddSingleton(sp => new Workflow.Api.Messages.MessageConnectionService(
+                sp.GetRequiredService<IMessageConnectionStore>(),
+                sp.GetRequiredService<IMessageSourceStore>(),
+                sp.GetRequiredService<Workflow.Api.Messages.MessageSourceService>(),
+                sp.GetRequiredService<IWorkflowRepository>,
+                persistenceProvider.Audit,
+                sp.GetRequiredService<Workflow.Api.Messages.MessageSourceOptions>(),
+                sp.GetRequiredService<Workflow.Api.Messages.MessageKinds>(),
+                sp.GetRequiredService<Microsoft.AspNetCore.DataProtection.IDataProtectionProvider>(),
+                sp.GetRequiredService<ILogger<Workflow.Api.Messages.MessageConnectionService>>()));
+            builder.Services.AddSingleton<Workflow.Modules.Abstractions.IQuestionSender, Workflow.Api.Messages.QuestionSender>();
+
+            // After the engine's services: these are stopped the other way round, and messages need the engine.
+            builder.Services.AddSingleton<Workflow.Api.Messages.MessageReceiverHost>();
+            builder.Services.AddHostedService(sp => sp.GetRequiredService<Workflow.Api.Messages.MessageReceiverHost>());
         }
     }
 
@@ -588,6 +607,7 @@ app.MapExecutionEndpoints();
 app.MapSignalEndpoints();
 app.MapWaitEndpoints();
 Workflow.Api.Messages.MessageEndpoints.MapMessageEndpoints(app);
+Workflow.Api.Messages.MessageConnectionEndpoints.MapMessageConnectionEndpoints(app);
 
 // Sign-in with an API key: short-lived tokens for browsers (/api/v1/auth)
 app.MapSessionEndpoints();
@@ -642,11 +662,12 @@ await Workflow.Api.Security.DataProtectionKeys.EnsureKeysAsync(app.Services).Con
 // Their secrets are encrypted, so after the keys.
 if (app.Services.GetService<Workflow.Api.Messages.MessageSourceService>() is { } messageSources)
 {
+    await app.Services.GetRequiredService<Workflow.Api.Messages.MessageConnectionService>().ApplySettingsAsync().ConfigureAwait(false);
     await messageSources.ApplySettingsAsync().ConfigureAwait(false);
 }
-else if (messageSourceOptions.Sources.Count > 0)
+else if (messageSourceOptions.Sources.Count + messageSourceOptions.Connections.Count > 0)
 {
-    app.Logger.LogWarning("The message sources in the settings aren't used: this server's store keeps none. That needs SQLite, Postgres or SQL Server for the run history");
+    app.Logger.LogWarning("The message sources and connections in the settings aren't used: this server's store keeps none. That needs SQLite, Postgres or SQL Server for the run history");
 }
 
 // 📇 Phase 2.4.a.5 — Seed config-declared connections into the active registry (so the

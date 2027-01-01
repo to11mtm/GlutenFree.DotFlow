@@ -39,6 +39,7 @@
         <!-- 📜 Phase 3.1 — scripting executors (JS core + C# Roslyn + Lua)~ -->
         <ProjectReference Include="..\Workflow.Scripting\Workflow.Scripting.csproj" />
         <ProjectReference Include="..\Workflow.Scripting.Lua\Workflow.Scripting.Lua.csproj" />
+        <ProjectReference Include="..\Workflow.Messaging\Workflow.Messaging.csproj" />
         <ProjectReference Include="..\Workflow.Persistence\Workflow.Persistence.csproj" />
         <ProjectReference Include="..\Workflow.Persistence.Sqlite\Workflow.Persistence.Sqlite.csproj" />
         <ProjectReference Include="..\Workflow.Persistence.Postgres\Workflow.Persistence.Postgres.csproj" />

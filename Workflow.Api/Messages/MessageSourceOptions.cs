@@ -6,27 +6,112 @@ namespace Workflow.Api.Messages;
 
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using Microsoft.Extensions.Configuration;
 using Workflow.Core.Models;
+using Workflow.Messaging;
 
-/// <summary>The message sources that the server's settings define (section <c>Messages:Sources</c>, by name). The UI can't change them.</summary>
+/// <summary>
+/// The message sources and connections that the server's settings define (sections <c>Messages:Sources</c> and <c>Messages:Connections</c>, by
+/// name). The UI can't change them.
+/// </summary>
 public sealed class MessageSourceOptions
 {
     /// <summary>The configuration section.</summary>
     public const string SectionName = "Messages";
 
-    /// <summary>Gets or sets the sources.</summary>
-    public Dictionary<string, MessageSourceRules> Sources { get; set; } = new(StringComparer.Ordinal);
+    // So that a password can come from a mounted file.
+    private const string FileSuffix = "File";
 
-    /// <summary>Throws when a source can't work.</summary>
-    public void ThrowIfInvalid()
+    /// <summary>Gets the sources.</summary>
+    public Dictionary<string, MessageSourceRules> Sources { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>Gets the connections.</summary>
+    public Dictionary<string, MessageConnectionRules> Connections { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>Reads and checks the settings. One that is wrong stops the server: it would be noticed too late otherwise.</summary>
+    /// <param name="configuration">The server's settings.</param>
+    /// <param name="kinds">The kinds that there are.</param>
+    /// <returns>The sources and connections.</returns>
+    /// <exception cref="InvalidOperationException">One of them can't work.</exception>
+    public static MessageSourceOptions Read(IConfiguration configuration, MessageKinds kinds)
     {
-        foreach (var (id, rules) in this.Sources)
+        ArgumentNullException.ThrowIfNull(configuration);
+        ArgumentNullException.ThrowIfNull(kinds);
+        var result = new MessageSourceOptions();
+        foreach (var section in configuration.GetSection(SectionName + ":Connections").GetChildren())
         {
-            if (MessageSourceRules.ProblemsOf(id, rules, secretIsKnown: false) is { Count: > 0 } problems)
+            var rules = new MessageConnectionRules();
+            section.Bind(rules);
+            if (kinds.Connection(rules.Kind ?? string.Empty) is { } kind)
             {
-                throw new InvalidOperationException($"{SectionName}:Sources:{id}: {string.Join(" ", problems)}");
+                rules.Settings = SettingsOf(section, kind.Fields, nameof(MessageConnectionRules.Kind));
             }
+
+            ThrowIf(section, MessageConnectionService.Read(section.Key, rules, kinds, null).Problems);
+            result.Connections[section.Key] = rules;
+        }
+
+        foreach (var section in configuration.GetSection(SectionName + ":Sources").GetChildren())
+        {
+            var rules = new MessageSourceRules();
+            section.Bind(rules);
+            if (kinds.Source(rules.Kind) is { } kind)
+            {
+                rules.Settings = SettingsOf(
+                    section, MessageKinds.FieldsOf(kind), nameof(MessageSourceRules.Kind), nameof(MessageSourceRules.Enabled), nameof(MessageSourceRules.Workflows));
+            }
+
+            ThrowIf(section, MessageSourceService.Read(section.Key, rules, kinds, null).Problems);
+            result.Sources[section.Key] = rules;
+        }
+
+        return result;
+    }
+
+    private static void ThrowIf(IConfigurationSection section, IReadOnlyList<string> problems)
+    {
+        if (problems.Count > 0)
+        {
+            throw new InvalidOperationException($"{section.Path}: {string.Join(" ", problems)}");
+        }
+    }
+
+    private static Dictionary<string, JsonElement> SettingsOf(IConfigurationSection section, IReadOnlyList<KindField> fields, params string[] others)
+    {
+        var result = new Dictionary<string, JsonElement>(StringComparer.OrdinalIgnoreCase);
+        foreach (var child in section.GetChildren().Where(c => !others.Contains(c.Key, StringComparer.OrdinalIgnoreCase)))
+        {
+            if (fields.Any(f => string.Equals(f.Name, child.Key, StringComparison.OrdinalIgnoreCase)))
+            {
+                result[child.Key] = JsonSerializer.SerializeToElement(child.Value);
+            }
+            else if (fields.FirstOrDefault(f => f.Secret && string.Equals(f.Name + FileSuffix, child.Key, StringComparison.OrdinalIgnoreCase)) is { } secret && child.Value is { Length: > 0 } path)
+            {
+                result[secret.Name] = JsonSerializer.SerializeToElement(ReadFile(child.Path, path));
+            }
+            else
+            {
+                // A typing error must not pass for the default.
+                throw new InvalidOperationException($"{child.Path}: there is no such setting. There are: {string.Join(", ", fields.Select(f => f.Name).Concat(others))}.");
+            }
+        }
+
+        return result;
+    }
+
+    private static string ReadFile(string setting, string path)
+    {
+        try
+        {
+            return File.ReadAllText(path).Trim();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            throw new InvalidOperationException($"{setting}: the file can't be read. {ex.Message}", ex);
         }
     }
 }
@@ -39,17 +124,8 @@ public sealed class MessageSourceRules
 
     private const int MostWorkflows = 200;
 
-    /// <summary>Gets or sets what it is. There is only <c>webhook</c> so far.</summary>
+    /// <summary>Gets or sets what it is.</summary>
     public string Kind { get; set; } = WebhookSignatures.Kind;
-
-    /// <summary>Gets or sets how a message proves who sent it, one of <see cref="WebhookSignatures.All"/>.</summary>
-    public string? Signature { get; set; }
-
-    /// <summary>Gets or sets the secret that the sender signs with.</summary>
-    public string? Secret { get; set; }
-
-    /// <summary>Gets or sets where the sender's id of a message is, as an expression. Without one: where the kind of signature has it.</summary>
-    public string? IdFrom { get; set; }
 
     /// <summary>Gets or sets a value indicating whether its messages are taken.</summary>
     public bool Enabled { get; set; } = true;
@@ -57,50 +133,34 @@ public sealed class MessageSourceRules
     /// <summary>Gets or sets the workflows that it may start; none: all.</summary>
     public List<Guid>? Workflows { get; set; }
 
-    /// <summary>Says what is wrong with a source.</summary>
+    /// <summary>Gets or sets the settings that its kind has, such as <c>signature</c> or <c>subject</c>. They stand beside the others.</summary>
+    [JsonExtensionData]
+    public Dictionary<string, JsonElement>? Settings { get; set; }
+
+    /// <summary>Says what is wrong with what every source has.</summary>
     /// <param name="id">Its name.</param>
-    /// <param name="rules">The source.</param>
-    /// <param name="secretIsKnown">Whether there is a secret from before.</param>
     /// <returns>One sentence for each problem.</returns>
-    public static IReadOnlyList<string> ProblemsOf(string id, MessageSourceRules? rules, bool secretIsKnown)
+    public IEnumerable<string> ProblemsOf(string id)
     {
-        var problems = new List<string>();
         if (!WaitTypeId.IsValid(id))
         {
-            problems.Add($"The name needs {WaitTypeId.Rule}.");
+            yield return $"The name needs {WaitTypeId.Rule}.";
         }
 
-        if (rules is null)
+        if (this.Workflows is { Count: > MostWorkflows })
         {
-            problems.Add("It has no settings.");
-            return problems;
+            yield return $"A source can name {MostWorkflows} workflows.";
         }
-
-        if (rules.Kind != WebhookSignatures.Kind)
-        {
-            problems.Add($"'{rules.Kind}' is not a kind of source. There is: {WebhookSignatures.Kind}.");
-        }
-
-        if (!WebhookSignatures.All.Contains(rules.Signature, StringComparer.Ordinal))
-        {
-            problems.Add($"Choose how messages are signed: {string.Join(", ", WebhookSignatures.All)}. Without that, anybody could send them.");
-        }
-
-        if (string.IsNullOrWhiteSpace(rules.Secret) ? !secretIsKnown : rules.Secret.Length < WebhookSignatures.ShortestSecret)
-        {
-            problems.Add($"The secret needs at least {WebhookSignatures.ShortestSecret} characters.");
-        }
-
-        if (rules.IdFrom is { Length: > MaxExpression })
-        {
-            problems.Add($"An expression can have {MaxExpression} characters.");
-        }
-
-        if (rules.Workflows is { Count: > MostWorkflows })
-        {
-            problems.Add($"A source can name {MostWorkflows} workflows.");
-        }
-
-        return problems;
     }
+}
+
+/// <summary>A connection, in the server's settings and in the API.</summary>
+public sealed class MessageConnectionRules
+{
+    /// <summary>Gets or sets what it is, such as <c>nats</c>.</summary>
+    public string? Kind { get; set; }
+
+    /// <summary>Gets or sets the settings that its kind has. They stand beside the kind.</summary>
+    [JsonExtensionData]
+    public Dictionary<string, JsonElement>? Settings { get; set; }
 }

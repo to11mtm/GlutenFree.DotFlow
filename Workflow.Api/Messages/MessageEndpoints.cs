@@ -19,6 +19,7 @@ using Workflow.Api.Contracts;
 using Workflow.Api.Execution;
 using Workflow.Api.V1;
 using Workflow.Core.Models;
+using Workflow.Messaging;
 using Workflow.Persistence.Abstractions;
 
 /// <summary>
@@ -57,6 +58,7 @@ public static class MessageEndpoints
         // What was sent can have personal data, so this is for those who write workflows.
         sources.MapPost("/{id}/try", TryHandler).WithName("TryMessage").RequireAuthorization(AuthConstants.WorkflowWritePolicy);
         sources.MapGet("/{id}/messages", MessagesHandler).WithName("ListSourceMessages").RequireAuthorization(AuthConstants.WorkflowWritePolicy);
+        sources.MapGet("/{id}/messages/{messageId:guid}", MessageHandler).WithName("GetSourceMessage").RequireAuthorization(AuthConstants.WorkflowWritePolicy);
         sources.MapPost("/{id}/messages/{messageId:guid}/retry", RetryHandler).WithName("RetrySourceMessage").RequireAuthorization(AuthConstants.WorkflowExecutePolicy);
         sources.MapDelete("/{id}/messages/{messageId:guid}", ForgetHandler).WithName("ForgetSourceMessage").RequireAuthorization(AuthConstants.WorkflowWritePolicy);
         return app;
@@ -93,7 +95,7 @@ public static class MessageEndpoints
         }
 
         var settings = services.GetRequiredService<MessageSourceService>().SettingsOf(found);
-        var problem = settings is null ? "the source's secret can't be read" : WebhookSignatures.ProblemOf(settings.Signature, settings.Secret, http.Request.Headers, body.ToArray());
+        var problem = settings is null ? "the source's secret can't be read" : WebhookSignatures.ProblemOf(settings[WebhookSourceKind.Signature] ?? string.Empty, settings[WebhookSourceKind.Secret] ?? string.Empty, http.Request.Headers, body.ToArray());
         if (problem is not null)
         {
             // Why, is for the log only.
@@ -103,7 +105,7 @@ public static class MessageEndpoints
 
         var message = new IncomingMessage(
             IncomingMessage.Read(body.Span),
-            WebhookSignatures.Visible(http.Request.Headers),
+            IncomingMessage.Visible(http.Request.Headers.Select(h => KeyValuePair.Create(h.Key, h.Value.ToString()))),
             http.Request.Query.ToDictionary(q => q.Key, q => q.Value.ToString(), StringComparer.Ordinal),
             DateTimeOffset.UtcNow);
         var result = await router.HandleAsync(found, message, ct).ConfigureAwait(false);
@@ -141,16 +143,22 @@ public static class MessageEndpoints
         return new MessageSourceDto(
             source.Id,
             source.Kind,
-            settings?.Signature,
-            settings?.IdFrom,
             source.Enabled,
             source.Workflows,
             source.FromSettings,
-            http.RequestServices.GetRequiredService<SignalOptions>().PublicUrl.TrimEnd('/') + Path + source.Id,
+            source.Kind == WebhookSignatures.Kind ? http.RequestServices.GetRequiredService<SignalOptions>().PublicUrl.TrimEnd('/') + Path + source.Id : null,
             use.Workflows.Select(w => new MessageSourceWorkflowDto(w.Id, w.Name)).ToList(),
             use.Types,
-            aside);
+            aside)
+        {
+            Unreadable = settings is null,
+            Receiver = ReceiverOf(http.RequestServices.GetService<MessageReceiverHost>()?.States.GetValueOrDefault(source.Id)),
+            Settings = http.RequestServices.GetRequiredService<MessageKinds>().Source(source.Kind) is { } kind ? MessageKinds.Visible(MessageKinds.FieldsOf(kind), settings) : new(),
+        };
     }
+
+    private static ReceiverStateDto? ReceiverOf(ReceiverState? state)
+        => state is null ? null : new ReceiverStateDto(state.State, state.Since, state.Problem, state.LastMessageAt);
 
     private static async Task<IResult> SaveHandler(HttpContext http, string id, MessageSourceRules rules, bool? confirm, CancellationToken ct)
     {
@@ -167,9 +175,10 @@ public static class MessageEndpoints
 
         if (change != SourceChange.Done)
         {
-            return Refuse(change, id, affected, "Their messages would no longer be taken.");
+            return Refuse(change, id, affected, "Some of their messages would no longer be taken.");
         }
 
+        http.RequestServices.GetService<MessageReceiverHost>()?.LookNow();
         var saved = (await http.RequestServices.GetRequiredService<IMessageSourceStore>().GetAsync(id, ct).ConfigureAwait(false))!;
         return Results.Ok(await ToDtoAsync(http, service, saved, 0, ct).ConfigureAwait(false));
     }
@@ -182,6 +191,7 @@ public static class MessageEndpoints
         }
 
         var (change, affected) = await service.DeleteAsync(id, http.ResolveChange(), confirm == true, ct).ConfigureAwait(false);
+        http.RequestServices.GetService<MessageReceiverHost>()?.LookNow();
         return change == SourceChange.Done ? Results.NoContent() : Refuse(change, id, affected, "No message would start or answer them any more.");
     }
 
@@ -207,7 +217,7 @@ public static class MessageEndpoints
             request.Body.ValueKind == System.Text.Json.JsonValueKind.Undefined ? IncomingMessage.Read(default) : request.Body,
             (request.Headers ?? new()).GroupBy(h => h.Key.ToLowerInvariant(), h => h.Value, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.Last(), StringComparer.Ordinal),
             request.Query ?? new(),
-            DateTimeOffset.UtcNow);
+            DateTimeOffset.UtcNow) { Id = request.Id };
         var plan = await http.RequestServices.GetRequiredService<MessageRouter>().PlanAsync(source, message, ct).ConfigureAwait(false);
         return Results.Ok(new TryMessageResponse(
             plan.MessageId,
@@ -227,15 +237,24 @@ public static class MessageEndpoints
         var found = await http.RequestServices.GetRequiredService<IMessageSourceStore>()
             .ListMessagesAsync(source.Id, setAside == true, PaginationBinding.From(page, pageSize), ct).ConfigureAwait(false);
         return Results.Ok(new PageDto<SourceMessageDto>(
-            found.Items.Select(m =>
-            {
-                var message = service.Open(m.Message);
-                return new SourceMessageDto(m.Id, m.MessageId, m.ReceivedAt, m.Outcome, m.Detail, message?.Body, message?.Headers, message?.Query);
-            }).ToList(),
+            found.Items.Select(m => ToDto(m, service, whole: false)).ToList(),
             found.TotalCount,
             found.Page,
             found.PageSize,
             found.TotalPages));
+    }
+
+    private static async Task<IResult> MessageHandler(HttpContext http, string id, Guid messageId, CancellationToken ct)
+        => http.RequestServices.GetService<IMessageSourceStore>() is { } store && await store.GetMessageAsync(id, messageId, ct).ConfigureAwait(false) is { } found
+            ? Results.Ok(ToDto(found, http.RequestServices.GetRequiredService<MessageSourceService>(), whole: true))
+            : ApiResults.NotFoundProblem("This message isn't kept any more.");
+
+    // A list of very large ones would be too much at once.
+    private static SourceMessageDto ToDto(SourceMessage kept, MessageSourceService service, bool whole)
+    {
+        var message = service.Open(kept.Message);
+        var body = !whole && message?.Size > IncomingMessage.MaxBytes ? null : message?.Body;
+        return new SourceMessageDto(kept.Id, kept.MessageId, kept.ReceivedAt, kept.Outcome, kept.Detail, body, message?.Headers, message?.Query);
     }
 
     // For a message that was set aside, after somebody has put right what was wrong.

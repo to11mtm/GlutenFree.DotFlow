@@ -2,12 +2,13 @@
 // Copyright (c) GlutenFree. All rights reserved.
 // </copyright>
 
-namespace Workflow.Api.Messages;
+namespace Workflow.Messaging;
 
 using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 /// <summary>A message as rules see it, whatever it came by.</summary>
 /// <param name="Body">The JSON, or a text.</param>
@@ -20,8 +21,33 @@ public sealed record IncomingMessage(
     /// <summary>The most bytes a message can have.</summary>
     public const int MaxBytes = 1024 * 1024;
 
+    // They prove the sender, so nobody who sees a run or a kept message may see them.
+    private static readonly string[] Private =
+    {
+        "authorization", "proxy-authorization", "cookie", "x-signature", "x-hub-signature", "x-hub-signature-256", "stripe-signature", "x-api-key",
+    };
+
     /// <summary>The form that is kept.</summary>
     public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+
+    /// <summary>Gets the id that the broker knows the message by. It counts when the source names no other place, or there is none there.</summary>
+    public string? Id { get; init; }
+
+    /// <summary>Gets how many bytes the body had; 0: not known, and not too many.</summary>
+    public int Size { get; init; }
+
+    /// <summary>Gets how often the broker has delivered it, this time included.</summary>
+    [JsonIgnore]
+    public long Attempt { get; init; } = 1;
+
+    /// <summary>Gets the headers that may be seen, with names in lower case.</summary>
+    /// <param name="headers">All headers.</param>
+    /// <returns>The rest.</returns>
+    public static Dictionary<string, string> Visible(IEnumerable<KeyValuePair<string, string>> headers)
+        => headers
+            .GroupBy(h => h.Key.ToLowerInvariant(), h => h.Value, StringComparer.Ordinal)
+            .Where(h => !Private.Contains(h.Key, StringComparer.Ordinal))
+            .ToDictionary(h => h.Key, h => string.Join(",", h), StringComparer.Ordinal);
 
     /// <summary>Reads a body: JSON if it is, otherwise a text.</summary>
     /// <param name="bytes">The bytes.</param>
@@ -47,8 +73,13 @@ public sealed record IncomingMessage(
             // A text then.
         }
 
-        return JsonSerializer.SerializeToElement(System.Text.Encoding.UTF8.GetString(bytes));
+        return Text(bytes);
     }
+
+    /// <summary>Takes a body as a text, whatever it is.</summary>
+    /// <param name="bytes">The bytes.</param>
+    /// <returns>The text.</returns>
+    public static JsonElement Text(ReadOnlySpan<byte> bytes) => JsonSerializer.SerializeToElement(System.Text.Encoding.UTF8.GetString(bytes));
 
     /// <summary>Gets what expressions can use.</summary>
     /// <returns>The names and their values.</returns>

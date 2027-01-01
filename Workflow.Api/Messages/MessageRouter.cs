@@ -18,20 +18,8 @@ using Workflow.Api.Execution;
 using Workflow.Core.Abstractions;
 using Workflow.Core.Models;
 using Workflow.Engine.Messages;
+using Workflow.Messaging;
 using Workflow.Persistence.Abstractions;
-
-/// <summary>What to tell the sender of a message.</summary>
-public enum MessageVerdict
-{
-    /// <summary>It is dealt with, for good.</summary>
-    Done,
-
-    /// <summary>It is kept, and somebody has to look at it.</summary>
-    SetAside,
-
-    /// <summary>Nothing could be done now. Send it again.</summary>
-    Later,
-}
 
 /// <summary>What a rule makes of a message.</summary>
 /// <param name="Kind"><c>start</c> or <c>answer</c>.</param>
@@ -91,11 +79,18 @@ public sealed class MessageRouter
     /// <summary>How long a message is kept at most.</summary>
     public static readonly TimeSpan KeptFor = TimeSpan.FromDays(30);
 
+    /// <summary>
+    /// From this delivery on, a message that causes an error is set aside. It takes about 25 minutes until then, which is longer than most
+    /// disturbances, and ends what would fail for ever.
+    /// </summary>
+    public const int TriedEnough = 10;
+
     private const int LongestId = 200;
 
     private readonly IMessageSourceStore store;
     private readonly IWaitTypeStore types;
     private readonly MessageSourceService sources;
+    private readonly MessageKinds kinds;
     private readonly WaitAnswerService answers;
     private readonly IWorkflowExecutionService runs;
     private readonly IExecutionHistoryRepository history;
@@ -106,6 +101,7 @@ public sealed class MessageRouter
     /// <param name="store">The sources and their messages.</param>
     /// <param name="types">The types of waits.</param>
     /// <param name="sources">Reads sources and who uses them.</param>
+    /// <param name="kinds">Know where a message's id is.</param>
     /// <param name="answers">Takes answers.</param>
     /// <param name="runs">Starts runs.</param>
     /// <param name="history">The runs.</param>
@@ -115,6 +111,7 @@ public sealed class MessageRouter
         IMessageSourceStore store,
         IWaitTypeStore types,
         MessageSourceService sources,
+        MessageKinds kinds,
         WaitAnswerService answers,
         IWorkflowExecutionService runs,
         IExecutionHistoryRepository history,
@@ -124,6 +121,7 @@ public sealed class MessageRouter
         this.store = store;
         this.types = types;
         this.sources = sources;
+        this.kinds = kinds;
         this.answers = answers;
         this.runs = runs;
         this.history = history;
@@ -140,7 +138,7 @@ public sealed class MessageRouter
     {
         var variables = message.ToVariables();
         var settings = this.sources.SettingsOf(source);
-        var id = settings is null ? null : await this.IdOfAsync(settings, variables, ct).ConfigureAwait(false);
+        var id = Shorten(settings is null ? null : await this.IdOfAsync(source, settings, variables, ct).ConfigureAwait(false) ?? message.Id);
         var checks = new List<RuleCheck>();
         foreach (var workflow in await this.sources.WorkflowsOfAsync(source.Id, ct).ConfigureAwait(false))
         {
@@ -181,6 +179,12 @@ public sealed class MessageRouter
     /// <returns>What became of it.</returns>
     public async Task<MessageResult> HandleAsync(MessageSource source, IncomingMessage message, CancellationToken ct = default)
     {
+        if (message.Size > IncomingMessage.MaxBytes)
+        {
+            var large = new MessageResult(MessageVerdict.SetAside, MessageOutcomes.SetAside, $"It has {message.Size} bytes. A message can have {IncomingMessage.MaxBytes}.");
+            return await this.KeepAsync(source, Shorten(message.Id), message, large, ct).ConfigureAwait(false);
+        }
+
         MessagePlan plan;
         MessageResult result;
         try
@@ -195,7 +199,10 @@ public sealed class MessageRouter
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
             this.logger.LogError(ex, "A message of {Source} could not be dealt with. It has to be sent again", source.Id);
-            return new MessageResult(MessageVerdict.Later, null, null);
+            return message.Attempt < TriedEnough
+                ? new MessageResult(MessageVerdict.Later, null, null)
+                : await this.KeepAsync(
+                    source, Shorten(message.Id), message, new MessageResult(MessageVerdict.SetAside, MessageOutcomes.SetAside, $"It failed {message.Attempt} times: {ex.Message}"), ct).ConfigureAwait(false);
         }
 
         return result.Outcome is null ? result : await this.KeepAsync(source, plan.MessageId, message, result, ct).ConfigureAwait(false);
@@ -231,6 +238,8 @@ public sealed class MessageRouter
         };
     }
 
+    private static string? Shorten(string? id) => id is { Length: > LongestId } ? Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(id))) : id;
+
     private static string Named(RuleCheck check) => check.Kind == RuleCheck.Start ? $"The start of '{check.Name}'" : $"The answer to '{check.Target}'";
 
     private static string? TextOf(object? value) => value switch
@@ -242,12 +251,16 @@ public sealed class MessageRouter
         _ => null,
     };
 
-    private async Task<string?> IdOfAsync(SourceSettings settings, IReadOnlyDictionary<string, object?> variables, CancellationToken ct)
+    private async Task<string?> IdOfAsync(MessageSource source, KindSettings settings, IReadOnlyDictionary<string, object?> variables, CancellationToken ct)
     {
+        if ((settings[MessageFields.IdFrom] ?? this.kinds.Source(source.Kind)?.IdFrom(settings)) is not { } where)
+        {
+            return null;
+        }
+
         try
         {
-            var id = TextOf(await this.expressions.EvaluateAsync(settings.IdFrom ?? WebhookSignatures.IdOf(settings.Signature), variables, ct).ConfigureAwait(false));
-            return id is { Length: > LongestId } ? Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(id))) : id;
+            return TextOf(await this.expressions.EvaluateAsync(where, variables, ct).ConfigureAwait(false));
         }
         catch (Exception ex) when (ex is ExpressionParseException or ExpressionRuntimeException)
         {
