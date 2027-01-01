@@ -40,6 +40,8 @@
         <ProjectReference Include="..\Workflow.Scripting\Workflow.Scripting.csproj" />
         <ProjectReference Include="..\Workflow.Scripting.Lua\Workflow.Scripting.Lua.csproj" />
         <ProjectReference Include="..\Workflow.Messaging\Workflow.Messaging.csproj" />
+        <!-- Messages from NATS, and asking there. Only Program.cs knows it: AddNatsMessaging -->
+        <ProjectReference Include="..\Workflow.Messaging.Nats\Workflow.Messaging.Nats.csproj" />
         <ProjectReference Include="..\Workflow.Persistence\Workflow.Persistence.csproj" />
         <ProjectReference Include="..\Workflow.Persistence.Sqlite\Workflow.Persistence.Sqlite.csproj" />
         <ProjectReference Include="..\Workflow.Persistence.Postgres\Workflow.Persistence.Postgres.csproj" />

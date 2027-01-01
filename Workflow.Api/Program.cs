@@ -27,6 +27,7 @@ using Workflow.Scripting;
 using Workflow.Scripting.Roslyn;
 using Workflow.Scripting.Lua;
 using Workflow.Api.Transform;
+using Workflow.Messaging.Nats;
 using Workflow.Persistence.Abstractions;
 using Workflow.Persistence.Composite;
 using Workflow.Persistence.Nats;
@@ -301,6 +302,7 @@ builder.Services.AddSingleton(sp =>
 
 // Where messages can come from, and how approvals can ask. A server that should not have a broker's library leaves its line out.
 builder.Services.AddSingleton<Workflow.Messaging.IMessageSourceKind, Workflow.Api.Messages.WebhookSourceKind>();
+builder.Services.AddNatsMessaging();
 builder.Services.AddSingleton<Workflow.Api.Messages.MessageKinds>();
 builder.Services.AddHttpClient(Workflow.Api.Execution.CompletionNoticeSender.HttpClientName)
     .RemoveAllLoggers() // an address can contain a secret
