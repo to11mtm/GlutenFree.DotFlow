@@ -18,11 +18,11 @@ flowchart LR
 | `type` | Required. Who may answer, and how ([types](t1-wait-types.md#types)) |
 | `question` | Required, up to 2,000 characters. `{{…}}` works |
 | `values` | What is to be judged. At most 64 KB together with the question. **Everybody who may answer sees it**, so no secrets |
-| `askBy` | `none` (default): only listed, in the monitor and the API. `http`: sent to `url`. `task`: a task in the [task service](../../../process/README.md) |
+| `askBy` | `none` (default): only listed, in the monitor and the API. `http`: sent to `url`. `task`: a task in the [task service](../../../process/README.md). `nats`: [published to a stream](t4-nats.md#asking-over-nats), with `connection` and `sendTo` |
 | `url`, `bearerToken`, `headers` | Where to ask. For `task` the address of the service, without a path |
 | `taskType`, `askedBy` | For `task`: the type there if it has another name, and the person who asks |
 | `reference` | Optional. [An own reference](#own-references), such as an order number |
-| `remindAfter` | Optional, for `http`. When to [ask once more](#asking-again) |
+| `remindAfter` | Optional, for `http` and `nats`. When to [ask once more](#asking-again) |
 | `deadline` or `noDeadline` | As for a wait |
 
 | Port | Carries |
@@ -116,7 +116,7 @@ flowchart TD
 With `remindAfter`, the same message is sent once more if there is no answer by then, with the same `id` and `"reminder": true`. The run stays put aside. If the other side
 can't be reached or refuses, it is tried every 5 minutes until it works or the approval is over. The request is stored encrypted until then, with its key.
 
-The task service reminds people itself, so this is only for `http`. Nothing is ever approved by itself.
+The task service reminds people itself, so this is only for `http` and `nats`. Nothing is ever approved by itself.
 
 ## How it ended
 

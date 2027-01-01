@@ -27,15 +27,6 @@ public static class WebhookSignatures
 
     private const string Bearer = "Bearer ";
 
-    // They prove the sender, so nobody who sees a run or a kept message may see them.
-    private static readonly string[] Private =
-    {
-        "authorization", "proxy-authorization", "cookie", "x-signature", "x-hub-signature", "x-hub-signature-256", "stripe-signature", "x-api-key",
-    };
-
-    /// <summary>Gets all kinds of signatures.</summary>
-    public static IReadOnlyList<string> All { get; } = new[] { "hmac-sha256", "github", "stripe", Key };
-
     /// <summary>Checks a message.</summary>
     /// <param name="signature">How it is signed.</param>
     /// <param name="secret">The secret.</param>
@@ -77,13 +68,4 @@ public static class WebhookSignatures
         "stripe" => "body.id",
         _ => "headers['x-message-id']",
     };
-
-    /// <summary>Gets the headers that may be seen, with names in lower case.</summary>
-    /// <param name="headers">All headers.</param>
-    /// <returns>The rest.</returns>
-    public static Dictionary<string, string> Visible(IHeaderDictionary headers)
-        => headers
-            .Select(h => (Name: h.Key.ToLowerInvariant(), Value: h.Value.ToString()))
-            .Where(h => !Private.Contains(h.Name, StringComparer.Ordinal))
-            .ToDictionary(h => h.Name, h => h.Value, StringComparer.Ordinal);
 }

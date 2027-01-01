@@ -1,12 +1,15 @@
 ﻿@page "/settings/message-sources"
 @namespace Workflow.UI.Client.Pages
 @rendermode RenderModes.InteractiveWasm
+@implements IDisposable
 @inject MessageSourcesClient Client
+@inject MessageConnectionsClient Connections
 @inject Workflow.UI.Client.Services.ToastService Toasts
 @using System.Text.Json
 @using Workflow.UI.Client.Api
+@using Workflow.UI.Client.Shared
 
-@* Plan 15a, T3: where messages come from. Those from the server's settings (Messages:Sources) are locked; the rest are editable by an Admin. *@
+@* Plan 15a, T3 and T4: where messages come from. Those from the server's settings (Messages:Sources) are locked; the rest are editable by an Admin. *@
 
 <PageTitle>Message sources · DotFlow</PageTitle>
 
@@ -16,7 +19,8 @@
 <div class="df-page" style="max-width: 900px;">
     <h1>Message sources</h1>
     <p class="df-field-help">
-        Another system sends signed messages to the address of a source. A workflow that begins with a <strong>Message</strong> step is started by them, each message once.
+        Messages of other systems come from a source: signed ones that are sent to its address, or ones that DotFlow gets from a broker through a
+        <a href="/settings/message-connections">connection</a>. A workflow that begins with a <strong>Message</strong> step is started by them, each message once.
         A <a href="/settings/wait-types">wait type</a> can let them answer, for example an approval.
     </p>
 
@@ -24,7 +28,7 @@
     {
         <div class="df-field-error" data-testid="ms-load-error">⚠ @loadError</div>
     }
-    else if (sources is null)
+    else if (sources is null || kinds is null)
     {
         <div class="df-empty">Loading…</div>
     }
@@ -40,7 +44,7 @@
             <div class="df-card df-field" data-testid="ms-@source.Id" @key="source.Id">
                 <div class="df-row" style="align-items:flex-start;">
                     <div style="flex:1">
-                        <strong>@source.Id</strong>
+                        <strong>@source.Id</strong> <span class="df-token-badge" style="margin-left: 6px;">@(KindOf(source.Kind)?.Label ?? source.Kind)</span>
                         @if (!source.Enabled)
                         {
                             <span class="df-token-badge" style="margin-left: 6px;">off</span>
@@ -49,7 +53,19 @@
                         {
                             <span class="df-token-badge" style="margin-left: 6px;" data-testid="ms-locked-@source.Id">🔒 set by the server's configuration</span>
                         }
-                        <div class="df-field-help">Address: <code data-testid="ms-address-@source.Id">@source.Address</code> (POST) · @(source.Signature is null ? "⚠ its secret can't be read, set it again" : SignatureName(source.Signature))</div>
+                        @if (source.Address is not null)
+                        {
+                            <div class="df-field-help">Address: <code data-testid="ms-address-@source.Id">@source.Address</code> (POST)</div>
+                        }
+                        <div class="df-field-help" data-testid="ms-settings-@source.Id">@KindOf(source.Kind)?.Describe(source.Settings)</div>
+                        @if (source.Unreadable)
+                        {
+                            <div class="df-field-error">⚠ Its settings can't be read any more. Enter them again.</div>
+                        }
+                        @if (source.Receiver is { } receiver)
+                        {
+                            <div class="@(receiver.Problem is null ? "df-field-help" : "df-field-error")" data-testid="ms-receiver-@source.Id">@Doing(receiver)</div>
+                        }
                         <div class="df-field-help" data-testid="ms-use-@source.Id">@Use(source)</div>
                         @if (source.SetAside > 0)
                         {
@@ -59,7 +75,7 @@
                     <button class="df-btn df-btn--small" data-testid="ms-open-@source.Id" @onclick="() => ToggleAsync(source)">@(opened == source.Id ? "Close" : "Messages")</button>
                     @if (!source.Locked && editing != source.Id)
                     {
-                        <button class="df-btn df-btn--small" data-testid="ms-edit-@source.Id" @onclick="() => Edit(source)">Edit</button>
+                        <button class="df-btn df-btn--small" data-testid="ms-edit-@source.Id" disabled="@(KindOf(source.Kind) is null)" @onclick="() => Edit(source)">Edit</button>
                         <button class="df-btn df-btn--danger df-btn--small" data-testid="ms-delete-@source.Id" @onclick="() => DeleteAsync(source.Id, false)">Delete</button>
                     }
                 </div>
@@ -103,14 +119,11 @@
 </div>
 
 @code {
-    private static readonly (string Value, string Label)[] Signatures =
-    {
-        ("hmac-sha256", "Signed: HMAC-SHA256 of the body in X-Signature"),
-        ("github", "GitHub"),
-        ("stripe", "Stripe"),
-        ("key", "The secret itself, as a bearer token (if it can't sign)"),
-    };
+    private static readonly TimeSpan Refresh = TimeSpan.FromSeconds(3);
 
+    private readonly CancellationTokenSource gone = new();
+    private MessageKindsDto? kinds;
+    private List<MessageConnectionDto> connections = new();
     private List<MessageSourceDto>? sources;
     private List<SourceMessageDto>? messages;
     private TriedMessageDto? tried;
@@ -122,13 +135,13 @@
     // The source whose form is open; empty: a new one; null: none.
     private string? editing;
     private string id = string.Empty;
-    private string signature = "hmac-sha256";
-    private string secret = string.Empty;
-    private string idFrom = string.Empty;
+    private MessageKindDto kind = null!;
+    private Dictionary<string, string?> values = new();
     private string workflows = string.Empty;
     private bool enabled = true;
     private string sample = string.Empty;
     private Dictionary<string, string> sampleHeaders = new();
+    private string? sampleId;
     private Question? asking;
 
     private RenderFragment Form => @<div data-testid="ms-form">
@@ -136,19 +149,19 @@
         {
             <label class="df-label" for="ms-id">Name</label>
             <input class="df-input" id="ms-id" placeholder="orders" data-testid="ms-id" @bind="id" />
+            <label class="df-label" for="ms-kind">Kind</label>
+            <select class="df-input" id="ms-kind" data-testid="ms-kind" value="@kind.Kind" @onchange="e => Choose(e.Value?.ToString())">
+                @foreach (var one in kinds!.Sources)
+                {
+                    <option value="@one.Kind">@one.Label</option>
+                }
+            </select>
         }
-        <label class="df-label" for="ms-signature">How a message proves who sent it</label>
-        <select class="df-input" id="ms-signature" data-testid="ms-signature" @bind="signature">
-            @foreach (var (value, label) in Signatures)
-            {
-                <option value="@value">@label</option>
-            }
-        </select>
-        <label class="df-label" for="ms-secret">Secret@(editing == string.Empty ? " (at least 16 characters)" : " (empty: keep the one that is set)")</label>
-        <input class="df-input" id="ms-secret" type="password" autocomplete="new-password" data-testid="ms-secret" @bind="secret" />
-        <label class="df-label" for="ms-idfrom">Where the message's id is (optional)</label>
-        <input class="df-input" id="ms-idfrom" placeholder="@DefaultId" data-testid="ms-idfrom" @bind="idFrom" />
-        <div class="df-field-help">An expression. A message with the same id is taken only once. One without an id starts a workflow each time it comes.</div>
+        @if (kind.ConnectionKind is not null && Usable.Count == 0)
+        {
+            <div class="df-field-error" data-testid="ms-no-connection">⚠ There is no connection for it yet. <a href="/settings/message-connections">Add one first</a>.</div>
+        }
+        <KindFields Kind="kind" Values="values" IsNew="@(editing == string.Empty)" Prefix="ms" Connections="Usable" />
         <label class="df-label" for="ms-workflows">Workflows it may start, by id, one per line (empty: all)</label>
         <textarea class="df-textarea" id="ms-workflows" rows="2" data-testid="ms-workflows" @bind="workflows"></textarea>
         <label class="df-label"><input type="checkbox" data-testid="ms-enabled" @bind="enabled" /> Take its messages</label>
@@ -175,7 +188,7 @@
         {
             <div data-testid="ms-tried">
                 <strong>@Summary(tried)</strong>
-                <div class="df-field-help">@(tried.MessageId is null ? "It has no id, so the same message again would count as another one." : $"Its id: {tried.MessageId}")</div>
+                <div class="df-field-help">@(tried.MessageId is not null ? $"Its id: {tried.MessageId}" : Opened is { Address: null } ? "A real one gets its id from the broker." : "It has no id, so the same message again would count as another one.")</div>
                 <ul>
                     @foreach (var rule in tried.Rules)
                     {
@@ -219,12 +232,66 @@
         }
     </div>;
 
-    private string DefaultId => this.signature switch { "github" => "headers['x-github-delivery']", "stripe" => "body.id", _ => "headers['x-message-id']" };
+    private MessageSourceDto? Opened => this.sources?.FirstOrDefault(s => s.Id == this.opened);
+
+    // The connections that the kind can use.
+    private List<string> Usable => this.connections.Where(c => c.Kind == this.kind.ConnectionKind).Select(c => c.Id).ToList();
 
     /// <inheritdoc/>
-    protected override Task OnInitializedAsync() => this.LoadAsync();
+    public void Dispose()
+    {
+        this.gone.Cancel();
+        this.gone.Dispose();
+    }
 
-    private static string SignatureName(string signature) => Signatures.FirstOrDefault(s => s.Value == signature).Label ?? signature;
+    /// <inheritdoc/>
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            this.kinds = await this.Connections.KindsAsync();
+            this.connections = await this.Connections.ListAsync();
+        }
+        catch (ApiException ex)
+        {
+            this.loadError = ex.Error.Summarize();
+            return;
+        }
+
+        await this.LoadAsync();
+        _ = this.WatchAsync(this.gone.Token);
+    }
+
+    private static string Doing(ReceiverStateDto receiver) => receiver.State switch
+    {
+        "listening" => "🟢 Listening" + (receiver.LastMessageAt is { } last ? $", last message {last.ToLocalTime():g}" : string.Empty),
+        "waiting" or "connecting" when receiver.Problem is not null => $"⚠ Not listening, trying again: {receiver.Problem}",
+        "connecting" => "Connecting…",
+        _ => $"⚠ Not listening: {receiver.Problem}",
+    };
+
+    private MessageKindDto? KindOf(string name) => this.kinds?.Sources.FirstOrDefault(k => k.Kind == name);
+
+    // Until a source listens, whoever has just set it up wants to see what happens.
+    private async Task WatchAsync(CancellationToken ct)
+    {
+        try
+        {
+            while (true)
+            {
+                await Task.Delay(Refresh, ct);
+                if (this.sources?.Any(s => s.Enabled && s.Address is null && s.Receiver?.State != "listening") == true)
+                {
+                    await this.InvokeAsync(this.LoadAsync);
+                    await this.InvokeAsync(this.StateHasChanged);
+                }
+            }
+        }
+        catch (Exception ex) when (ex is OperationCanceledException or ObjectDisposedException)
+        {
+            // The page is closed.
+        }
+    }
 
     private static string Use(MessageSourceDto source)
     {
@@ -294,6 +361,7 @@
         this.messages = null;
         this.sample = string.Empty;
         this.sampleHeaders = new();
+        this.sampleId = null;
         this.opened = this.opened == source.Id ? null : source.Id;
         await this.LoadMessagesAsync();
     }
@@ -320,6 +388,7 @@
     {
         this.sample = message.Body is { } body ? JsonSerializer.Serialize(body, new JsonSerializerOptions { WriteIndented = true }) : string.Empty;
         this.sampleHeaders = message.Headers ?? new();
+        this.sampleId = message.MessageId;
         this.tried = null;
     }
 
@@ -330,7 +399,7 @@
         try
         {
             using var json = JsonDocument.Parse(string.IsNullOrWhiteSpace(this.sample) ? "null" : this.sample);
-            this.tried = await this.Client.TryAsync(this.opened!, json.RootElement.Clone(), this.sampleHeaders);
+            this.tried = await this.Client.TryAsync(this.opened!, json.RootElement.Clone(), this.sampleHeaders, this.sampleId);
         }
         catch (JsonException)
         {
@@ -378,11 +447,16 @@
         this.Close();
         this.editing = source?.Id ?? string.Empty;
         this.id = source?.Id ?? string.Empty;
-        this.signature = source?.Signature ?? "hmac-sha256";
-        this.secret = string.Empty;
-        this.idFrom = source?.IdFrom ?? string.Empty;
+        this.kind = KindOf(source?.Kind ?? string.Empty) ?? this.kinds!.Sources[0];
+        this.values = KindFields.Begin(this.kind, source?.Settings);
         this.workflows = string.Join('\n', source?.Workflows ?? new());
         this.enabled = source?.Enabled ?? true;
+    }
+
+    private void Choose(string? name)
+    {
+        this.kind = KindOf(name ?? string.Empty) ?? this.kind;
+        this.values = KindFields.Begin(this.kind);
     }
 
     private void Close()
@@ -390,7 +464,7 @@
         this.editing = null;
         this.asking = null;
         this.error = null;
-        this.secret = string.Empty;
+        this.values = new();
     }
 
     private async Task SaveAsync(bool confirmed)
@@ -416,8 +490,9 @@
             return;
         }
 
-        var input = new MessageSourceInputDto(
-            this.signature, string.IsNullOrWhiteSpace(this.secret) ? null : this.secret, string.IsNullOrWhiteSpace(this.idFrom) ? null : this.idFrom.Trim(), this.enabled, allowed.Count == 0 ? null : allowed);
+        var input = KindFields.ToInput(this.kind, this.values);
+        input["enabled"] = this.enabled;
+        input["workflows"] = allowed.Count == 0 ? null : allowed;
         await this.ChangeAsync(name, delete: false, () => this.Client.SaveAsync(name, input, confirmed), $"Saved '{name}'");
     }
 

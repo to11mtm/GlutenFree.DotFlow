@@ -36,6 +36,12 @@ public static class AuditActions
 
     /// <summary>A message source was deleted.</summary>
     public const string MessageSourceDelete = "message-source.delete";
+
+    /// <summary>A connection to a message broker was added or changed.</summary>
+    public const string MessageConnectionSave = "message-connection.save";
+
+    /// <summary>A connection to a message broker was deleted.</summary>
+    public const string MessageConnectionDelete = "message-connection.delete";
 }
 
 /// <summary>The kinds of things an audit row is about.</summary>
@@ -52,6 +58,9 @@ public static class AuditTargets
 
     /// <summary>A message source. Its id is made from its name, which is in the details.</summary>
     public const string MessageSource = "message-source";
+
+    /// <summary>A connection to a message broker. Its id is made from its name, which is in the details.</summary>
+    public const string MessageConnection = "message-connection";
 }
 
 /// <summary>Something to write to the audit log.</summary>

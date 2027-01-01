@@ -30,7 +30,7 @@ public interface IApprovals
     /// <param name="executionId">The run.</param>
     /// <param name="nodeId">The approval.</param>
     /// <param name="at">When.</param>
-    /// <param name="request">What to send: the settings of an HTTP request.</param>
+    /// <param name="request">What to send: the settings of an HTTP request, or the question with its connection.</param>
     /// <param name="cancellationToken">Cancels the call.</param>
     /// <returns>A task.</returns>
     Task RemindAsync(Guid executionId, string nodeId, DateTimeOffset at, IReadOnlyDictionary<string, object?> request, CancellationToken cancellationToken = default);

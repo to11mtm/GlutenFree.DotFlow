@@ -24,10 +24,12 @@ public sealed class MessageSourcesUiTests : UiTestContext
     private const string Aside = "0198c0de-0000-7000-8000-000000000001";
 
     private const string Sources = """
-        [ { "id": "bank", "signature": "hmac-sha256", "idFrom": null, "enabled": true, "workflows": null, "locked": true, "address": "https://x/messages/bank",
+        [ { "id": "bank", "kind": "webhook", "signature": "hmac-sha256", "enabled": true, "workflows": null, "locked": true, "address": "https://x/messages/bank",
             "usedByWorkflows": [ { "id": "0198c0de-0000-7000-8000-000000000009", "name": "Refunds" } ], "usedByTypes": ["refund"], "setAside": 1 },
-          { "id": "orders", "signature": "github", "idFrom": "body.x", "enabled": false, "workflows": ["0198c0de-0000-7000-8000-000000000009"], "locked": false, "address": "/messages/orders",
-            "usedByWorkflows": [], "usedByTypes": [], "setAside": 0 } ]
+          { "id": "orders", "kind": "webhook", "signature": "github", "idFrom": "body.x", "enabled": false, "workflows": ["0198c0de-0000-7000-8000-000000000009"], "locked": false, "address": "/messages/orders",
+            "usedByWorkflows": [], "usedByTypes": [], "setAside": 0 },
+          { "id": "stock", "kind": "nats", "connection": "events", "stream": "STOCK", "startWith": "new", "enabled": true, "workflows": null, "locked": false, "address": null,
+            "usedByWorkflows": [], "usedByTypes": [], "setAside": 0, "receiver": { "state": "waiting", "since": "2027-01-01T10:00:00Z", "problem": "NATS is away.", "lastMessageAt": null } } ]
         """;
 
     private const string Messages = $$"""
@@ -37,6 +39,7 @@ public sealed class MessageSourcesUiTests : UiTestContext
         """;
 
     private readonly FakeHttpMessageHandler api;
+    private string sources = Sources;
     private string tried = """{ "messageId": null, "problem": null, "rules": [] }""";
 
     public MessageSourcesUiTests()
@@ -50,7 +53,9 @@ public sealed class MessageSourcesUiTests : UiTestContext
                 ("DELETE", _) when path.EndsWith("/orders", StringComparison.Ordinal) && request.RequestUri.Query.Length == 0
                     => (HttpStatusCode.Conflict, """{"title":"Confirmation needed","detail":"Used by the workflow 'Refunds'. Repeat the request with ?confirm=true to go on.","needsConfirmation":true}"""),
                 ("GET", _) when path.EndsWith("/messages", StringComparison.Ordinal) => (HttpStatusCode.OK, Messages),
-                ("GET", _) => (HttpStatusCode.OK, Sources),
+                ("GET", "/api/v1/message-kinds") => (HttpStatusCode.OK, MessageKindsJson.All),
+                ("GET", "/api/v1/message-connections") => (HttpStatusCode.OK, """[ { "id": "events", "kind": "nats", "locked": false }, { "id": "cloud", "kind": "aws", "locked": false } ]"""),
+                ("GET", _) => (HttpStatusCode.OK, this.sources),
                 ("POST", _) when path.EndsWith("/try", StringComparison.Ordinal) => (HttpStatusCode.OK, this.tried),
                 ("POST", _) => (HttpStatusCode.OK, """{"outcome":"answered","detail":"x"}"""),
                 _ => (HttpStatusCode.OK, "{}"),
@@ -58,6 +63,7 @@ public sealed class MessageSourcesUiTests : UiTestContext
             return new HttpResponseMessage(status) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
         });
         this.Services.AddSingleton(new MessageSourcesClient(this.api.CreateClient()));
+        this.Services.AddSingleton(new MessageConnectionsClient(this.api.CreateClient()));
         this.Services.AddSingleton(new ToastService());
         this.Services.AddSingleton(new AuthState());
     }
@@ -89,7 +95,7 @@ public sealed class MessageSourcesUiTests : UiTestContext
         cut.Find("[data-testid=ms-workflows]").Change(string.Empty);
         cut.Find("[data-testid=ms-save]").Click();
 
-        cut.WaitForAssertion(() => this.api.Bodies.Should().Contain("""{"signature":"hmac-sha256","secret":"0123456789abcdef","idFrom":null,"enabled":true,"workflows":null}"""));
+        cut.WaitForAssertion(() => this.api.Bodies.Should().Contain("""{"kind":"webhook","signature":"hmac-sha256","secret":"0123456789abcdef","idFrom":null,"enabled":true,"workflows":null}"""));
     }
 
     [Fact]
@@ -101,12 +107,40 @@ public sealed class MessageSourcesUiTests : UiTestContext
         cut.Find("[data-testid=ms-enabled]").Change(true);
         cut.Find("[data-testid=ms-save]").Click();
         cut.WaitForAssertion(() => this.api.Bodies.Should().Contain(
-            """{"signature":"github","secret":null,"idFrom":"body.x","enabled":true,"workflows":["0198c0de-0000-7000-8000-000000000009"]}"""));
+            """{"kind":"webhook","signature":"github","secret":null,"idFrom":"body.x","enabled":true,"workflows":["0198c0de-0000-7000-8000-000000000009"]}"""));
 
         cut.WaitForElement("[data-testid=ms-delete-orders]").Click();
         cut.WaitForElement("[data-testid=ms-confirm]").TextContent.Should().Contain("Used by the workflow 'Refunds'.").And.NotContain("?confirm");
         cut.Find("[data-testid=ms-confirm-yes]").Click();
         cut.WaitForAssertion(() => this.api.Requests.Should().Contain(r => r.Method == HttpMethod.Delete && r.RequestUri!.Query == "?confirm=true"));
+    }
+
+    [Fact]
+    public void ASourceThatIsListenedTo_SaysHowItIsDoing_AndLooksAgainUntilItWorks()
+    {
+        var cut = this.Page();
+        cut.Find("[data-testid=ms-receiver-stock]").TextContent.Should().Be("⚠ Not listening, trying again: NATS is away.");
+        cut.Find("[data-testid=ms-settings-stock]").TextContent.Should().Be("Connection: events · Stream: STOCK · Begin with: New ones");
+        cut.FindAll("[data-testid=ms-address-stock], [data-testid=ms-receiver-bank]").Should().BeEmpty();
+
+        this.sources = Sources.Replace("\"waiting\"", "\"listening\"", StringComparison.Ordinal).Replace("\"NATS is away.\"", "null", StringComparison.Ordinal);
+        cut.WaitForAssertion(() => cut.Find("[data-testid=ms-receiver-stock]").TextContent.Should().Be("🟢 Listening"), TimeSpan.FromSeconds(10));
+    }
+
+    [Fact]
+    public void AnotherKind_HasItsOwnSettings_AndItsConnections()
+    {
+        var cut = this.Page();
+        cut.Find("[data-testid=ms-add]").Click();
+        cut.Find("[data-testid=ms-kind]").Change("nats");
+        cut.FindAll("[data-testid=ms-secret]").Should().BeEmpty();
+        cut.Find("[data-testid=ms-help]").TextContent.Should().Contain("no signature");
+        cut.FindAll("[data-testid=ms-connection] option").Select(o => o.GetAttribute("value")).Should().Equal(string.Empty, "events");
+        cut.Find("[data-testid=ms-id]").Change("parts");
+        cut.Find("[data-testid=ms-connection]").Change("events");
+        cut.Find("[data-testid=ms-stream]").Change(" PARTS ");
+        cut.Find("[data-testid=ms-save]").Click();
+        cut.WaitForAssertion(() => this.api.Bodies.Should().Contain("""{"kind":"nats","connection":"events","stream":"PARTS","startWith":"all","enabled":true,"workflows":null}"""));
     }
 
     [Fact]
@@ -129,7 +163,7 @@ public sealed class MessageSourcesUiTests : UiTestContext
 
         cut.WaitForElement("[data-testid=ms-tried]").TextContent.Should().Contain("This would happen:").And.Contain("Its id: m-1")
             .And.Contain("starts Refunds: not for it").And.Contain("answers refund: no for run 0198c0de-0000-7000-8000-000000000007");
-        this.api.Bodies.Should().Contain("""{"body":{"a":1},"headers":{"x-kind":"k"}}""");
+        this.api.Bodies.Should().Contain("""{"body":{"a":1},"headers":{"x-kind":"k"},"id":"m-1"}""");
         cut.Find($"[data-testid=ms-retry-{Aside}]").Click();
         cut.WaitForAssertion(() => this.api.Requests.Should().Contain(r => r.RequestUri!.AbsolutePath == $"/api/v1/message-sources/bank/messages/{Aside}/retry"));
     }

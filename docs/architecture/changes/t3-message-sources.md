@@ -1,7 +1,7 @@
 # T3: messages start and resume workflows
 
 Another system sends a signed message. It starts a workflow, once, or answers a run that waits, such as an approval. This is T3 of
-[plan 15a](../plans/15a-approvals-and-triggers.md#messages-that-come-in). Webhooks are the first kind of source; NATS and AWS follow and use the same rules.
+[plan 15a](../plans/15a-approvals-and-triggers.md#messages-that-come-in). Webhooks are the first kind of source; [NATS](t4-nats.md) uses the same rules, and AWS follows.
 
 ## How it works
 
@@ -124,7 +124,7 @@ Migration 21 for SQLite, 20 for Postgres, 6 for SQL Server. **Upgrade every serv
 
 ## Not built yet
 
-NATS and AWS as sources (T4, T5), SQL tables (T7), and an own reference for a plain wait with *Expect a message*.
+NATS came with [T4](t4-nats.md). Missing are AWS (T5), SQL tables (T7), and an own reference for a plain wait with *Expect a message*.
 
 ## Tests that prove it
 

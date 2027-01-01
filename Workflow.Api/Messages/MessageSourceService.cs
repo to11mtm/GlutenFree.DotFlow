@@ -14,6 +14,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Extensions.Logging;
+using Workflow.Messaging;
 using Workflow.Modules.Abstractions;
 using Workflow.Persistence.Abstractions;
 using Workflow.Persistence.Models;
@@ -34,12 +35,6 @@ public enum SourceChange
     NotFound,
 }
 
-/// <summary>How a source believes its messages. Encrypted in the store.</summary>
-/// <param name="Signature">How they are signed.</param>
-/// <param name="Secret">The secret.</param>
-/// <param name="IdFrom">Where the sender's id is; <c>null</c>: where the kind of signature has it.</param>
-public sealed record SourceSettings(string Signature, string Secret, string? IdFrom);
-
 /// <summary>Who uses a source.</summary>
 /// <param name="Workflows">The workflows that its messages start, with their names.</param>
 /// <param name="Types">The types of waits that its messages answer.</param>
@@ -58,52 +53,82 @@ public sealed class MessageSourceService : IMessageSources
     private const string SettingsActor = "server settings";
 
     private readonly IMessageSourceStore store;
+    private readonly IMessageConnectionStore connections;
     private readonly IWaitTypeStore types;
     private readonly Func<IWorkflowRepository> workflows;
     private readonly IAuditLog? audit;
     private readonly MessageSourceOptions options;
+    private readonly MessageKinds kinds;
     private readonly IDataProtector protector;
     private readonly ILogger<MessageSourceService> logger;
 
     /// <summary>Initializes a new instance of the <see cref="MessageSourceService"/> class.</summary>
     /// <param name="store">The sources.</param>
+    /// <param name="connections">The connections, which sources can use.</param>
     /// <param name="types">The types of waits, which can use sources.</param>
     /// <param name="workflows">Gets the workflows, which can use sources. Not needed to start the server.</param>
     /// <param name="audit">The audit log, if there is one.</param>
     /// <param name="options">The sources in the server's settings.</param>
+    /// <param name="kinds">The kinds that there are.</param>
     /// <param name="protection">Encrypts settings and messages.</param>
     /// <param name="logger">The logger.</param>
     public MessageSourceService(
         IMessageSourceStore store,
+        IMessageConnectionStore connections,
         IWaitTypeStore types,
         Func<IWorkflowRepository> workflows,
         IAuditLog? audit,
         MessageSourceOptions options,
+        MessageKinds kinds,
         IDataProtectionProvider protection,
         ILogger<MessageSourceService> logger)
     {
         ArgumentNullException.ThrowIfNull(protection);
         this.store = store;
+        this.connections = connections;
         this.types = types;
         this.workflows = workflows;
         this.audit = audit;
         this.options = options;
+        this.kinds = kinds;
         this.protector = protection.CreateProtector("DotFlow.MessageSources.v1");
         this.logger = logger;
     }
 
-    /// <summary>Reads how a source believes its messages.</summary>
+    /// <summary>Makes the settings of a source from what was entered, and checks them.</summary>
+    /// <param name="id">Its name.</param>
+    /// <param name="rules">What was entered.</param>
+    /// <param name="kinds">The kinds that there are.</param>
+    /// <param name="before">What it had before, with the same kind.</param>
+    /// <returns>The settings, and one sentence for each problem.</returns>
+    public static (KindSettings? Settings, IReadOnlyList<string> Problems) Read(string id, MessageSourceRules? rules, MessageKinds kinds, KindSettings? before)
+    {
+        ArgumentNullException.ThrowIfNull(kinds);
+        var problems = (rules ?? new MessageSourceRules()).ProblemsOf(id).ToList();
+        if (kinds.Source(rules?.Kind ?? string.Empty) is not { } kind)
+        {
+            problems.Add($"'{rules?.Kind}' is not a kind of source. There is: {string.Join(", ", kinds.Sources.Select(k => k.Kind))}.");
+            return (null, problems);
+        }
+
+        var (settings, wrong) = MessageKinds.Read(kind, MessageKinds.FieldsOf(kind), rules!.Settings, before);
+        problems.AddRange(wrong);
+        return (settings, problems);
+    }
+
+    /// <summary>Reads the settings of a source, with its secrets.</summary>
     /// <param name="source">The source.</param>
     /// <returns>The settings; <c>null</c> when they can't be decrypted any more.</returns>
-    public SourceSettings? SettingsOf(MessageSource source)
+    public KindSettings? SettingsOf(MessageSource source)
     {
+        ArgumentNullException.ThrowIfNull(source);
         try
         {
-            return JsonSerializer.Deserialize<SourceSettings>(this.protector.Unprotect(source.Settings));
+            return KindSettings.FromJson(this.protector.Unprotect(source.Settings));
         }
         catch (Exception ex) when (ex is CryptographicException or JsonException)
         {
-            this.logger.LogError(ex, "The secret of the message source {Source} can't be read, so its messages are refused. Set it again. Were the server's Data Protection keys replaced?", source.Id);
+            this.logger.LogError(ex, "The settings of the message source {Source} can't be read, so its messages aren't taken. Enter them again. Were the server's Data Protection keys replaced?", source.Id);
             return null;
         }
     }
@@ -174,14 +199,20 @@ public sealed class MessageSourceService : IMessageSources
             return (SourceChange.Locked, null, Array.Empty<string>());
         }
 
-        var known = before is null ? null : this.SettingsOf(before);
-        if (MessageSourceRules.ProblemsOf(id, rules, known is not null) is { Count: > 0 } problems)
+        var known = before is null || before.Kind != rules.Kind ? null : this.SettingsOf(before);
+        var (settings, problems) = Read(id, rules, this.kinds, known);
+        if (problems.Count == 0 && this.kinds.Source(rules.Kind) is IReceivedSourceKind kind)
+        {
+            problems = await this.ProblemsWithOthersAsync(id, kind, settings!, ct).ConfigureAwait(false);
+        }
+
+        if (problems.Count > 0)
         {
             return (SourceChange.Done, null, problems);
         }
 
-        var source = this.ToSource(id, rules, known, fromSettings: false);
-        if (!confirmed && before is not null && TakesLess(before, source) && await this.UseOfAsync(id, ct).ConfigureAwait(false) is { Any: true } use)
+        var source = this.ToSource(id, rules, settings!, fromSettings: false);
+        if (!confirmed && before is not null && (TakesLess(before, source) || this.TakesOthers(before, source, known, settings!)) && await this.UseOfAsync(id, ct).ConfigureAwait(false) is { Any: true } use)
         {
             return (SourceChange.NeedsConfirmation, use, Array.Empty<string>());
         }
@@ -228,9 +259,10 @@ public sealed class MessageSourceService : IMessageSources
         var change = new ChangeContext(SettingsActor, ActorVerified: true);
         foreach (var (id, rules) in this.options.Sources)
         {
-            var source = this.ToSource(id, rules, null, fromSettings: true);
+            var settings = Read(id, rules, this.kinds, null).Settings!;
+            var source = this.ToSource(id, rules, settings, fromSettings: true);
             if (stored.GetValueOrDefault(id) is { FromSettings: true } before
-                && before.Kind == source.Kind && before.Enabled == source.Enabled && SameWorkflows(before, source) && this.SettingsOf(before) == this.SettingsOf(source))
+                && before.Kind == source.Kind && before.Enabled == source.Enabled && SameWorkflows(before, source) && settings.IsSameAs(this.SettingsOf(before)))
             {
                 continue;
             }
@@ -269,17 +301,37 @@ public sealed class MessageSourceService : IMessageSources
     private static bool SameWorkflows(MessageSource a, MessageSource b)
         => a.Workflows is null ? b.Workflows is null : b.Workflows is not null && a.Workflows.ToHashSet().SetEquals(b.Workflows);
 
-    private MessageSource ToSource(string id, MessageSourceRules rules, SourceSettings? known, bool fromSettings)
+    private MessageSource ToSource(string id, MessageSourceRules rules, KindSettings settings, bool fromSettings) => new(
+        id,
+        rules.Kind,
+        this.protector.Protect(settings.ToJson()),
+        rules.Enabled,
+        rules.Workflows is { Count: > 0 } allowed ? allowed.Distinct().ToList() : null,
+        fromSettings);
+
+    // Another subject or queue has other messages. A webhook gets what is sent to it, whatever its settings are.
+    private bool TakesOthers(MessageSource before, MessageSource after, KindSettings? had, KindSettings has)
+        => before.Kind != after.Kind || (this.kinds.Source(after.Kind) is IReceivedSourceKind && !has.IsSameAs(had));
+
+    private async Task<IReadOnlyList<string>> ProblemsWithOthersAsync(string id, IReceivedSourceKind kind, KindSettings settings, CancellationToken ct)
     {
-        var secret = string.IsNullOrWhiteSpace(rules.Secret) ? known!.Secret : rules.Secret;
-        var settings = new SourceSettings(rules.Signature!, secret, string.IsNullOrWhiteSpace(rules.IdFrom) ? null : rules.IdFrom.Trim());
-        return new MessageSource(
-            id,
-            rules.Kind,
-            this.protector.Protect(JsonSerializer.SerializeToUtf8Bytes(settings)),
-            rules.Enabled,
-            rules.Workflows is { Count: > 0 } allowed ? allowed.Distinct().ToList() : null,
-            fromSettings);
+        var connection = settings[MessageFields.Connection];
+        if (kind.ConnectionKind is { } needed
+            && (await this.connections.GetAsync(connection!, ct).ConfigureAwait(false))?.Kind != needed)
+        {
+            return new[] { $"There is no connection '{connection}' of the kind {needed}." };
+        }
+
+        var place = kind.PlaceOf(id, settings);
+        foreach (var other in (await this.store.ListAsync(ct).ConfigureAwait(false)).Where(s => s.Id != id && s.Kind == kind.Kind))
+        {
+            if (this.SettingsOf(other) is { } others && others[MessageFields.Connection] == connection && kind.PlaceOf(other.Id, others) == place)
+            {
+                return new[] { $"The source '{other.Id}' takes its messages from the same place ({place}), so each would get only some of them." };
+            }
+        }
+
+        return Array.Empty<string>();
     }
 
     private async Task RecordAsync(string action, MessageSource source, ChangeContext change, CancellationToken ct)
@@ -295,8 +347,16 @@ public sealed class MessageSourceService : IMessageSources
             ["messageSource"] = source.Id,
             ["enabled"] = source.Enabled ? "true" : "false",
             ["workflows"] = source.Workflows is null ? "all" : string.Join(", ", source.Workflows),
-            ["signature"] = this.SettingsOf(source)?.Signature ?? "?",
+            ["kind"] = source.Kind,
         };
+        if (this.kinds.Source(source.Kind) is { } kind)
+        {
+            foreach (var (name, value) in MessageKinds.Visible(MessageKinds.FieldsOf(kind), this.SettingsOf(source)))
+            {
+                details[name] = value.GetString()!;
+            }
+        }
+
         var target = new Guid(SHA256.HashData(Encoding.UTF8.GetBytes("message-source:" + source.Id)).AsSpan(0, 16));
         await this.audit.RecordAsync(new AuditEntry(change, action, AuditTargets.MessageSource, target, Details: details), ct).ConfigureAwait(false);
     }
