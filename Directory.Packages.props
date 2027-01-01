@@ -43,6 +43,8 @@
     <PackageVersion Include="Swashbuckle.AspNetCore" Version="6.6.2" />
     <!--  Logging - Serilog is super kawaii! -->
     <PackageVersion Include="AWSSDK.S3" Version="4.0.22.1" />
+    <!-- From the same release of the SDK as AWSSDK.S3 (4.0.238.0): both use AWSSDK.Core 4.0.4. -->
+    <PackageVersion Include="AWSSDK.SecurityToken" Version="4.0.6.2" />
     <!-- ☁️ Phase 2.5.b — Azure Blob Storage SDK~ -->
     <PackageVersion Include="Azure.Storage.Blobs" Version="12.24.0" />
     <PackageVersion Include="Serilog" Version="4.1.0" />

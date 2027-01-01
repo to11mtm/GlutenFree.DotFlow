@@ -16,6 +16,7 @@ Keeping them separate from `Workflow.Tests` means:
 | `Persistence/NatsProviderTests.cs` | NATS (JetStream) |
 | `Persistence/PostgresProviderTests.cs` | PostgreSQL |
 | `Persistence/S3BlobStoreTests.cs` | MinIO (S3-compatible) |
+| `Aws/AwsSignInMinioTests.cs` | MinIO, and a stand-in for the AWS sign-in |
 
 All tests are tagged `[Trait("Category", "Integration")]` so they can be
 filtered selectively:

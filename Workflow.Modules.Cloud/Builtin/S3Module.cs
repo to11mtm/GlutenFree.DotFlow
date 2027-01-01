@@ -1,4 +1,4 @@
-// <copyright file="S3Module.cs" company="GlutenFree">
+﻿// <copyright file="S3Module.cs" company="GlutenFree">
 // Copyright (c) GlutenFree. All rights reserved.
 // </copyright>
 
@@ -16,6 +16,7 @@ using Amazon.S3.Model;
 using LanguageExt;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Workflow.Aws;
 using Workflow.Core.Models;
 using Workflow.Modules.Abstractions;
 using Workflow.Modules.Builtin.File.Internal;
@@ -97,6 +98,19 @@ public sealed class S3Module : IWorkflowModule
             errors.Add(new ValidationError("KEY_REQUIRED", $"key is required for {operation}~ 💔", PropertyName: "key"));
         }
 
+        // A named connection wins over the node's own keys.
+        if (GetString(configuration, "storageConnectionId") is null)
+        {
+            var accessKey = GetString(configuration, "accessKey");
+            if (accessKey is null != GetString(configuration, "secretKey") is null)
+            {
+                errors.Add(new ValidationError(
+                    "KEYS_INCOMPLETE",
+                    "accessKey and secretKey belong together: set both, or neither to use the identity of the server~ 💔",
+                    PropertyName: accessKey is null ? "accessKey" : "secretKey"));
+            }
+        }
+
         return errors.Count > 0 ? ValidationResult.Failure(errors.ToArray()) : ValidationResult.Success();
     }
 
@@ -157,6 +171,10 @@ public sealed class S3Module : IWorkflowModule
         {
             // Unknown/disabled connection or unknown kind — surface as a friendly failure~ 🛡️
             return ModuleResult.Fail(ex.Message, ex);
+        }
+        catch (AwsSignInException ex)
+        {
+            return ModuleResult.Fail($"🪣 S3 {operation} failed: {ex.Message}", ex);
         }
         catch (AmazonS3Exception ex)
         {

@@ -96,6 +96,23 @@ flowchart LR
 
 S3 can't be chosen here, also not for `Composite:Blobs`. `S3PersistenceProvider` exists for hosts that wire it up themselves.
 
+### S3 as file storage
+
+A host adds it with `AddS3BlobStore(new S3Configuration { … })` and calls `InitializeAsync`, which creates the bucket if it isn't there.
+
+| Setting | For |
+| --- | --- |
+| `BucketName`, `Region` | Always with AWS |
+| `EndpointUrl`, `UsePathStyle` | MinIO and other servers that speak S3 |
+| `AccessKey`, `SecretKey` | Signing in with a key. Set both or neither |
+| `RoleArn`, `ExternalId` | Signing in with a role that the identity of the server takes on |
+| `SignIn` | `Hosted`, `Role` or `Keys`. Without it: what is set decides, and if nothing is, `Hosted` |
+
+- **Without keys it uses the identity of the server**: the role of the machine, container or pod. See
+  [Signing in to AWS](changes/t5-aws-sign-in.md).
+- **That identity belongs to the server, and every author can use it** through an S3 node without keys. Then they can also read and change what
+  DotFlow keeps in this bucket, such as its encryption keys. Use a key or a role that only the file storage has to keep it apart.
+
 At startup, `InitializeAsync` runs the migrations (or creates the buckets) before the server takes requests. After that the
 first Data Protection key is created, and connections from the configuration are stored.
 

@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- A program that the AWS sign-in tests start with an environment of their own: the SDK reads the environment and keeps
+       what it found for the whole process. It gets AWSSDK.SecurityToken only from the two projects, as a server does. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <ProjectReference Include="..\Workflow.Persistence.S3\Workflow.Persistence.S3.csproj" />
+    <ProjectReference Include="..\Workflow.Modules.Cloud\Workflow.Modules.Cloud.csproj" />
+  </ItemGroup>
+
+</Project>

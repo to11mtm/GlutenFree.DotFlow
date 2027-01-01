@@ -4,6 +4,8 @@
 
 namespace Workflow.Persistence.S3;
 
+using Workflow.Aws;
+
 /// <summary>
 /// ⚙️ Configuration for the <see cref="S3BlobStore"/> / <see cref="S3PersistenceProvider"/>~ ✨
 /// </summary>
@@ -14,11 +16,22 @@ namespace Workflow.Persistence.S3;
 /// </remarks>
 public sealed class S3Configuration
 {
-    /// <summary>Gets or sets the AWS access key (or MinIO root user)~ .</summary>
+    /// <summary>
+    /// Gets or sets how to sign in. Without it: keys if they are set, a role if one is set, otherwise the identity of the server.
+    /// </summary>
+    public AwsSignInMethod? SignIn { get; set; }
+
+    /// <summary>Gets or sets the AWS access key (or MinIO root user). Empty: no keys.</summary>
     public string AccessKey { get; set; } = string.Empty;
 
-    /// <summary>Gets or sets the AWS secret key (or MinIO root password)~ .</summary>
+    /// <summary>Gets or sets the AWS secret key (or MinIO root password). Empty: no keys.</summary>
     public string SecretKey { get; set; } = string.Empty;
+
+    /// <summary>Gets or sets the ARN of a role that the identity of the server takes on.</summary>
+    public string? RoleArn { get; set; }
+
+    /// <summary>Gets or sets the external id that the role's owner asks for.</summary>
+    public string? ExternalId { get; set; }
 
     /// <summary>Gets or sets the AWS region (e.g. <c>us-east-1</c>). Required for AWS, optional for MinIO~ .</summary>
     public string? Region { get; set; }
@@ -59,14 +72,13 @@ public sealed class S3Configuration
     /// </summary>
     public void Validate()
     {
-        if (string.IsNullOrWhiteSpace(AccessKey))
+        try
         {
-            throw new InvalidOperationException("S3Configuration.AccessKey is required~ ");
+            ToSignIn().Resolve();
         }
-
-        if (string.IsNullOrWhiteSpace(SecretKey))
+        catch (AwsSignInException ex)
         {
-            throw new InvalidOperationException("S3Configuration.SecretKey is required~ ");
+            throw new InvalidOperationException($"S3Configuration: {ex.Message}", ex);
         }
 
         if (string.IsNullOrWhiteSpace(BucketName))
@@ -86,4 +98,15 @@ public sealed class S3Configuration
                 "S3 multipart minimum part size is 5 MiB — MultipartThresholdBytes must be ≥ 5 MiB~ ");
         }
     }
+
+    /// <summary>The part of the configuration that is about signing in.</summary>
+    /// <returns>The sign-in.</returns>
+    internal AwsSignIn ToSignIn() => new()
+    {
+        Method = SignIn,
+        AccessKey = AccessKey,
+        SecretKey = SecretKey,
+        RoleArn = RoleArn,
+        ExternalId = ExternalId,
+    };
 }

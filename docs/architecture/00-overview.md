@@ -20,7 +20,7 @@ DotFlow is a visual workflow engine on .NET 10:
 
 | | |
 | --- | --- |
-| Projects | 27 in `Workflow.sln`, plus `Workflow.Persistence.S3` outside it |
+| Projects | 29 in `Workflow.sln` |
 | Target | `net10.0` throughout |
 | Tests | ~2,400 xUnit/bUnit test methods in 3 suites |
 | Key libraries | Akka.NET 1.6 (beta), linq2db, Roslyn, Jint, MoonSharp, Polly, LanguageExt |
@@ -239,6 +239,7 @@ flowchart BT
 
     Scripting["Scripting — 1"]
     Persistence["Persistence — 1"]
+    Aws["Aws — AWS sign-in<br/>(no project refs)"]
 
     Lua["Scripting.Lua — 2"]
     Roslyn["Scripting.Roslyn — 2"]
@@ -263,6 +264,8 @@ flowchart BT
     Roslyn -. "compiled-assembly cache" .-> Persistence
     Modules --> Core & Scripting
     Providers --> Persistence
+    Providers -- "S3 only" --> Aws
+    Cloud --> Aws
     Database --> Modules
     Cloud --> Modules
     TScript --> Modules & Roslyn
@@ -283,7 +286,7 @@ references 13 projects; only the highest-level ones are drawn.
 | Modules | ● | ● | | | | | Polly.Core, JsonPath.Net, JsonSchema.Net, CsvHelper |
 | Modules.Database | ● | | | ● | | | linq2db (+PostgreSQL, Oracle), Npgsql, Microsoft.Data.Sqlite, Microsoft.Data.SqlClient |
 | Modules.Database.Linq | | | ● | ● | ● | ● | Microsoft.CodeAnalysis.CSharp (own Roslyn host) |
-| Modules.Cloud | ● | | | ● | | | AWSSDK.S3, Azure.Storage.Blobs |
+| Modules.Cloud | ● | | | ● | | | Aws, AWSSDK.S3, Azure.Storage.Blobs |
 | Modules.Transform.Script | | | | ● | | ● | |
 | Messaging | | | | | | | none: what the host and the brokers have in common |
 | Messaging.Nats | | | | | | | Messaging, NATS.Net (JetStream) |
@@ -293,7 +296,8 @@ references 13 projects; only the highest-level ones are drawn.
 | Persistence.Postgres | | | ● | | ● | | linq2db, Npgsql, FluentMigrator (15 migrations) |
 | Persistence.SqlServer | | | ● | | ● | | linq2db, Microsoft.Data.SqlClient, FluentMigrator (1 migration) |
 | Persistence.Nats | | | ● | | | | NATS.Net (KV + Object Store) |
-| Persistence.S3 | | | ● | | | | AWSSDK.S3 |
+| Persistence.S3 | | | ● | | | | Aws, AWSSDK.S3 |
+| Aws | | | | | | | AWSSDK.SecurityToken. [Signs in](changes/t5-aws-sign-in.md) all AWS clients |
 | UI.Client | | | | | | | Blazor WebAssembly, SignalR client, Monaco via JS interop |
 
 Tests aren't drawn:
@@ -321,7 +325,7 @@ part of a composite, except for SQLite), and is in memory otherwise.
 | PostgreSQL | ● | ● | ● | ● | ● | ● | ● | ● | FluentMigrator schema, linq2db entities. Connection strings are encrypted with Data Protection. |
 | SQL Server | ● | ● | ● | ● | ● | ● | ● | ● | 2019 and later, and Azure SQL. See [SQL Server](changes/sql-server.md). |
 | NATS | ● | ● | | ● | ● | ● | | | JetStream KV for documents, Object Store for blobs. |
-| S3 | | | | | | ● | | | Integration-tested against MinIO. Not in `Workflow.sln`, and the API can't select it yet. |
+| S3 | | | | | | ● | | | Integration-tested against MinIO. The API can't select it yet. |
 | Composite | per store | with workflows | with workflows | per store | per store | per store | first provider that has it | the PostgreSQL or SQL Server part, if any | Sample config: Postgres for workflows and history, NATS for variables. |
 
 The blob store does a lot of quiet work. It holds:

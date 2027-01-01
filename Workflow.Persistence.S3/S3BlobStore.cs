@@ -301,7 +301,7 @@ public sealed class S3BlobStore : IBlobStore, IDisposable
             clientConfig.RegionEndpoint = Amazon.RegionEndpoint.GetBySystemName(config.Region);
         }
 
-        return new AmazonS3Client(config.AccessKey, config.SecretKey, clientConfig);
+        return new AmazonS3Client(config.ToSignIn().CreateCredentials(), clientConfig);
     }
 
     /// <summary>Maps file extensions → content type for nicer Get responses~ ️.</summary>

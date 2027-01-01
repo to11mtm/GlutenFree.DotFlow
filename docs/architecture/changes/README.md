@@ -35,4 +35,5 @@ when things fail.
 | T2 | One step asks for an approval and goes on as approved, rejected or timed out; own references, replacing, reminders | [t2-approval-step.md](t2-approval-step.md) |
 | T3 | Signed messages of other systems start a workflow once, or answer a run that waits | [t3-message-sources.md](t3-message-sources.md) |
 | T4 | Messages from NATS start workflows or answer runs that wait, and approvals can ask there | [t4-nats.md](t4-nats.md) |
+| T5 | S3 signs in to AWS with the identity of the server, or with a role; SQS and SNS can follow | [t5-aws-sign-in.md](t5-aws-sign-in.md) |
 | Fixes | Loops may use their whole limit, and pass-through stops repeating history | [loop-limit-and-passthrough.md](loop-limit-and-passthrough.md) |
