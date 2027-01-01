@@ -46,8 +46,12 @@
         <Compile Include="..\Workflow.Tests\Persistence\ExecutionRecordContract.cs" Link="Persistence\ExecutionRecordContract.cs" />
         <Compile Include="..\Workflow.Tests\Persistence\AuditLogContract.cs" Link="Persistence\AuditLogContract.cs" />
         <Compile Include="..\Workflow.Tests\Persistence\RunWaitStoreContract*.cs" LinkBase="Persistence" />
+        <Compile Include="..\Workflow.Tests\Persistence\TestDatabaseFile.cs" Link="Persistence\TestDatabaseFile.cs" />
         <Compile Include="..\Workflow.Tests\Persistence\VariableStoreContract.cs" Link="Persistence\VariableStoreContract.cs" />
         <Compile Include="..\Workflow.Tests\Persistence\CompletionNoticesContract.cs" Link="Persistence\CompletionNoticesContract.cs" />
+        <!-- the stand-in for AWS and the program that signs in to it -->
+        <Compile Include="..\Workflow.Tests\Aws\AwsStandIn.cs" Link="Aws\AwsStandIn.cs" />
+        <Compile Include="..\Workflow.Tests\Aws\AwsProbe.cs" Link="Aws\AwsProbe.cs" />
     </ItemGroup>
 
     <ItemGroup>
@@ -56,11 +60,14 @@
         <ProjectReference Include="..\Workflow.Modules.Database\Workflow.Modules.Database.csproj" />
         <!-- 🧬 Phase 2.4.b — typed linq family (compiler + cache + ALC runner + module)~ -->
         <ProjectReference Include="..\Workflow.Modules.Database.Linq\Workflow.Modules.Database.Linq.csproj" />
+        <ProjectReference Include="..\Workflow.Messaging.Nats\Workflow.Messaging.Nats.csproj" />
         <ProjectReference Include="..\Workflow.Persistence\Workflow.Persistence.csproj" />
         <ProjectReference Include="..\Workflow.Persistence.Nats\Workflow.Persistence.Nats.csproj" />
         <ProjectReference Include="..\Workflow.Persistence.Postgres\Workflow.Persistence.Postgres.csproj" />
         <ProjectReference Include="..\Workflow.Persistence.SqlServer\Workflow.Persistence.SqlServer.csproj" />
         <ProjectReference Include="..\Workflow.Persistence.S3\Workflow.Persistence.S3.csproj" />
+        <!-- Started as a program of its own by the AWS sign-in tests, so it only has to be built -->
+        <ProjectReference Include="..\Workflow.Tests.AwsProbe\Workflow.Tests.AwsProbe.csproj" ReferenceOutputAssembly="false" />
         <!-- ☁️ Phase 2.5.b — cloud storage module family (S3 + Azure Blob modules)~ -->
         <ProjectReference Include="..\Workflow.Modules\Workflow.Modules.csproj" />
         <ProjectReference Include="..\Workflow.Modules.Cloud\Workflow.Modules.Cloud.csproj" />

@@ -226,6 +226,11 @@ public sealed class NatsWorkflowRepository : IWorkflowRepository
             filtered = filtered.Where(d => d.IsActive == filter.IsActive.Value);
         }
 
+        if (filter.MessageSource is { } source)
+        {
+            filtered = filtered.Where(d => MessageTrigger.SourceOf(d.Definition) == source);
+        }
+
         if (!string.IsNullOrWhiteSpace(filter.NameContains))
         {
             var lower = filter.NameContains.ToLowerInvariant();

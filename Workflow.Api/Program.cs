@@ -27,6 +27,7 @@ using Workflow.Scripting;
 using Workflow.Scripting.Roslyn;
 using Workflow.Scripting.Lua;
 using Workflow.Api.Transform;
+using Workflow.Messaging.Nats;
 using Workflow.Persistence.Abstractions;
 using Workflow.Persistence.Composite;
 using Workflow.Persistence.Nats;
@@ -294,6 +295,15 @@ builder.Services.AddSingleton(sp =>
     options.ThrowIfInvalid();
     return options;
 });
+builder.Services.AddSingleton(sp =>
+{
+    return Workflow.Api.Messages.MessageSourceOptions.Read(sp.GetRequiredService<IConfiguration>(), sp.GetRequiredService<Workflow.Api.Messages.MessageKinds>());
+});
+
+// Where messages can come from, and how approvals can ask. A server that should not have a broker's library leaves its line out.
+builder.Services.AddSingleton<Workflow.Messaging.IMessageSourceKind, Workflow.Api.Messages.WebhookSourceKind>();
+builder.Services.AddNatsMessaging();
+builder.Services.AddSingleton<Workflow.Api.Messages.MessageKinds>();
 builder.Services.AddHttpClient(Workflow.Api.Execution.CompletionNoticeSender.HttpClientName)
     .RemoveAllLoggers() // an address can contain a secret
     .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false });
@@ -376,6 +386,41 @@ if (persistenceProvider is not null)
         builder.Services.AddSingleton<Workflow.Api.Execution.Approvals>();
         builder.Services.AddSingleton<Workflow.Modules.Abstractions.IApprovals>(sp => sp.GetRequiredService<Workflow.Api.Execution.Approvals>());
         builder.Services.AddHostedService<Workflow.Api.Execution.ApprovalReminderService>();
+
+        // Messages that start workflows or answer waits. They need the waits, and a run history that knows repeated starts.
+        if (persistenceProvider.MessageSources is not null)
+        {
+            builder.Services.AddSingleton(persistenceProvider.MessageSources);
+            builder.Services.AddSingleton(persistenceProvider.MessageConnections!);
+            builder.Services.AddSingleton(sp => new Workflow.Api.Messages.MessageSourceService(
+                sp.GetRequiredService<IMessageSourceStore>(),
+                sp.GetRequiredService<IMessageConnectionStore>(),
+                sp.GetRequiredService<IWaitTypeStore>(),
+                sp.GetRequiredService<IWorkflowRepository>,
+                persistenceProvider.Audit,
+                sp.GetRequiredService<Workflow.Api.Messages.MessageSourceOptions>(),
+                sp.GetRequiredService<Workflow.Api.Messages.MessageKinds>(),
+                sp.GetRequiredService<Microsoft.AspNetCore.DataProtection.IDataProtectionProvider>(),
+                sp.GetRequiredService<ILogger<Workflow.Api.Messages.MessageSourceService>>()));
+            builder.Services.AddSingleton<Workflow.Modules.Abstractions.IMessageSources>(sp => sp.GetRequiredService<Workflow.Api.Messages.MessageSourceService>());
+            builder.Services.AddSingleton<Workflow.Api.Messages.MessageRouter>();
+            builder.Services.AddSingleton(sp => new Workflow.Api.Messages.MessageConnectionService(
+                sp.GetRequiredService<IMessageConnectionStore>(),
+                sp.GetRequiredService<IMessageSourceStore>(),
+                sp.GetRequiredService<Workflow.Api.Messages.MessageSourceService>(),
+                sp.GetRequiredService<IWorkflowRepository>,
+                persistenceProvider.Audit,
+                sp.GetRequiredService<Workflow.Api.Messages.MessageSourceOptions>(),
+                sp.GetRequiredService<Workflow.Api.Messages.MessageKinds>(),
+                sp.GetRequiredService<Microsoft.AspNetCore.DataProtection.IDataProtectionProvider>(),
+                sp.GetRequiredService<ILogger<Workflow.Api.Messages.MessageConnectionService>>()));
+            builder.Services.AddSingleton<Workflow.Modules.Abstractions.IQuestionSender, Workflow.Api.Messages.QuestionSender>();
+
+            // After the engine's services: these are stopped the other way round, and messages need the engine.
+            builder.Services.AddSingleton<Func<Workflow.Api.Messages.MessageRouter>>(sp => sp.GetRequiredService<Workflow.Api.Messages.MessageRouter>);
+            builder.Services.AddSingleton<Workflow.Api.Messages.MessageReceiverHost>();
+            builder.Services.AddHostedService(sp => sp.GetRequiredService<Workflow.Api.Messages.MessageReceiverHost>());
+        }
     }
 
     // Runs that a stopped process left unfinished. In a cluster the recovery coordinator does this.
@@ -506,6 +551,7 @@ var app = builder.Build();
 // A wrong setting is reported now, and not by the first run that needs it.
 _ = app.Services.GetRequiredService<Workflow.Api.Execution.SignalOptions>();
 var waitTypeOptions = app.Services.GetRequiredService<Workflow.Api.Execution.WaitTypeOptions>();
+var messageSourceOptions = app.Services.GetRequiredService<Workflow.Api.Messages.MessageSourceOptions>();
 
 // 📢 Phase 5.1.6 (Q-D) — first of the three required spill warnings: startup, per-execution,
 // designer. Disabling spill encryption is allowed, never quiet~
@@ -563,6 +609,8 @@ app.MapCompletionNoticeEndpoints();
 app.MapExecutionEndpoints();
 app.MapSignalEndpoints();
 app.MapWaitEndpoints();
+Workflow.Api.Messages.MessageEndpoints.MapMessageEndpoints(app);
+Workflow.Api.Messages.MessageConnectionEndpoints.MapMessageConnectionEndpoints(app);
 
 // Sign-in with an API key: short-lived tokens for browsers (/api/v1/auth)
 app.MapSessionEndpoints();
@@ -613,6 +661,17 @@ else if (waitTypeOptions.Types.Count > 0)
 // Before anything is encrypted: seeding the connections below would otherwise create the first key on several
 // nodes at once~
 await Workflow.Api.Security.DataProtectionKeys.EnsureKeysAsync(app.Services).ConfigureAwait(false);
+
+// Their secrets are encrypted, so after the keys.
+if (app.Services.GetService<Workflow.Api.Messages.MessageSourceService>() is { } messageSources)
+{
+    await app.Services.GetRequiredService<Workflow.Api.Messages.MessageConnectionService>().ApplySettingsAsync().ConfigureAwait(false);
+    await messageSources.ApplySettingsAsync().ConfigureAwait(false);
+}
+else if (messageSourceOptions.Sources.Count + messageSourceOptions.Connections.Count > 0)
+{
+    app.Logger.LogWarning("The message sources and connections in the settings aren't used: this server's store keeps none. That needs SQLite, Postgres or SQL Server for the run history");
+}
 
 // 📇 Phase 2.4.a.5 — Seed config-declared connections into the active registry (so the
 // persisted registries still honour appsettings Workflow:Database:Connections). Idempotent~

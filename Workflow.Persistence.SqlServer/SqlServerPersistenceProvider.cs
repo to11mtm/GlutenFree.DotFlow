@@ -49,6 +49,8 @@ public sealed class SqlServerPersistenceProvider : IPersistenceProvider, IShared
         Locks = new SqlServerDistributedLock(_factory);
         RunWaits = new SqlServerRunWaitStore(_factory);
         WaitTypes = new SqlServerWaitTypeStore(_factory);
+        MessageSources = new SqlServerMessageSourceStore(_factory);
+        MessageConnections = new SqlServerMessageConnectionStore(_factory);
         ExecutionOwnership = new SqlServerExecutionOwnershipStore(_factory);
     }
 
@@ -87,6 +89,12 @@ public sealed class SqlServerPersistenceProvider : IPersistenceProvider, IShared
 
     /// <inheritdoc/>
     public IWaitTypeStore? WaitTypes { get; }
+
+    /// <inheritdoc/>
+    public IMessageSourceStore? MessageSources { get; }
+
+    /// <inheritdoc/>
+    public IMessageConnectionStore? MessageConnections { get; }
 
     /// <inheritdoc />
     public IExecutionOwnershipStore? ExecutionOwnership { get; }

@@ -112,6 +112,8 @@ else if (document is not null)
                                      SchemaFor="EnsureSchema"
                                      GlobalVariableNames="globalVariableNames"
                                      WaitTypes="waitTypes"
+                                     MessageSources="messageSources"
+                                     MessageConnections="messageConnections"
                                      HostSpill="hostSpill" />
                 </div>
             }
@@ -237,6 +239,8 @@ else if (document is not null)
     private List<string>? globalVariableNames;
     private Workflow.UI.Client.Api.SpillStatus? hostSpill;
     private IReadOnlyList<Workflow.UI.Client.Api.WaitTypeDto>? waitTypes;
+    private IReadOnlyList<string>? messageSources;
+    private IReadOnlyList<Workflow.UI.Client.Api.MessageConnectionDto>? messageConnections;
     private IReadOnlyList<Workflow.UI.Client.Api.UnconfiguredOutboundChannel>? unconfiguredOutbound;
     private bool outboundBannerDismissed;
     private readonly string statusInfo = "editing";
@@ -899,7 +903,7 @@ else if (document is not null)
         }
     }
 
-    /// <summary>Fetches the types that a wait can have. Without them their names can be typed.</summary>
+    /// <summary>Fetches the types that a wait can have, and the sources of messages. Without them their names can be typed.</summary>
     private async Task LoadWaitTypes()
     {
         if (this.Services.GetService(typeof(Workflow.UI.Client.Api.WaitsClient)) is Workflow.UI.Client.Api.WaitsClient client)
@@ -911,6 +915,30 @@ else if (document is not null)
             catch (Exception)
             {
                 this.waitTypes = null;
+            }
+        }
+
+        if (this.Services.GetService(typeof(Workflow.UI.Client.Api.MessageSourcesClient)) is Workflow.UI.Client.Api.MessageSourcesClient sources)
+        {
+            try
+            {
+                this.messageSources = (await sources.ListAsync()).Select(s => s.Id).ToList();
+            }
+            catch (Exception)
+            {
+                this.messageSources = null;
+            }
+        }
+
+        if (this.Services.GetService(typeof(Workflow.UI.Client.Api.MessageConnectionsClient)) is Workflow.UI.Client.Api.MessageConnectionsClient connections)
+        {
+            try
+            {
+                this.messageConnections = await connections.ListAsync();
+            }
+            catch (Exception)
+            {
+                this.messageConnections = null;
             }
         }
     }

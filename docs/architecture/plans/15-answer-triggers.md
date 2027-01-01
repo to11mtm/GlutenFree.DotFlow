@@ -1,9 +1,9 @@
 # Plan 15: more ways to continue a waiting run
 
-**Status:** being decided, 2026-12-30. T0, T1 and T2 are built. How approvals look, and how messages start and resume workflows, is in
+**Status:** being decided, 2026-12-30. T0 to T4 are built, and the AWS sign-in of T5. How approvals look, and how messages start and resume workflows, is in
 [15a](15a-approvals-and-triggers.md), accepted by the owner. **Where the two differ, 15a counts**: it moves the choice of what a message does from the listener's settings to the
 workflow and the type. This plan continues [plan 14](14-durable-wait.md), whose store and engine stay as they are apart from a few optional columns.
-Code facts are from `feature/workflow-engine` @ `0db13a2`, by reading the code.
+Code facts are from `feature/workflow-engine` as of 2026-12-30, by reading the code.
 
 ## Goal
 
@@ -251,23 +251,9 @@ Managing webhooks needed no sign-in until T0 ([changes](../changes/README.md)); 
 
 ## Listeners
 
-A listener takes messages from one place and answers waits of one type. Its settings are those of a webhook plus the connection.
-
-```json
-"Listeners": {
-  "Connections": {
-    "events": { "Kind": "nats", "Url": "nats://…", "CredentialsFile": "…" },
-    "aws": { "Kind": "aws", "Region": "eu-central-1", "SignIn": "hosted" }
-  },
-  "Items": [
-    {
-      "Name": "payments", "Connection": "events", "Source": "payments.confirmed", "Durable": "dotflow-payments",
-      "WaitType": "payment", "KeyFrom": "body.orderId", "NoWaitFor": "15m"
-    },
-    { "Name": "refunds", "Connection": "aws", "Source": "refund-decisions", "WaitType": "refund-approval", "KeyFrom": "body.refundId" }
-  ]
-}
-```
+**Built for NATS (T4).** What counts now is in [message sources](../changes/t3-message-sources.md) and [NATS](../changes/t4-nats.md): an administrator defines **connections** and **sources** under
+`Messages`, and the rules are with the workflow and the type of wait. This section had them together in a listener's settings. What follows still holds for how a message is
+handled, except that DotFlow keeps messages that are set aside itself, for every kind of source.
 
 ### Settings and UI
 
@@ -325,7 +311,7 @@ flowchart TD
 
 | Source | Shares work between servers by | Try again later | Set aside | Library | When |
 | --- | --- | --- | --- | --- | --- |
-| **NATS** JetStream | a durable consumer | negative ack with a delay | a configured subject | `NATS.Net`, already used | First version |
+| **NATS** JetStream | a durable consumer | negative ack with a delay | DotFlow keeps it | `NATS.Net`, already used | First version |
 | **AWS SQS** | the queue itself | visibility timeout | the queue's own dead-letter queue | `AWSSDK.SQS`, new | First version |
 | **SQL table** | claiming rows | the row's *next try* column | the row's state | none: DotFlow's database connections | After it |
 | **MQTT** 5 | a shared subscription, QoS 1 | held back unconfirmed, up to a limit | a configured topic | `MQTTnet`, new | Only if somebody needs it |
@@ -447,7 +433,7 @@ By the owner, 2026-12-30.
 | Q1 | A second run asks for a type and key that is taken | Sensible defaults for each case, and warnings when something changes. [The defaults](15a-approvals-and-triggers.md#two-runs-about-the-same-thing) |
 | Q6 | Do messages also start workflows? | **Yes, and resume them at an approval**, whether they come by webhook, SQS/SNS or a SQL table, and easy to set up. [Design](15a-approvals-and-triggers.md) accepted |
 | Q2 | A message nobody waits for: how long to try again? | 15 minutes, and only for keys of one's own; otherwise set it aside at once |
-| A1 to A7 | About approvals | As suggested in [15a](15a-approvals-and-triggers.md#decisions) |
+| A1 to A8 | About approvals | As suggested in [15a](15a-approvals-and-triggers.md#decisions) |
 
 ### Still open
 

@@ -42,6 +42,12 @@ public sealed class ApprovalModule : IWorkflowModule
     /// <summary>Asks the task service (the process solution).</summary>
     public const string AskByTask = "task";
 
+    /// <summary>Publishes the question to a JetStream stream.</summary>
+    public const string AskByNats = "nats";
+
+    /// <summary>The setting that names the connection to ask through.</summary>
+    public const string ConnectionProperty = "connection";
+
     /// <summary>The longest reference.</summary>
     public const int MaxReference = 200;
 
@@ -58,6 +64,13 @@ public sealed class ApprovalModule : IWorkflowModule
     private const string ReferenceProperty = "reference";
     private const string RemindAfterProperty = "remindAfter";
     private const string BodyProperty = "body";
+    private const string SendToProperty = "sendTo";
+    private const string IdProperty = "id";
+
+    // Each goes through a connection that an administrator has defined. Whoever adds one needs an IMessageSender for it in the host.
+    private static readonly string[] ThroughConnection = { AskByNats };
+
+    private static readonly string[] Ways = new[] { AskNobody, AskByHttp, AskByTask }.Concat(ThroughConnection).ToArray();
 
     private readonly HttpRequestModule http = new();
 
@@ -152,11 +165,24 @@ public sealed class ApprovalModule : IWorkflowModule
                 Name: AskByProperty,
                 DisplayName: "Ask by",
                 DataType: typeof(string),
-                Description: "none: nobody is told, it is only listed in the monitor and the API. http: send it to an address. task: ask the task service",
+                Description: "none: nobody is told, it is only listed in the monitor and the API. http: send it to an address. task: ask the task service. nats: publish it to NATS",
                 IsRequired: false,
                 DefaultValue: AskNobody,
                 EditorType: PropertyEditorType.Dropdown,
-                AllowedValues: Arr.create<object>(AskNobody, AskByHttp, AskByTask)),
+                AllowedValues: Arr.create<object>(Ways)),
+            new ModulePropertyDefinition(
+                Name: ConnectionProperty,
+                DisplayName: "Connection",
+                DataType: typeof(string),
+                Description: "For nats: the message connection to ask through. An administrator adds them in the settings",
+                IsRequired: false),
+            new ModulePropertyDefinition(
+                Name: SendToProperty,
+                DisplayName: "Send to",
+                DataType: typeof(string),
+                Description: "For nats: the subject, such as refunds.requests. A JetStream stream has to take it",
+                IsRequired: false,
+                SupportsTemplates: true),
             new ModulePropertyDefinition(
                 Name: UrlProperty,
                 DisplayName: "Address to ask",
@@ -203,7 +229,7 @@ public sealed class ApprovalModule : IWorkflowModule
                 Name: RemindAfterProperty,
                 DisplayName: "Ask again after",
                 DataType: typeof(string),
-                Description: "Optional, for http: if there is no answer by then, the question is sent once more, with \"reminder\": true. Such as 1d, or a time with its time zone",
+                Description: "Optional, for http and nats: if there is no answer by then, the question is sent once more, with \"reminder\": true. Such as 1d, or a time with its time zone",
                 IsRequired: false,
                 SupportsTemplates: true),
             new ModulePropertyDefinition(
@@ -227,6 +253,17 @@ public sealed class ApprovalModule : IWorkflowModule
     /// <returns>Whether it does.</returns>
     public static bool NeedsAddress(NodeDefinition node) => node.ModuleId == Id && WaitModule.SettingOf(node, AskByProperty) == AskByTask;
 
+    /// <summary>Gets how an approval asks.</summary>
+    /// <param name="node">The node.</param>
+    /// <returns>One of the ways.</returns>
+    public static string AskByOf(NodeDefinition node) => WaitModule.SettingOf(node, AskByProperty) ?? AskNobody;
+
+    /// <summary>Gets the connection that an approval asks through.</summary>
+    /// <param name="node">The node.</param>
+    /// <returns>Its name; <c>null</c>: it isn't an approval, or needs none.</returns>
+    public static string? ConnectionOf(NodeDefinition node)
+        => node.ModuleId == Id && ThroughConnection.Contains(AskByOf(node), StringComparer.Ordinal) ? WaitModule.SettingOf(node, ConnectionProperty) : null;
+
     /// <inheritdoc/>
     public ValidationResult ValidateConfiguration(IReadOnlyDictionary<string, object?> configuration)
     {
@@ -249,9 +286,21 @@ public sealed class ApprovalModule : IWorkflowModule
         }
 
         var askBy = Text(configuration, AskByProperty) ?? AskNobody;
-        if (askBy is not (AskNobody or AskByHttp or AskByTask))
+        if (!Ways.Contains(askBy, StringComparer.Ordinal))
         {
-            Add("APPROVAL_ASK_BY", $"'{askBy}' isn't a way to ask. Use {AskNobody}, {AskByHttp} or {AskByTask}.", AskByProperty);
+            Add("APPROVAL_ASK_BY", $"'{askBy}' isn't a way to ask. Use one of {string.Join(", ", Ways)}.", AskByProperty);
+        }
+        else if (ThroughConnection.Contains(askBy, StringComparer.Ordinal))
+        {
+            if (Text(configuration, ConnectionProperty) is null)
+            {
+                Add("APPROVAL_CONNECTION", "Choose the connection to ask through.", ConnectionProperty);
+            }
+
+            if (Text(configuration, SendToProperty) is null)
+            {
+                Add("APPROVAL_SEND_TO", "Say where the question is sent.", SendToProperty);
+            }
         }
         else if (askBy != AskNobody && Text(configuration, UrlProperty) is null)
         {
@@ -276,7 +325,7 @@ public sealed class ApprovalModule : IWorkflowModule
 
         if (Text(configuration, RemindAfterProperty) is { } after)
         {
-            if (askBy != AskByHttp)
+            if (askBy is AskNobody or AskByTask)
             {
                 Add("APPROVAL_REMIND", askBy == AskByTask ? "The task service reminds people itself. Set it in the task type." : "Nobody is asked, so nobody can be reminded.", RemindAfterProperty);
             }
@@ -326,14 +375,16 @@ public sealed class ApprovalModule : IWorkflowModule
             return ModuleResult.Fail(ex.Message, ex);
         }
 
-        var problem = (Text(context.Properties, AskByProperty) ?? AskNobody) switch
+        var askBy = Text(context.Properties, AskByProperty) ?? AskNobody;
+        var problem = askBy switch
         {
             AskByHttp => await this.AskByHttpAsync(context, approvals, MessageOf(context, type, question, deadline, address), cancellationToken).ConfigureAwait(false),
             AskByTask when address is null =>
                 $"The task service answers at an address, but waits of the type '{type}' take no answers there, or this server doesn't know its own address (Signals:PublicUrl).",
             AskByTask => await this.SendAsync(
                 context, RequestOf(context, Text(context.Properties, UrlProperty)!.TrimEnd('/') + "/api/v1/tasks", TaskOf(context, type, question, address)), cancellationToken).ConfigureAwait(false),
-            _ => null,
+            AskNobody => null,
+            _ => await AskThroughConnectionAsync(context, approvals, askBy, MessageOf(context, type, question, deadline, address), cancellationToken).ConfigureAwait(false),
         };
         return problem is null ? ModuleResult.WithWait(new WaitRequest(deadline)) : ModuleResult.Fail(problem);
     }
@@ -388,7 +439,15 @@ public sealed class ApprovalModule : IWorkflowModule
     /// <returns>What went wrong; <c>null</c>: it was taken.</returns>
     public Task<string?> AskAgainAsync(
         IServiceProvider services, ILogger logger, Guid executionId, string nodeId, JsonElement request, CancellationToken cancellationToken = default)
-        => this.SendAsync(
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        string Part(string name) => request.GetProperty(name).GetString()!;
+        if (request.TryGetProperty(AskByProperty, out var way))
+        {
+            return SendAsync(services, new QuestionToSend(way.GetString()!, Part(ConnectionProperty), Part(SendToProperty), Part(IdProperty), request.GetProperty(BodyProperty), executionId), cancellationToken);
+        }
+
+        return this.SendAsync(
             new ModuleExecutionContext
             {
                 Inputs = new Dictionary<string, object?>(),
@@ -408,6 +467,40 @@ public sealed class ApprovalModule : IWorkflowModule
                     _ => (object?)p.Value,
                 }),
             cancellationToken);
+    }
+
+    // What went wrong; null: it was taken.
+    private static async Task<string?> SendAsync(IServiceProvider services, QuestionToSend question, CancellationToken cancellationToken)
+    {
+        var problem = services.GetService(typeof(IQuestionSender)) is IQuestionSender sender
+            ? await sender.SendAsync(question, cancellationToken).ConfigureAwait(false)
+            : "This server has no message connections.";
+        return problem is null ? null : $"The approval couldn't be asked for: {problem}";
+    }
+
+    private static async Task<string?> AskThroughConnectionAsync(
+        ModuleExecutionContext context, IApprovals approvals, string way, Dictionary<string, object?> message, CancellationToken cancellationToken)
+    {
+        var question = new QuestionToSend(way, Text(context.Properties, ConnectionProperty)!, Text(context.Properties, SendToProperty)!, ReferenceOf(context), message, context.ExecutionId);
+        var problem = await SendAsync(context.Services, question, cancellationToken).ConfigureAwait(false);
+        if (problem is null && Text(context.Properties, RemindAfterProperty) is { } after)
+        {
+            ReadTime(after, DateTimeOffset.UtcNow, out var at);
+
+            // The message in it has the same id as the first one. The broker gets another, or it would take it for a copy and drop it.
+            var again = new Dictionary<string, object?>
+            {
+                [AskByProperty] = way,
+                [ConnectionProperty] = question.Connection,
+                [SendToProperty] = question.To,
+                [IdProperty] = question.Id + "/reminder",
+                [BodyProperty] = new Dictionary<string, object?>(message) { ["reminder"] = true },
+            };
+            await approvals.RemindAsync(context.ExecutionId, context.NodeId, at!.Value, again, cancellationToken).ConfigureAwait(false);
+        }
+
+        return problem;
+    }
 
     private static string? ReadTime(string text, DateTimeOffset now, out DateTimeOffset? time)
         => WaitModule.ReadDeadline(new Dictionary<string, object?> { [WaitModule.DeadlineProperty] = text }, now, out time) is null

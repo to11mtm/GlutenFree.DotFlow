@@ -22,7 +22,19 @@ using Workflow.Persistence.Sqlite.Data;
 using Workflow.Persistence.Sqlite.Data.Entities;
 using Xunit;
 
+/// <summary>
+/// Runs alone: other tests that delete a database in a file close all pooled connections of the process, and SQLite removes the log when the last
+/// connection is closed.
+/// </summary>
+[CollectionDefinition(Name, DisableParallelization = true)]
+public sealed class WriteAheadLogCollection
+{
+    /// <summary>The name.</summary>
+    public const string Name = "write-ahead log";
+}
+
 /// <summary>SQLite on a file: the write-ahead log, and one writer at a time.</summary>
+[Collection(WriteAheadLogCollection.Name)]
 public sealed class SqliteWriteAheadLogTests : IDisposable
 {
     private static readonly TimeSpan Patience = TimeSpan.FromSeconds(20);

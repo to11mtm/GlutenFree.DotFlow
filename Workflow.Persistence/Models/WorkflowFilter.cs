@@ -12,7 +12,8 @@ public record WorkflowFilter(
     bool? IsActive = null,
     string[]? Tags = null,
     DateTimeOffset? CreatedAfter = null,
-    DateTimeOffset? CreatedBefore = null)
+    DateTimeOffset? CreatedBefore = null,
+    string? MessageSource = null)
 {
     /// <summary>No-filter instance (returns all active workflows)~ 📋.</summary>
     public static WorkflowFilter None => new();

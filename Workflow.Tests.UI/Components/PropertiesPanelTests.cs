@@ -530,13 +530,42 @@ public sealed class PropertiesPanelTests : UiTestContext
         Panel([]).Find("[data-testid=editor-type]").TagName.Should().Be("INPUT");
     }
 
+    [Fact]
+    public void AMessageStep_OffersTheSourcesOfTheServer()
+    {
+        var (doc, sel, cmd) = Setup(new ModuleSchemaDto(new(), new(), new List<ModulePropertyDefinitionDto> { Prop("source", "Text", required: true) }));
+        doc.Nodes.Add(new DesignerNode { Id = "m", ModuleId = SignalAddresses.MessageModuleId, Name = "Message", Schema = doc.Nodes[0].Schema });
+        sel.SelectNode("m");
+        IRenderedComponent<PropertiesPanel> Panel(List<string>? known) => this.Render<PropertiesPanel>(p => p
+            .Add(x => x.Document, doc).Add(x => x.Selection, sel).Add(x => x.Commands, cmd).Add(x => x.MessageSources, known));
+
+        Panel(["bank", "orders"]).FindAll("[data-testid=editor-source] option").Select(o => o.GetAttribute("value")).Should().Equal(string.Empty, "bank", "orders");
+        Panel(null).Find("[data-testid=editor-source]").TagName.Should().Be("INPUT");
+    }
+
+    [Fact]
+    public void AnApproval_OffersTheConnectionsOfTheServer()
+    {
+        var (doc, sel, cmd) = Setup(new ModuleSchemaDto(new(), new(), new List<ModulePropertyDefinitionDto> { Prop("connection", "Text") }));
+        var node = new DesignerNode { Id = "ask", ModuleId = SignalAddresses.ApprovalModuleId, Name = "Ask", Schema = doc.Nodes[0].Schema };
+        node.Properties["askBy"] = El("\"nats\"");
+        doc.Nodes.Add(node);
+        sel.SelectNode("ask");
+        IRenderedComponent<PropertiesPanel> Panel(List<Workflow.UI.Client.Api.MessageConnectionDto>? known) => this.Render<PropertiesPanel>(p => p
+            .Add(x => x.Document, doc).Add(x => x.Selection, sel).Add(x => x.Commands, cmd).Add(x => x.MessageConnections, known));
+
+        Panel([new("events", "nats", false)]).FindAll("[data-testid=editor-connection] option").Select(o => (o.GetAttribute("value"), o.TextContent)).Should().Equal((string.Empty, "— none —"), ("events", "events (nats)"));
+        Panel(null).Find("[data-testid=editor-connection]").TagName.Should().Be("INPUT");
+    }
+
     [Theory]
     [InlineData("none", "question")]
-    [InlineData("http", "question,url,bearerToken,headers")]
+    [InlineData("http", "question,url,bearerToken,headers,remindAfter")]
+    [InlineData("nats", "question,remindAfter,connection,sendTo")]
     [InlineData("task", "question,url,bearerToken,taskType,askedBy")]
     public void AnApproval_ShowsOnlyWhatItsWayOfAskingNeeds(string askBy, string shown)
     {
-        var all = new[] { "question", "url", "bearerToken", "headers", "taskType", "askedBy" };
+        var all = new[] { "question", "url", "bearerToken", "headers", "taskType", "askedBy", "remindAfter", "connection", "sendTo" };
         var (doc, sel, cmd) = Setup(new ModuleSchemaDto(new(), new(), all.Select(n => Prop(n, "Text")).ToList()));
         var node = new DesignerNode { Id = "ask", ModuleId = SignalAddresses.ApprovalModuleId, Name = "Ask", Schema = doc.Nodes[0].Schema };
         node.Properties["askBy"] = El($"\"{askBy}\"");

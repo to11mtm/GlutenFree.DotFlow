@@ -93,7 +93,8 @@ Credentials live in configuration, never in workflow definitions. Modules refere
   "Workflow": {
     "CloudStorage": {
       "Connections": [
-        { "Id": "prod-s3", "Kind": "s3", "Region": "us-west-2" },      // creds via AWS chain
+        { "Id": "prod-s3", "Kind": "s3", "Region": "us-west-2" },      // identity of the server
+        { "Id": "partner", "Kind": "s3", "Region": "us-west-2", "RoleArn": "arn:aws:iam::…:role/…", "ExternalId": "…" },
         { "Id": "minio", "Kind": "s3", "AccessKey": "…", "SecretKey": "…", "ServiceUrl": "http://minio:9000" },
         { "Id": "prod-blob", "Kind": "azureBlob", "ConnectionString": "…" }
       ]
@@ -102,8 +103,20 @@ Credentials live in configuration, never in workflow definitions. Modules refere
 }
 ```
 
-- **S3** without explicit keys falls back to the **default AWS credential chain** (env vars, instance
-  profiles) — the expected behaviour on EC2/ECS.
+- **S3** signs in in one of three ways. `SignIn` names it, or is left out and follows from what is set:
+
+  | `SignIn` | Rights | Set |
+  | --- | --- | --- |
+  | `hosted` | The identity of the server: role of the machine (EC2), task (ECS) or service account (EKS) | Nothing |
+  | `role` | A role that this identity takes on, such as in another account | `RoleArn`, optionally `ExternalId` |
+  | `keys` | An access key | `AccessKey` and `SecretKey` |
+
+  Half a pair of keys is refused. [Signing in to AWS](architecture/changes/t5-aws-sign-in.md) has the details and the error messages.
+
+> ⚠️ **The identity belongs to the server, not to the author.** Every author can use it with an S3 node without keys, and every storage
+> connection too. Give the identity and the roles only the buckets that workflows may use. If DotFlow's own
+> [S3 file storage](architecture/05-persistence.md#s3-as-file-storage) uses the same identity, authors can reach that bucket as well.
+
 - Inline credentials (`accessKey`/`secretKey`/`connectionString` on the module) are a documented
   **dev-only escape hatch**.
 - The module's `localPath` (for `upload`/`download`) goes through the same path validator.
@@ -138,4 +151,5 @@ metadata, validation, path security, and format round-trips without any containe
 | Zip-slip | per-entry validation + pre-scan | `Decompress_ZipSlipEntry_FailsWholeExtraction_NothingWritten` |
 | XXE | DTD prohibited, resolver disabled | `ReadXml_ExternalEntity_Refused` |
 | Malicious writes | write-side blocked extensions | `Write_BlockedExtension_Fails` |
+| Keys that are half set | refused, never the identity of the server instead | `Connection_RefusesHalfAPairOfKeys_AndSaysWhichConnection` |
 | Credential leakage | redaction in descriptor/errors | `Descriptor_ToString_RedactsSecrets` |

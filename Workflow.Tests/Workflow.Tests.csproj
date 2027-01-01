@@ -59,6 +59,9 @@
         <ProjectReference Include="..\Workflow.Modules.Transform.Script\Workflow.Modules.Transform.Script.csproj" />
         <ProjectReference Include="..\Workflow.Persistence\Workflow.Persistence.csproj" />
         <ProjectReference Include="..\Workflow.Persistence.Sqlite\Workflow.Persistence.Sqlite.csproj" />
+        <ProjectReference Include="..\Workflow.Persistence.S3\Workflow.Persistence.S3.csproj" />
+        <!-- Started as a program of its own by the AWS sign-in tests, so it only has to be built -->
+        <ProjectReference Include="..\Workflow.Tests.AwsProbe\Workflow.Tests.AwsProbe.csproj" ReferenceOutputAssembly="false" />
         <ProjectReference Include="..\Workflow.Api\Workflow.Api.csproj" />
         <!--  SampleModules is referenced here only to enforce build order — loader tests
              need the DLL to exist on disk before running. We resolve the path at test time

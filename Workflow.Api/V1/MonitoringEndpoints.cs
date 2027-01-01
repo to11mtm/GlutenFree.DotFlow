@@ -150,6 +150,13 @@ public static class MonitoringEndpoints
                 : null;
         }
 
+        // What these servers' own sources of messages are doing. Names and problems, so for the same callers.
+        if (canRead && http.RequestServices.GetService<Workflow.Api.Messages.MessageReceiverHost>() is { } receivers)
+        {
+            payload["messageSources"] = receivers.States.OrderBy(s => s.Key, StringComparer.Ordinal)
+                .Select(s => new { id = s.Key, state = s.Value.State, since = s.Value.Since, problem = s.Value.Problem, lastMessageAt = s.Value.LastMessageAt });
+        }
+
         if (providerHealthy && provider!.CompletionNotices is { } notices)
         {
             // Given up means that somebody has to look: the receiver was never told.

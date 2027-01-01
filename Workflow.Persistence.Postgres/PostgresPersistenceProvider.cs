@@ -45,6 +45,8 @@ public sealed class PostgresPersistenceProvider : IPersistenceProvider, ISharedD
         Locks = new PostgresDistributedLock(_factory);
         RunWaits = new PostgresRunWaitStore(_factory);
         WaitTypes = new PostgresWaitTypeStore(_factory);
+        MessageSources = new PostgresMessageSourceStore(_factory);
+        MessageConnections = new PostgresMessageConnectionStore(_factory);
         ExecutionOwnership = new PostgresExecutionOwnershipStore(_factory);
     }
 
@@ -83,6 +85,12 @@ public sealed class PostgresPersistenceProvider : IPersistenceProvider, ISharedD
 
     /// <inheritdoc/>
     public IWaitTypeStore? WaitTypes { get; }
+
+    /// <inheritdoc/>
+    public IMessageSourceStore? MessageSources { get; }
+
+    /// <inheritdoc/>
+    public IMessageConnectionStore? MessageConnections { get; }
 
     /// <inheritdoc />
     public IExecutionOwnershipStore? ExecutionOwnership { get; }

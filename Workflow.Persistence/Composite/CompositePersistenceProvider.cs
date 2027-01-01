@@ -101,6 +101,12 @@ public sealed class CompositePersistenceProvider : IPersistenceProvider
     /// <remarks>Routed with the waits, which check them in the same transaction.</remarks>
     public IWaitTypeStore? WaitTypes => _executionHistoryProvider.WaitTypes;
 
+    /// <inheritdoc/>
+    public IMessageSourceStore? MessageSources => _executionHistoryProvider.MessageSources;
+
+    /// <inheritdoc/>
+    public IMessageConnectionStore? MessageConnections => _executionHistoryProvider.MessageConnections;
+
     /// <inheritdoc />
     /// <remarks>Routed with execution history: ownership rows describe unfinished executions.</remarks>
     public IExecutionOwnershipStore? ExecutionOwnership => _executionHistoryProvider.ExecutionOwnership;

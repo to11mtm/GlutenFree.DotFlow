@@ -51,6 +51,9 @@ public sealed class EndpointAuthorizationTests : IClassFixture<EndpointAuthoriza
         // The token in the address is the permission.
         "POST /api/v1/signals/{token}",
 
+        // Other systems call it. A source always has a signature check.
+        "POST /messages/{source}",
+
         // Other systems call it. The webhook's signature check is what protects it.
         "DELETE /webhooks/{webhookId}",
         "GET /webhooks/{webhookId}",

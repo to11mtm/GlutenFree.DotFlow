@@ -692,6 +692,14 @@
     [Parameter]
     public IReadOnlyList<Workflow.UI.Client.Api.WaitTypeDto>? WaitTypes { get; set; }
 
+    /// <summary>The server's message sources; null: not known, so their names are typed.</summary>
+    [Parameter]
+    public IReadOnlyList<string>? MessageSources { get; set; }
+
+    /// <summary>The server's message connections, with their kinds; null: not known, so their names are typed.</summary>
+    [Parameter]
+    public IReadOnlyList<Workflow.UI.Client.Api.MessageConnectionDto>? MessageConnections { get; set; }
+
     /// <summary>
     /// 💾 Phase 5.1.6 — what the host reports about spill, fetched once per designer session.
     /// </summary>
@@ -1154,6 +1162,10 @@
             ? SignalAddresses.Waits(this.Document)
             : this.SelectedNode is { ModuleId: SignalAddresses.WaitModuleId or SignalAddresses.ApprovalModuleId } && property == "type" && this.WaitTypes is { Count: > 0 } types
             ? types.Select(t => (t.Id, t.DisplayName is null ? t.Id : $"{t.DisplayName} ({t.Id})")).ToList()
+            : this.SelectedNode is { ModuleId: SignalAddresses.MessageModuleId } && property == "source" && this.MessageSources is { Count: > 0 } sources
+            ? sources.Select(s => (s, s)).ToList()
+            : this.SelectedNode is { ModuleId: SignalAddresses.ApprovalModuleId } && property == "connection" && this.MessageConnections is { Count: > 0 } connections
+            ? connections.Select(c => (c.Id, $"{c.Id} ({c.Kind})")).ToList()
             : null;
 
     private bool IsLinqNode => this.SelectedNode is { ModuleId: "builtin.database.linq" };
