@@ -379,7 +379,7 @@ How to reach a message broker. [More](architecture/changes/t4-nats.md#connection
 
 | Endpoint | Role | Purpose |
 | --- | --- | --- |
-| `GET /message-connections` | `WorkflowRead` | The connections: name and kind, and for an `Admin` also the settings without secrets, `usedBySources` and `usedByWorkflows` |
+| `GET /message-connections?use=` | `WorkflowRead` | The connections: name and kind, and for an `Admin` also the settings without secrets. With `use=true` also `usedBySources` and `usedByWorkflows` |
 | `PUT /message-connections/{id}?confirm=` | `Admin` | Add or change one. Secrets that are left out stay, unless the address changes |
 | `DELETE /message-connections/{id}?confirm=` | `Admin` | Delete one |
 | `POST /message-connections/{id}/test` | `Admin` | Connect, and say what was found: `{ "works": true, "detail": "…" }` |

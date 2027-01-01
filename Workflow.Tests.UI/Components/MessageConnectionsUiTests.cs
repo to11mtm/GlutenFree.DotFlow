@@ -39,7 +39,8 @@ public sealed class MessageConnectionsUiTests : UiTestContext
             var (status, body) = (request.Method.Method, path) switch
             {
                 ("GET", "/api/v1/message-kinds") => (HttpStatusCode.OK, MessageKindsJson.All),
-                ("GET", _) => (HttpStatusCode.OK, this.connections),
+                ("GET", _) when request.RequestUri.Query == "?use=true" => (HttpStatusCode.OK, this.connections),
+                ("GET", _) => (HttpStatusCode.OK, "[]"),
                 ("POST", _) => (HttpStatusCode.OK, """{ "works": false, "detail": "NATS doesn't accept the sign-in." }"""),
                 _ when this.asks && request.RequestUri.Query.Length == 0
                     => (HttpStatusCode.Conflict, """{"title":"Confirmation needed","detail":"Used by the source 'orders'. Repeat the request with ?confirm=true to go on.","needsConfirmation":true}"""),

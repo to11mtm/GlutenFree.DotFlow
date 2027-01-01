@@ -32,10 +32,11 @@ public sealed class MessageConnectionsClient
         => ApiHttp.SendAsync<MessageKindsDto>(this.http, new HttpRequestMessage(HttpMethod.Get, "api/v1/message-kinds"), ct);
 
     /// <summary>Lists the connections. Only an administrator sees where they lead and who uses them.</summary>
+    /// <param name="withUse">Whether to say who uses them. The server reads all workflows for that.</param>
     /// <param name="ct">Cancellation token.</param>
     /// <returns>The connections, by name.</returns>
-    public Task<List<MessageConnectionDto>> ListAsync(CancellationToken ct = default)
-        => ApiHttp.SendAsync<List<MessageConnectionDto>>(this.http, new HttpRequestMessage(HttpMethod.Get, Root), ct);
+    public Task<List<MessageConnectionDto>> ListAsync(bool withUse = false, CancellationToken ct = default)
+        => ApiHttp.SendAsync<List<MessageConnectionDto>>(this.http, new HttpRequestMessage(HttpMethod.Get, withUse ? Root + "?use=true" : Root), ct);
 
     /// <summary>Adds or changes a connection (Admin). Throws with <see cref="ApiError.NeedsConfirmation"/> when somebody uses it.</summary>
     /// <param name="id">Its name.</param>

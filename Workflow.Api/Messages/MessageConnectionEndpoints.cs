@@ -47,7 +47,7 @@ public static class MessageConnectionEndpoints
         kinds.Sources.Select(k => new MessageKindDto(k.Kind, k.Label, k.Help, k is IReceivedSourceKind, (k as IReceivedSourceKind)?.ConnectionKind, MessageKinds.FieldsOf(k))).ToList(),
         kinds.Connections.Select(k => new MessageKindDto(k.Kind, k.Label, k.Help, false, null, k.Fields)).ToList()));
 
-    private static async Task<IResult> ListHandler(HttpContext http, CancellationToken ct)
+    private static async Task<IResult> ListHandler(HttpContext http, bool? use, CancellationToken ct)
     {
         if (http.RequestServices.GetService<MessageConnectionService>() is not { } service)
         {
@@ -60,8 +60,10 @@ public static class MessageConnectionEndpoints
             return Results.Ok(all.Select(c => new MessageConnectionDto(c.Id, c.Kind, c.FromSettings)).ToList());
         }
 
-        var use = all.Count == 0 ? new Dictionary<string, ConnectionUse>() : await service.UseOfAllAsync(ct).ConfigureAwait(false);
-        return Results.Ok(all.Select(c => ToDto(http, service, c, use.GetValueOrDefault(c.Id))).ToList());
+        // Who uses them takes reading all workflows, so only for the page that shows it. The designer needs the names.
+        var users = use == true && all.Count > 0 ? await service.UseOfAllAsync(ct).ConfigureAwait(false) : null;
+        return Results.Ok(all.Select(c => ToDto(
+            http, service, c, use == true ? users?.GetValueOrDefault(c.Id) ?? new ConnectionUse(Array.Empty<string>(), Array.Empty<(Guid, string)>()) : null)).ToList());
     }
 
     private static MessageConnectionDto ToDto(HttpContext http, MessageConnectionService service, MessageConnection connection, ConnectionUse? use)
@@ -70,8 +72,8 @@ public static class MessageConnectionEndpoints
         return new MessageConnectionDto(connection.Id, connection.Kind, connection.FromSettings)
         {
             Unreadable = settings is null,
-            UsedBySources = use?.Sources ?? Array.Empty<string>(),
-            UsedByWorkflows = use?.Workflows.Select(w => new MessageSourceWorkflowDto(w.Id, w.Name)).ToList() ?? new(),
+            UsedBySources = use?.Sources,
+            UsedByWorkflows = use?.Workflows.Select(w => new MessageSourceWorkflowDto(w.Id, w.Name)).ToList(),
             Settings = http.RequestServices.GetRequiredService<MessageKinds>().Connection(connection.Kind) is { } kind ? MessageKinds.Visible(kind.Fields, settings) : new(),
         };
     }

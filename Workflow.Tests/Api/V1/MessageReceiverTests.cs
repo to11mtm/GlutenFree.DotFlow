@@ -341,7 +341,10 @@ public sealed class MessageReceiverTests : IAsyncLifetime
         (saidAgain.GetProperty("id").GetString(), saidAgain.GetProperty("reminder").GetBoolean(), saidAgain.GetProperty("answerTo").GetString()).Should().Be(($"{run}/ask", true, said.GetProperty("answerTo").GetString()));
         (await this.admin.GetStringAsync($"/api/v1/executions/{run}/nodes")).Should().NotContain("dfsignal1_").And.NotContain(Password);
 
-        // Somebody uses it now.
+        // Somebody uses it now. Who, is only said to whoever asks: it takes reading all workflows.
+        (await this.admin.GetStringAsync("/api/v1/message-connections")).Should().NotContain("receivers-");
+        (await this.admin.GetStringAsync("/api/v1/message-connections?use=true")).Should().Contain("receivers-");
+        (await As(this.server, "vic").GetStringAsync("/api/v1/message-connections?use=true")).Should().NotContain("receivers-");
         var asked = await this.admin.DeleteAsync("/api/v1/message-connections/events");
         asked.StatusCode.Should().Be(HttpStatusCode.Conflict);
         (await asked.Content.ReadAsStringAsync()).Should().Contain("the workflow 'receivers-");
