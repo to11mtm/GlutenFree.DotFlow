@@ -59,6 +59,8 @@ builder.Services.AddScoped(sp =>
 
 builder.Services.AddScoped(sp =>
     new WaitsClient(sp.GetRequiredService<IHttpClientFactory>().CreateClient("api")));
+builder.Services.AddScoped(sp =>
+    new MessageSourcesClient(sp.GetRequiredService<IHttpClientFactory>().CreateClient("api")));
 
 // 🔔 App services: toasts + localStorage~
 builder.Services.AddScoped<Workflow.UI.Client.Services.ToastService>();

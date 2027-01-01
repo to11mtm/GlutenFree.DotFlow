@@ -30,6 +30,11 @@ public class WaitTypeEntity
     [Column("replaces")]
     [NotNull]
     public bool Replaces { get; set; }
+
+    /// <summary>Gets or sets how messages answer, as JSON.</summary>
+    [Column("answers")]
+    [Nullable]
+    public string? Answers { get; set; }
 }
 
 /// <summary>Linq2Db entity mapping for the <c>wait_type_responders</c> table: who may answer the waits of a type.</summary>

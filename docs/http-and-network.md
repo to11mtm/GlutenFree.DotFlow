@@ -267,6 +267,9 @@ Useful for `201 Created` → `Location` header pattern~ 🏷️
 
 ## Webhook Trigger Module
 
+> **For anything new, use a [message source](architecture/changes/t3-message-sources.md)** and a *Message* step. It always checks a signature, starts a workflow only once for each message, and can
+> also answer a waiting approval.
+
 **Module ID:** `builtin.http.webhook`  
 **Category:** Triggers  
 **Icon:** 🪝

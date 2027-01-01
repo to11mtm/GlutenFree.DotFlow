@@ -173,6 +173,7 @@ public sealed class ModuleAwareWorkflowValidator
 
         // Check 5: an address for an answer names a wait
         errors.AddRange(SignalAddressChecker.Check(workflow));
+        errors.AddRange(MessageTriggerChecker.Check(workflow));
 
         return ValidationResult.WithErrorsAndWarnings(errors, warnings);
     }

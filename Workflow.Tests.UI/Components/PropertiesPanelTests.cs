@@ -530,6 +530,19 @@ public sealed class PropertiesPanelTests : UiTestContext
         Panel([]).Find("[data-testid=editor-type]").TagName.Should().Be("INPUT");
     }
 
+    [Fact]
+    public void AMessageStep_OffersTheSourcesOfTheServer()
+    {
+        var (doc, sel, cmd) = Setup(new ModuleSchemaDto(new(), new(), new List<ModulePropertyDefinitionDto> { Prop("source", "Text", required: true) }));
+        doc.Nodes.Add(new DesignerNode { Id = "m", ModuleId = SignalAddresses.MessageModuleId, Name = "Message", Schema = doc.Nodes[0].Schema });
+        sel.SelectNode("m");
+        IRenderedComponent<PropertiesPanel> Panel(List<string>? known) => this.Render<PropertiesPanel>(p => p
+            .Add(x => x.Document, doc).Add(x => x.Selection, sel).Add(x => x.Commands, cmd).Add(x => x.MessageSources, known));
+
+        Panel(["bank", "orders"]).FindAll("[data-testid=editor-source] option").Select(o => o.GetAttribute("value")).Should().Equal(string.Empty, "bank", "orders");
+        Panel(null).Find("[data-testid=editor-source]").TagName.Should().Be("INPUT");
+    }
+
     [Theory]
     [InlineData("none", "question")]
     [InlineData("http", "question,url,bearerToken,headers")]

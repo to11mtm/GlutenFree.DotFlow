@@ -30,6 +30,12 @@ public static class AuditActions
 
     /// <summary>A type of waits was deleted.</summary>
     public const string WaitTypeDelete = "wait-type.delete";
+
+    /// <summary>A message source was added or changed.</summary>
+    public const string MessageSourceSave = "message-source.save";
+
+    /// <summary>A message source was deleted.</summary>
+    public const string MessageSourceDelete = "message-source.delete";
 }
 
 /// <summary>The kinds of things an audit row is about.</summary>
@@ -43,6 +49,9 @@ public static class AuditTargets
 
     /// <summary>A type of waits. Its id is made from its name, which is in the details.</summary>
     public const string WaitType = "wait-type";
+
+    /// <summary>A message source. Its id is made from its name, which is in the details.</summary>
+    public const string MessageSource = "message-source";
 }
 
 /// <summary>Something to write to the audit log.</summary>

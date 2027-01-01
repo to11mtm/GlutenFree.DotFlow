@@ -131,8 +131,13 @@ public static class WorkflowEndpoints
             : Results.Ok(definition);
     }
 
-    private static Task<ValidationResult> ValidateAsync(HttpContext http, ModuleAwareWorkflowValidator validator, WorkflowDefinition definition, CancellationToken ct)
-        => WaitTypeChecker.AddToAsync(validator.Validate(definition), definition, http.RequestServices.GetService<Workflow.Modules.Abstractions.IWaitTypes>(), ct);
+    private static async Task<ValidationResult> ValidateAsync(HttpContext http, ModuleAwareWorkflowValidator validator, WorkflowDefinition definition, CancellationToken ct)
+        => await MessageTriggerChecker.AddToAsync(
+            await WaitTypeChecker.AddToAsync(
+                validator.Validate(definition), definition, http.RequestServices.GetService<Workflow.Modules.Abstractions.IWaitTypes>(), ct).ConfigureAwait(false),
+            definition,
+            http.RequestServices.GetService<Workflow.Modules.Abstractions.IMessageSources>(),
+            ct).ConfigureAwait(false);
 
     private static async Task<IResult> ValidateHandler(
         HttpContext http,

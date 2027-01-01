@@ -30,6 +30,9 @@ public sealed record ApiError(
     /// <summary>Gets how many open waits a change would affect, when the server wants it confirmed; <c>null</c> for any other error.</summary>
     public int? OpenWaits { get; init; }
 
+    /// <summary>Gets a value indicating whether the same request works once the user has confirmed it.</summary>
+    public bool NeedsConfirmation { get; init; }
+
     /// <summary>Renders a single-line summary for toasts/dialogs~ 📝.</summary>
     /// <returns>The summary text.</returns>
     public string Summarize()
@@ -139,6 +142,7 @@ public static class ApiHttp
 
             return new ApiError(status, title, detail, errors)
             {
+                NeedsConfirmation = doc.TryGetProperty("needsConfirmation", out var confirm) && confirm.ValueKind == JsonValueKind.True,
                 OpenWaits = doc.TryGetProperty("needsConfirmation", out var ask) && ask.ValueKind == JsonValueKind.True && doc.TryGetProperty("openWaits", out var open)
                     ? open.GetInt32()
                     : null,

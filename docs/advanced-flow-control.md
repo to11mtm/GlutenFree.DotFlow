@@ -870,6 +870,7 @@ for the full model.
 | Utilities | `builtin.setvariable` / `builtin.getvariable` | Variable I/O |
 | Utilities | `builtin.delay` | Pause execution |
 | Utilities | `builtin.wait` | Wait for another system's answer or a deadline, for minutes or weeks, without using memory. Its `type` says who may answer ([types](architecture/changes/t1-wait-types.md)). Top level only ([how it works](architecture/changes/w6-signal-address.md)) |
+| Triggers | `builtin.message` | A signed message of another system starts the workflow here, each message once ([how it works](architecture/changes/t3-message-sources.md)) |
 | Utilities | `builtin.approval` | Ask for a decision and wait for it, for minutes or weeks. Goes on as `approved`, `rejected` or `timedOut`. Top level only ([how it works](architecture/changes/t2-approval-step.md)) |
 | Utilities | `builtin.signal-address` | Make the address at which another system answers a wait. Send it before the run waits |
 | Utilities | `builtin.passthrough` | Hands `input` on as `output`. `passOn`: `all` (default) also hands on the run's inputs and a loop's `item` / `index`, `inputOnly` doesn't ([details](architecture/changes/loop-limit-and-passthrough.md)) |

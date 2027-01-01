@@ -4,6 +4,7 @@
 
 namespace Workflow.Persistence.Postgres.Repositories;
 
+using System.Text.Json;
 using LinqToDB;
 using LinqToDB.Async;
 using LinqToDB.DataProvider.PostgreSQL;
@@ -130,6 +131,7 @@ public sealed class PostgresWaitTypeStore : IWaitTypeStore
         t.FromSettings)
     {
         Replaces = t.Replaces,
+        Answers = t.Answers is null ? Array.Empty<AnswerRule>() : JsonSerializer.Deserialize<AnswerRule[]>(t.Answers)!,
     };
 
     // 0: there is none, or the settings have it and this one isn't from there.
@@ -137,19 +139,24 @@ public sealed class PostgresWaitTypeStore : IWaitTypeStore
     {
         var fromSettings = type.FromSettings;
         var replaces = type.Replaces;
+        var answers = type.Answers.Count == 0 ? null : JsonSerializer.Serialize(type.Answers);
         return db.WaitTypes
             .Where(t => t.Id == type.Id && (!t.FromSettings || fromSettings))
             .Set(t => t.DisplayName, type.DisplayName)
             .Set(t => t.FromSettings, fromSettings)
             .Set(t => t.Replaces, replaces)
+            .Set(t => t.Answers, answers)
             .UpdateAsync(token: ct);
     }
 
     private static Task<int> AddAsync(WorkflowDataConnection db, WaitType type, CancellationToken ct)
-        => db.WaitTypes.InsertOrUpdateAsync(
-            () => new WaitTypeEntity { Id = type.Id, DisplayName = type.DisplayName, FromSettings = type.FromSettings, Replaces = type.Replaces },
+    {
+        var answers = type.Answers.Count == 0 ? null : JsonSerializer.Serialize(type.Answers);
+        return db.WaitTypes.InsertOrUpdateAsync(
+            () => new WaitTypeEntity { Id = type.Id, DisplayName = type.DisplayName, FromSettings = type.FromSettings, Replaces = type.Replaces, Answers = answers },
             null,
-            ct); // without an update: ON CONFLICT DO NOTHING
+            ct);
+    } // without an update: ON CONFLICT DO NOTHING
 
     private static async Task DeleteRulesAsync(WorkflowDataConnection db, string id, CancellationToken ct)
     {

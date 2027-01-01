@@ -1,9 +1,9 @@
 # Plan 15: more ways to continue a waiting run
 
-**Status:** being decided, 2026-12-30. T0, T1 and T2 are built. How approvals look, and how messages start and resume workflows, is in
+**Status:** being decided, 2026-12-30. T0 to T3 are built. How approvals look, and how messages start and resume workflows, is in
 [15a](15a-approvals-and-triggers.md), accepted by the owner. **Where the two differ, 15a counts**: it moves the choice of what a message does from the listener's settings to the
 workflow and the type. This plan continues [plan 14](14-durable-wait.md), whose store and engine stay as they are apart from a few optional columns.
-Code facts are from `feature/workflow-engine` @ `0db13a2`, by reading the code.
+Code facts are from `feature/workflow-engine` as of 2026-12-30, by reading the code.
 
 ## Goal
 

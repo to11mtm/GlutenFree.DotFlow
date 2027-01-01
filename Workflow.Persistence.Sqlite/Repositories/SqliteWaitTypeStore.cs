@@ -4,6 +4,7 @@
 
 namespace Workflow.Persistence.Sqlite.Repositories;
 
+using System.Text.Json;
 using LinqToDB;
 using LinqToDB.Async;
 using Workflow.Persistence.Abstractions;
@@ -129,6 +130,7 @@ public sealed class SqliteWaitTypeStore : IWaitTypeStore
         t.FromSettings == 1)
     {
         Replaces = t.Replaces == 1,
+        Answers = t.Answers is null ? Array.Empty<AnswerRule>() : JsonSerializer.Deserialize<AnswerRule[]>(t.Answers)!,
     };
 
     // 0: there is none, or the settings have it and this one isn't from there.
@@ -136,11 +138,13 @@ public sealed class SqliteWaitTypeStore : IWaitTypeStore
     {
         var fromSettings = type.FromSettings ? 1 : 0;
         var replaces = type.Replaces ? 1 : 0;
+        var answers = type.Answers.Count == 0 ? null : JsonSerializer.Serialize(type.Answers);
         return db.WaitTypes
             .Where(t => t.Id == type.Id && (t.FromSettings == 0 || fromSettings == 1))
             .Set(t => t.DisplayName, type.DisplayName)
             .Set(t => t.FromSettings, fromSettings)
             .Set(t => t.Replaces, replaces)
+            .Set(t => t.Answers, answers)
             .UpdateAsync(token: ct);
     }
 
@@ -148,8 +152,9 @@ public sealed class SqliteWaitTypeStore : IWaitTypeStore
     {
         var fromSettings = type.FromSettings ? 1 : 0;
         var replaces = type.Replaces ? 1 : 0;
+        var answers = type.Answers.Count == 0 ? null : JsonSerializer.Serialize(type.Answers);
         return db.WaitTypes.InsertOrUpdateAsync(
-            () => new WaitTypeEntity { Id = type.Id, DisplayName = type.DisplayName, FromSettings = fromSettings, Replaces = replaces },
+            () => new WaitTypeEntity { Id = type.Id, DisplayName = type.DisplayName, FromSettings = fromSettings, Replaces = replaces, Answers = answers },
             null,
             ct); // without an update: ON CONFLICT DO NOTHING
     }

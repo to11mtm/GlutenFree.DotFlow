@@ -85,7 +85,8 @@ public sealed class WaitsClient
 /// <param name="Locked">Whether the server's settings define it.</param>
 /// <param name="OpenWaits">How many waits use it now.</param>
 /// <param name="Replaces">Whether a new approval replaces an older one with the same own reference.</param>
-public sealed record WaitTypeDto(string Id, string? DisplayName, List<string> Roles, List<string> Callers, List<string> Ways, bool Locked, int OpenWaits, bool Replaces = false);
+/// <param name="Answers">How messages answer its waits.</param>
+public sealed record WaitTypeDto(string Id, string? DisplayName, List<string> Roles, List<string> Callers, List<string> Ways, bool Locked, int OpenWaits, bool Replaces = false, List<AnswerRuleDto>? Answers = null);
 
 /// <summary>The rules of a type, as entered.</summary>
 /// <param name="DisplayName">What people see.</param>
@@ -93,4 +94,14 @@ public sealed record WaitTypeDto(string Id, string? DisplayName, List<string> Ro
 /// <param name="Callers">The callers that may answer.</param>
 /// <param name="Ways">The ways an answer can come.</param>
 /// <param name="Replaces">Whether a new approval replaces an older one with the same own reference.</param>
-public sealed record WaitTypeInputDto(string? DisplayName, List<string> Roles, List<string> Callers, List<string> Ways, bool Replaces = false);
+/// <param name="Answers">How messages answer its waits.</param>
+public sealed record WaitTypeInputDto(string? DisplayName, List<string> Roles, List<string> Callers, List<string> Ways, bool Replaces = false, List<AnswerRuleDto>? Answers = null);
+
+/// <summary>How messages of a source answer. All but the source are expressions over body, headers and query.</summary>
+/// <param name="Source">The source.</param>
+/// <param name="ReferenceFrom">Where the wait's reference is.</param>
+/// <param name="OnlyIf">Which messages are answers; null: all.</param>
+/// <param name="AnswerFrom">What the run gets; null: the body.</param>
+/// <param name="YesIf">When it is a yes.</param>
+/// <param name="NoIf">When it is a no.</param>
+public sealed record AnswerRuleDto(string Source, string ReferenceFrom, string? OnlyIf = null, string? AnswerFrom = null, string? YesIf = null, string? NoIf = null);

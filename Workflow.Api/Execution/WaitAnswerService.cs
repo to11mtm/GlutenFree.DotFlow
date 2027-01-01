@@ -130,6 +130,7 @@ public sealed class WaitAnswerService
     {
         WaitRefusal.UnknownType => $"This server has no wait type '{type}' any more, so nobody can answer. An administrator can add it again.",
         WaitRefusal.WayIsOff when way == WaitWays.Address => $"Waits of the type '{type}' can't be answered at an address.",
+        WaitRefusal.WayIsOff when way.StartsWith(WaitWays.SourcePrefix, StringComparison.Ordinal) => $"Waits of the type '{type}' can't be answered by messages of '{way[WaitWays.SourcePrefix.Length..]}'.",
         WaitRefusal.WayIsOff => $"Waits of the type '{type}' can't be answered through the API.",
         WaitRefusal.SignInIsOff => $"The wait type '{type}' names who may answer, but nobody signs in to this server (Api:Auth:Require is off), so it can't tell who you are.",
         _ when type is null => $"Only a caller with the role {WaitRule.ResponderRole} or Admin may answer.",
@@ -224,8 +225,8 @@ public sealed class WaitAnswerService
         }
     }
 
-    /// <summary>Finds the approval that a reference is for: one's own, or the one that DotFlow gave it.</summary>
-    /// <param name="type">The approval's type.</param>
+    /// <summary>Finds the approval or wait that a reference is for: an approval's own, or the one that DotFlow gives each.</summary>
+    /// <param name="type">Its type.</param>
     /// <param name="reference">The reference.</param>
     /// <param name="ct">Cancellation token.</param>
     /// <returns>The approval; <c>null</c> when none of this type has the reference.</returns>
@@ -241,7 +242,6 @@ public sealed class WaitAnswerService
         return slash > 0
             && Guid.TryParse(reference.AsSpan(0, slash), out var run)
             && string.Equals(await this.waits.GetTypeAsync(run, reference[(slash + 1)..], ct).ConfigureAwait(false), type, StringComparison.Ordinal)
-            && await this.waits.GetQuestionAsync(run, reference[(slash + 1)..], ct).ConfigureAwait(false) is not null
             ? new ApprovalHolder(run, reference[(slash + 1)..])
             : null;
     }

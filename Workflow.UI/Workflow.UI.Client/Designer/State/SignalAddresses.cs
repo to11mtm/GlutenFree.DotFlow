@@ -22,6 +22,9 @@ public static class SignalAddresses
     /// <summary>The module that asks for a decision and waits for it. It makes its own address.</summary>
     public const string ApprovalModuleId = "builtin.approval";
 
+    /// <summary>The module whose messages start a workflow. It names one of the server's sources.</summary>
+    public const string MessageModuleId = "builtin.message";
+
     /// <summary>Lists the waits that an address can be for.</summary>
     /// <param name="document">The workflow.</param>
     /// <returns>Their ids, with the name and, where names repeat, the id to show.</returns>
