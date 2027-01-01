@@ -1,0 +1,284 @@
+﻿@page "/settings/message-connections"
+@namespace Workflow.UI.Client.Pages
+@rendermode RenderModes.InteractiveWasm
+@inject MessageConnectionsClient Client
+@inject Workflow.UI.Client.Services.ToastService Toasts
+@using Workflow.UI.Client.Api
+@using Workflow.UI.Client.Shared
+
+@* Plan 15a, T4: how to reach message brokers. Those from the server's settings (Messages:Connections) are locked; the rest are editable by an Admin. *@
+
+<PageTitle>Message connections · DotFlow</PageTitle>
+
+<TopBar />
+<ToastHost />
+
+<div class="df-page" style="max-width: 900px;">
+    <h1>Message connections</h1>
+    <p class="df-field-help">
+        How to reach a message broker, such as NATS. <a href="/settings/message-sources">Message sources</a> get their messages through a connection, and an <strong>Approval</strong> step can ask
+        through one. Both use its name; nobody sees the credentials again. DotFlow needs no broker: signed messages and questions over HTTP work without one.
+    </p>
+
+    @if (loadError is not null)
+    {
+        <div class="df-field-error" data-testid="mc-load-error">⚠ @loadError</div>
+    }
+    else if (connections is null || kinds is null)
+    {
+        <div class="df-empty">Loading…</div>
+    }
+    else
+    {
+        @if (connections.Count == 0)
+        {
+            <div class="df-empty" data-testid="mc-empty">No connections yet.</div>
+        }
+
+        @foreach (var connection in connections)
+        {
+            <div class="df-card df-field" data-testid="mc-@connection.Id" @key="connection.Id">
+                <div class="df-row" style="align-items:flex-start;">
+                    <div style="flex:1">
+                        <strong>@connection.Id</strong> <span class="df-token-badge" style="margin-left: 6px;">@(KindOf(connection.Kind)?.Label ?? connection.Kind)</span>
+                        @if (connection.Locked)
+                        {
+                            <span class="df-token-badge" style="margin-left: 6px;" data-testid="mc-locked-@connection.Id">🔒 set by the server's configuration</span>
+                        }
+                        <div class="df-field-help" data-testid="mc-settings-@connection.Id">@KindOf(connection.Kind)?.Describe(connection.Settings)</div>
+                        <div class="df-field-help" data-testid="mc-use-@connection.Id">@Use(connection)</div>
+                        @if (connection.Unreadable)
+                        {
+                            <div class="df-field-error">⚠ Its settings can't be read any more. Enter them again.</div>
+                        }
+                        @if (tested is { } test && test.Id == connection.Id)
+                        {
+                            <div class="@(test.Result.Works ? "df-field-help" : "df-field-error")" data-testid="mc-tested-@connection.Id">@(test.Result.Works ? "✅" : "⚠") @test.Result.Detail</div>
+                        }
+                    </div>
+                    <button class="df-btn df-btn--small" data-testid="mc-test-@connection.Id" disabled="@(testing is not null)" @onclick="() => TestAsync(connection.Id)">@(testing == connection.Id ? "Testing…" : "Test")</button>
+                    @if (!connection.Locked && editing != connection.Id)
+                    {
+                        <button class="df-btn df-btn--small" data-testid="mc-edit-@connection.Id" disabled="@(KindOf(connection.Kind) is null)" @onclick="() => Edit(connection)">Edit</button>
+                        <button class="df-btn df-btn--danger df-btn--small" data-testid="mc-delete-@connection.Id" @onclick="() => DeleteAsync(connection.Id, false)">Delete</button>
+                    }
+                </div>
+                @if (editing == connection.Id)
+                {
+                    @Form
+                }
+                @if (asking is { } ask && ask.Id == connection.Id)
+                {
+                    <div class="df-field-error" role="alertdialog" data-testid="mc-confirm">
+                        <div>⚠ @ask.Text</div>
+                        <div class="df-row">
+                            <button class="df-btn df-btn--danger" data-testid="mc-confirm-yes" @onclick="() => ask.Delete ? DeleteAsync(ask.Id, true) : SaveAsync(true)">@(ask.Delete ? "Delete anyway" : "Change anyway")</button>
+                            <button class="df-btn" data-testid="mc-confirm-no" @onclick="() => asking = null">Keep it as it is</button>
+                        </div>
+                    </div>
+                }
+            </div>
+        }
+
+        @if (editing == string.Empty)
+        {
+            <div class="df-card df-field" data-testid="mc-new">
+                <h2 style="margin-top:0">New connection</h2>
+                @Form
+            </div>
+        }
+        else if (editing is null && kinds.Connections.Count > 0)
+        {
+            <button class="df-btn df-btn--primary" data-testid="mc-add" @onclick="() => Edit(null)">Add a connection</button>
+        }
+        @if (error is not null && editing is null)
+        {
+            <div class="df-field-error" data-testid="mc-error">⚠ @error</div>
+        }
+    }
+</div>
+
+@code {
+    private MessageKindsDto? kinds;
+    private List<MessageConnectionDto>? connections;
+    private string? loadError;
+    private string? error;
+    private string? testing;
+    private (string Id, TestedConnectionDto Result)? tested;
+
+    // The connection whose form is open; empty: a new one; null: none.
+    private string? editing;
+    private string id = string.Empty;
+    private MessageKindDto kind = null!;
+    private Dictionary<string, string?> values = new();
+    private Question? asking;
+
+    private RenderFragment Form => @<div data-testid="mc-form">
+        @if (editing == string.Empty)
+        {
+            <label class="df-label" for="mc-id">Name</label>
+            <input class="df-input" id="mc-id" placeholder="events" data-testid="mc-id" @bind="id" />
+            <label class="df-label" for="mc-kind">Kind</label>
+            <select class="df-input" id="mc-kind" data-testid="mc-kind" value="@kind.Kind" @onchange="e => Choose(e.Value?.ToString())">
+                @foreach (var one in kinds!.Connections)
+                {
+                    <option value="@one.Kind">@one.Label</option>
+                }
+            </select>
+        }
+        <KindFields Kind="kind" Values="values" IsNew="@(editing == string.Empty)" Prefix="mc" />
+        @if (error is not null)
+        {
+            <div class="df-field-error" data-testid="mc-error">⚠ @error</div>
+        }
+        <div class="df-row">
+            <button class="df-btn df-btn--primary" data-testid="mc-save" @onclick="() => SaveAsync(false)">Save</button>
+            <button class="df-btn" data-testid="mc-cancel" @onclick="Close">Cancel</button>
+        </div>
+    </div>;
+
+    /// <inheritdoc/>
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            this.kinds = await this.Client.KindsAsync();
+        }
+        catch (ApiException ex)
+        {
+            this.loadError = ex.Error.Summarize();
+            return;
+        }
+
+        await this.LoadAsync();
+    }
+
+    private static string Use(MessageConnectionDto connection)
+    {
+        if (connection.UsedBySources is null || connection.UsedByWorkflows is null)
+        {
+            return "Only an administrator can change it.";
+        }
+
+        var what = new List<string>();
+        if (connection.UsedBySources.Count > 0)
+        {
+            what.Add("messages for " + string.Join(", ", connection.UsedBySources));
+        }
+
+        if (connection.UsedByWorkflows.Count > 0)
+        {
+            what.Add("questions of " + string.Join(", ", connection.UsedByWorkflows.Select(w => w.Name)));
+        }
+
+        return what.Count == 0 ? "Nobody uses it yet." : "Used for: " + string.Join("; ", what);
+    }
+
+    private MessageKindDto? KindOf(string name) => this.kinds?.Connections.FirstOrDefault(k => k.Kind == name);
+
+    private async Task LoadAsync()
+    {
+        try
+        {
+            this.connections = await this.Client.ListAsync();
+            this.loadError = null;
+        }
+        catch (ApiException ex)
+        {
+            this.loadError = ex.Error.Summarize();
+        }
+    }
+
+    private async Task TestAsync(string connection)
+    {
+        (this.testing, this.tested) = (connection, null);
+        try
+        {
+            this.tested = (connection, await this.Client.TestAsync(connection));
+        }
+        catch (ApiException ex)
+        {
+            this.tested = (connection, new TestedConnectionDto(false, ex.Error.Summarize()));
+        }
+        finally
+        {
+            this.testing = null;
+        }
+    }
+
+    private void Edit(MessageConnectionDto? connection)
+    {
+        this.Close();
+        this.editing = connection?.Id ?? string.Empty;
+        this.id = connection?.Id ?? string.Empty;
+        this.kind = this.KindOf(connection?.Kind ?? string.Empty) ?? this.kinds!.Connections[0];
+        this.values = KindFields.Begin(this.kind, connection?.Settings);
+    }
+
+    private void Choose(string? name)
+    {
+        this.kind = this.KindOf(name ?? string.Empty) ?? this.kind;
+        this.values = KindFields.Begin(this.kind);
+    }
+
+    private void Close()
+    {
+        this.editing = null;
+        this.asking = null;
+        this.error = null;
+        this.values = new();
+    }
+
+    private async Task SaveAsync(bool confirmed)
+    {
+        var name = this.id.Trim();
+        if (this.editing == string.Empty && this.connections!.Any(c => c.Id == name))
+        {
+            this.error = $"There already is a connection '{name}'.";
+            return;
+        }
+
+        if (name.Length == 0)
+        {
+            this.error = "Give the connection a name.";
+            return;
+        }
+
+        var input = KindFields.ToInput(this.kind, this.values);
+        if (await this.ChangeAsync(name, delete: false, () => this.Client.SaveAsync(name, input, confirmed), $"Saved '{name}'"))
+        {
+            // Whoever has just entered it wants to know whether it works.
+            await this.TestAsync(name);
+        }
+    }
+
+    private Task DeleteAsync(string connection, bool confirmed)
+        => this.ChangeAsync(connection, delete: true, () => this.Client.DeleteAsync(connection, confirmed), $"Deleted '{connection}'");
+
+    private async Task<bool> ChangeAsync(string connection, bool delete, Func<Task> change, string done)
+    {
+        this.error = null;
+        this.asking = null;
+        try
+        {
+            await change();
+        }
+        catch (ApiException ex) when (ex.Error.NeedsConfirmation)
+        {
+            this.asking = new Question(connection, (ex.Error.Detail ?? string.Empty).Replace(" Repeat the request with ?confirm=true to go on.", string.Empty, StringComparison.Ordinal), delete);
+            return false;
+        }
+        catch (ApiException ex)
+        {
+            this.error = ex.Error.Detail ?? ex.Error.Title;
+            return false;
+        }
+
+        this.Close();
+        this.Toasts.Success(done);
+        await this.LoadAsync();
+        return true;
+    }
+
+    private sealed record Question(string Id, string Text, bool Delete);
+}

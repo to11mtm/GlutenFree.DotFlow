@@ -30,7 +30,11 @@ public static class Approvals
         return property switch
         {
             "url" or "bearerToken" => askBy is "http" or "task",
-            "headers" or "remindAfter" => askBy == "http",
+            "headers" => askBy == "http",
+            "remindAfter" => askBy is not ("" or "none" or "task"),
+
+            // Every other way goes through a connection.
+            "connection" or "sendTo" => askBy is not ("" or "none" or "http" or "task"),
             "taskType" or "askedBy" => askBy == "task",
             _ => true,
         };

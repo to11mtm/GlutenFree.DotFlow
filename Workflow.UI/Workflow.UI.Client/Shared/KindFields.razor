@@ -1,0 +1,89 @@
+@namespace Workflow.UI.Client.Shared
+@using System.Text.Json
+@using Workflow.UI.Client.Api
+
+@* Plan 15a, T4: the settings of a message source or connection. The server says which ones its kinds have, so a new kind needs no page of its own. *@
+
+@if (Kind.Help is not null)
+{
+    <p class="df-field-help" data-testid="@(Prefix)-help">@Kind.Help</p>
+}
+@foreach (var field in Kind.Fields.Where(this.Counts))
+{
+    var id = $"{Prefix}-{field.Name.ToLowerInvariant()}";
+    <label class="df-label" for="@id">@field.Label@(field.Secret && !IsNew ? " (empty: keep the one that is set)" : field.Required ? " *" : string.Empty)</label>
+    @if (field.Choices is { Count: > 0 } || (field.Name == "connection" && Connections is not null))
+    {
+        <select class="df-input" id="@id" data-testid="@id" value="@Values.GetValueOrDefault(field.Name)" @onchange="e => this.Set(field, e.Value?.ToString())">
+            @if (field.Choices is not { Count: > 0 })
+            {
+                <option value="">Choose…</option>
+            }
+            @foreach (var choice in field.Choices is { Count: > 0 } choices ? choices : Connections!.Select(c => new FieldChoiceDto(c, c)))
+            {
+                <option value="@choice.Value">@choice.Label</option>
+            }
+        </select>
+    }
+    else if (field.Multiline)
+    {
+        <textarea class="df-textarea" id="@id" rows="4" autocomplete="off" data-testid="@id" value="@Values.GetValueOrDefault(field.Name)" @onchange="e => this.Set(field, e.Value?.ToString())"></textarea>
+    }
+    else
+    {
+        <input class="df-input" id="@id" type="@(field.Secret ? "password" : "text")" autocomplete="@(field.Secret ? "new-password" : "off")" placeholder="@field.Example" data-testid="@id"
+               value="@Values.GetValueOrDefault(field.Name)" @onchange="e => this.Set(field, e.Value?.ToString())" />
+    }
+    @if (field.Help is not null)
+    {
+        <div class="df-field-help">@field.Help</div>
+    }
+}
+
+@code {
+    /// <summary>The kind.</summary>
+    [Parameter, EditorRequired]
+    public MessageKindDto Kind { get; set; } = null!;
+
+    /// <summary>What is entered, by name. It is changed here.</summary>
+    [Parameter, EditorRequired]
+    public Dictionary<string, string?> Values { get; set; } = null!;
+
+    /// <summary>Whether there is nothing from before, so that secrets have to be entered.</summary>
+    [Parameter]
+    public bool IsNew { get; set; }
+
+    /// <summary>What the ids of the fields begin with.</summary>
+    [Parameter]
+    public string Prefix { get; set; } = "kf";
+
+    /// <summary>The connections that can be chosen.</summary>
+    [Parameter]
+    public IReadOnlyList<string>? Connections { get; set; }
+
+    /// <summary>Gets what to enter to begin with.</summary>
+    /// <param name="kind">The kind.</param>
+    /// <param name="settings">What there is from before.</param>
+    /// <returns>The values, with the first choice where nothing is set.</returns>
+    public static Dictionary<string, string?> Begin(MessageKindDto kind, IReadOnlyDictionary<string, JsonElement>? settings = null)
+        => kind.Fields.ToDictionary(f => f.Name, f => settings is not null && settings.TryGetValue(f.Name, out var value) ? value.ToString() : f.Choices?.FirstOrDefault()?.Value);
+
+    /// <summary>Gets what to send.</summary>
+    /// <param name="kind">The kind.</param>
+    /// <param name="values">What was entered.</param>
+    /// <returns>The kind and its settings. An empty one is null, which keeps a secret as it is.</returns>
+    public static Dictionary<string, object?> ToInput(MessageKindDto kind, IReadOnlyDictionary<string, string?> values)
+    {
+        var input = new Dictionary<string, object?> { ["kind"] = kind.Kind };
+        foreach (var field in kind.Fields)
+        {
+            input[field.Name] = values.GetValueOrDefault(field.Name) is { } value && !string.IsNullOrWhiteSpace(value) ? (field.Secret ? value : value.Trim()) : null;
+        }
+
+        return input;
+    }
+
+    private bool Counts(KindFieldDto field) => field.If is not { } condition || this.Values.GetValueOrDefault(condition.Field) == condition.Value;
+
+    private void Set(KindFieldDto field, string? value) => this.Values[field.Name] = value;
+}
