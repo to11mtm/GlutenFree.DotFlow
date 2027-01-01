@@ -433,7 +433,7 @@ By the owner, 2026-12-30.
 | Q1 | A second run asks for a type and key that is taken | Sensible defaults for each case, and warnings when something changes. [The defaults](15a-approvals-and-triggers.md#two-runs-about-the-same-thing) |
 | Q6 | Do messages also start workflows? | **Yes, and resume them at an approval**, whether they come by webhook, SQS/SNS or a SQL table, and easy to set up. [Design](15a-approvals-and-triggers.md) accepted |
 | Q2 | A message nobody waits for: how long to try again? | 15 minutes, and only for keys of one's own; otherwise set it aside at once |
-| A1 to A7 | About approvals | As suggested in [15a](15a-approvals-and-triggers.md#decisions) |
+| A1 to A8 | About approvals | As suggested in [15a](15a-approvals-and-triggers.md#decisions) |
 
 ### Still open
 

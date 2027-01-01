@@ -230,3 +230,4 @@ By the owner, 2026-12-30.
 | A5 | The thing changes while somebody is deciding. Is the old question void? | Not by itself, because DotFlow can't know. The type can say *replace* |
 | A6 | May every author use every source? | Yes, unless the administrator limits it |
 | A7 | A name is in the settings and in the UI. For types, the settings replace the saved one for good (T1). The same for sources? | Yes, so that both work alike. The UI says so before it happens |
+| A8 | May every author ask through every connection to a broker? | Yes, unless the administrator limits it to some workflows, as for sources (decided and built 2027-01-01, [T4](../changes/t4-nats.md)) |
